@@ -1,3 +1,4 @@
+mod bridge;
 mod formula;
 pub mod markdown;
 pub mod mesh;
