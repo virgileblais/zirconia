@@ -1,0 +1,978 @@
+//! The directory is authoritative. The WAL database is disposable and never
+//! placed inside the folder being indexed. Read connections don't wait for scans.
+use crate::markdown;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::{self, Read},
+    path::{Component, Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::{self, SyncSender},
+    },
+    thread,
+    time::{Duration, SystemTime},
+};
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+const TEXT_LIMIT: u64 = 4 * 1024 * 1024;
+const BATCH: usize = 256;
+
+#[derive(Default, Serialize, Debug)]
+pub struct Progress {
+    pub busy: bool,
+    pub visited: usize,
+    pub indexed: usize,
+    pub failed: usize,
+    pub deferred: usize,
+    pub total: usize,
+}
+
+#[derive(Default)]
+struct Counters {
+    busy: AtomicBool,
+    visited: AtomicUsize,
+    indexed: AtomicUsize,
+    failed: AtomicUsize,
+    deferred: AtomicUsize,
+    total: AtomicUsize,
+}
+
+pub struct Vault {
+    root: PathBuf,
+    db: PathBuf,
+    writer: Mutex<Connection>,
+    counters: Counters,
+    cancel: AtomicBool,
+}
+
+#[derive(Serialize, Debug, Default)]
+pub struct Entry {
+    pub path: String,
+    pub directory: bool,
+    pub snippet: String,
+    pub target: String,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+struct Stamp {
+    changed: i64,
+    size: u64,
+    offline: bool,
+}
+
+struct ReadJob {
+    item: fs::DirEntry,
+    path: String,
+    previous: Option<Stamp>,
+}
+
+struct Record {
+    path: String,
+    stamp: Stamp,
+    body: String,
+    catalog: markdown::Catalog,
+}
+
+fn stamp(m: &fs::Metadata) -> Stamp {
+    #[cfg(target_os = "macos")]
+    let offline = {
+        use std::os::macos::fs::MetadataExt;
+        (m.st_flags() & 0x40000000) != 0
+    };
+    #[cfg(not(target_os = "macos"))]
+    let offline = false;
+    let changed = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as i64)
+        .unwrap_or_default();
+    Stamp {
+        changed,
+        size: m.len(),
+        offline,
+    }
+}
+
+pub fn is_markdown(path: &Path) -> bool {
+    matches!(
+        extension(path).as_str(),
+        "md" | "mdx" | "markdown" | "mdown" | "mkd" | "markdn"
+    )
+}
+
+fn extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|p| p.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+fn skip_body(path: &Path) -> bool {
+    matches!(
+        extension(path).as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "tif"
+            | "tiff"
+            | "heic"
+            | "heif"
+            | "gif"
+            | "avif"
+            | "ico"
+            | "icns"
+            | "bmp"
+            | "psd"
+            | "raw"
+            | "dng"
+            | "exr"
+            | "mp4"
+            | "mpg"
+            | "mkv"
+            | "mov"
+            | "avi"
+            | "webm"
+            | "m4v"
+            | "mp3"
+            | "m4a"
+            | "wav"
+            | "aif"
+            | "aiff"
+            | "aac"
+            | "alac"
+            | "flac"
+            | "ogg"
+            | "caf"
+            | "obj"
+            | "stl"
+            | "usdz"
+            | "glb"
+            | "ply"
+            | "fbx"
+            | "blend"
+            | "pdf"
+            | "epub"
+            | "zip"
+            | "gz"
+            | "xz"
+            | "7z"
+            | "rar"
+            | "tar"
+            | "dmg"
+            | "pkg"
+            | "doc"
+            | "docx"
+            | "ppt"
+            | "pptx"
+            | "xls"
+            | "xlsx"
+            | "pages"
+            | "numbers"
+            | "key"
+            | "rtfd"
+            | "sqlite"
+            | "db"
+            | "sqlite3"
+            | "o"
+            | "a"
+            | "dylib"
+            | "ttf"
+            | "otf"
+            | "woff"
+            | "woff2"
+            | "class"
+            | "bin"
+    )
+}
+
+fn read_content(path: &Path, info: Stamp) -> io::Result<String> {
+    if info.offline || info.size == 0 || skip_body(path) {
+        return Ok(String::new());
+    }
+    let mut bytes = Vec::with_capacity(info.size.min(TEXT_LIMIT) as usize);
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    options
+        .open(path)?
+        .take(TEXT_LIMIT)
+        .read_to_end(&mut bytes)?;
+    if bytes.starts_with(&[255, 254, 0, 0]) || bytes.starts_with(&[0, 0, 254, 255]) {
+        let little = bytes[0] == 255;
+        let content: Option<String> = bytes[4..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&part| {
+                let value = if little {
+                    u32::from_le_bytes(part)
+                } else {
+                    u32::from_be_bytes(part)
+                };
+                char::from_u32(value).filter(|&c| c != '\0')
+            })
+            .collect();
+        return Ok(content.unwrap_or_default());
+    }
+    if bytes.starts_with(&[255, 254]) || bytes.starts_with(&[254, 255]) {
+        let little = bytes[0] == 255;
+        let units: Vec<_> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| {
+                if little {
+                    u16::from_le_bytes([p[0], p[1]])
+                } else {
+                    u16::from_be_bytes([p[0], p[1]])
+                }
+            })
+            .collect();
+        return Ok(String::from_utf16_lossy(&units));
+    }
+    if bytes.contains(&0) {
+        return Ok(String::new());
+    }
+    if bytes.starts_with(&[239, 187, 191]) {
+        bytes.drain(..3);
+    }
+    if let Err(e) = std::str::from_utf8(&bytes) {
+        if e.error_len().is_some() {
+            return Ok(String::new());
+        }
+        bytes.truncate(e.valid_up_to());
+    }
+    Ok(String::from_utf8(bytes).unwrap_or_default())
+}
+
+fn hidden(name: &str) -> bool {
+    name.starts_with('.') || name == "node_modules" || name == "__pycache__"
+}
+
+fn stem(path: &str) -> String {
+    Path::new(path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(path)
+        .to_lowercase()
+}
+
+pub fn decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(a), Some(b)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            )
+        {
+            out.push((a * 16 + b) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+}
+
+fn link_path(s: &str) -> String {
+    decode(s.split('#').next().unwrap_or_default().trim())
+}
+
+fn connect(path: &Path) -> Result<Connection> {
+    let c = Connection::open(path)?;
+    c.busy_timeout(Duration::from_secs(4))?;
+    c.execute_batch(
+        "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY;",
+    )?;
+    Ok(c)
+}
+
+impl Vault {
+    pub fn new(folder: &Path, db: &Path) -> Result<Self> {
+        let root = fs::canonicalize(folder)?;
+        if !root.is_dir() {
+            return Err("Choose an existing folder".into());
+        }
+        fs::read_dir(&root)?;
+        if let Some(parent) = db.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let c = connect(db)?;
+        c.execute_batch("PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS files (
+                id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, folded TEXT NOT NULL,
+                stem TEXT NOT NULL, changed INTEGER NOT NULL, size INTEGER NOT NULL, offline INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS files_by_stem ON files(stem);
+            CREATE INDEX IF NOT EXISTS files_by_name ON files(folded);
+            CREATE TABLE IF NOT EXISTS links (
+                source INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+                name TEXT NOT NULL, target TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS links_by_name ON links(name);
+            CREATE INDEX IF NOT EXISTS links_by_source ON links(source);
+            CREATE TABLE IF NOT EXISTS properties (
+                source INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+                key TEXT NOT NULL, value TEXT NOT NULL, display TEXT NOT NULL,
+                PRIMARY KEY(source,key,value)
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS properties_by_value ON properties(key,value,source);
+            CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(path, body, tokenize='unicode61 remove_diacritics 2');
+            ")?;
+        let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version < 2 {
+            // Re-read existing notes once to populate the new property index.
+            c.execute_batch(
+                "BEGIN IMMEDIATE; UPDATE files SET changed=-1; PRAGMA user_version=2; COMMIT;",
+            )?;
+        }
+        let count: usize = c.query_row("SELECT count(*) FROM files", [], |r| r.get(0))?;
+        let counters = Counters::default();
+        counters.total.store(count, Ordering::Relaxed);
+        Ok(Self {
+            root,
+            db: db.to_owned(),
+            writer: Mutex::new(c),
+            counters,
+            cancel: AtomicBool::new(false),
+        })
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+    pub fn progress(&self) -> Progress {
+        let c = &self.counters;
+        Progress {
+            busy: c.busy.load(Ordering::Acquire),
+            visited: c.visited.load(Ordering::Relaxed),
+            indexed: c.indexed.load(Ordering::Relaxed),
+            failed: c.failed.load(Ordering::Relaxed),
+            deferred: c.deferred.load(Ordering::Relaxed),
+            total: c.total.load(Ordering::Relaxed),
+        }
+    }
+
+    fn absolute(&self, path: &str) -> Result<PathBuf> {
+        let relative = Path::new(path);
+        if relative
+            .components()
+            .any(|v| !matches!(v, Component::Normal(_)))
+        {
+            return Err("Invalid relative path".into());
+        }
+        let resolved = fs::canonicalize(self.root.join(relative))?;
+        if !resolved.starts_with(&self.root) {
+            return Err("Path is outside this folder".into());
+        }
+        Ok(resolved)
+    }
+
+    pub fn list(&self, path: &str) -> Result<Vec<Entry>> {
+        let mut entries = Vec::new();
+        for item in fs::read_dir(self.absolute(path)?)? {
+            let Ok(item) = item else {
+                continue;
+            };
+            let Ok(name) = item.file_name().into_string() else {
+                continue;
+            };
+            if hidden(&name) {
+                continue;
+            }
+            let Ok(t) = item.file_type() else {
+                continue;
+            };
+            if !t.is_dir() && !t.is_file() {
+                continue;
+            }
+            let rel = if path.is_empty() {
+                name
+            } else {
+                format!("{path}/{name}")
+            };
+            entries.push(Entry {
+                path: rel,
+                directory: t.is_dir(),
+                ..Default::default()
+            });
+        }
+        entries.sort_by_cached_key(|item| (!item.directory, item.path.to_lowercase()));
+        Ok(entries)
+    }
+
+    fn record(&self, path: String, info: Stamp) -> Result<Record> {
+        let full = self.root.join(&path);
+        let body = read_content(&full, info)?;
+        let catalog = if is_markdown(&full) {
+            markdown::catalog(&body)
+        } else {
+            markdown::Catalog::default()
+        };
+        Ok(Record {
+            path,
+            stamp: info,
+            body,
+            catalog,
+        })
+    }
+
+    fn commit_batch(&self, c: &mut Connection, pending: &mut Vec<Record>) -> Result<()> {
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let n = pending.len();
+        let tx = c.transaction()?;
+        {
+            let mut replace = tx.prepare_cached("INSERT INTO files(path,folded,stem,changed,size,offline)
+                VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(path) DO UPDATE SET
+                changed=excluded.changed, size=excluded.size, offline=excluded.offline RETURNING id")?;
+            let mut del_properties = tx.prepare_cached("DELETE FROM properties WHERE source=?")?;
+            let mut add_property = tx.prepare_cached(
+                "INSERT OR IGNORE INTO properties(source,key,value,display) VALUES(?1,?2,?3,?4)",
+            )?;
+            let mut del_links = tx.prepare_cached("DELETE FROM links WHERE source=?")?;
+            let mut add_search = tx.prepare_cached(
+                "INSERT OR REPLACE INTO search(rowid,path,body) VALUES(?1,?2,?3)",
+            )?;
+            let mut add_link =
+                tx.prepare_cached("INSERT INTO links(source,name,target) VALUES(?1,?2,?3)")?;
+            for record in pending.drain(..) {
+                let m = record.stamp;
+                let id: i64 = replace.query_row(
+                    params![
+                        record.path,
+                        record.path.to_lowercase(),
+                        stem(&record.path),
+                        m.changed,
+                        m.size,
+                        m.offline
+                    ],
+                    |row| row.get(0),
+                )?;
+                del_links.execute([id])?;
+                del_properties.execute([id])?;
+                for (key, value) in record.catalog.properties {
+                    add_property.execute(params![id, key, value.to_lowercase(), value])?;
+                }
+                add_search.execute(params![id, record.path, record.body])?;
+                let mut seen = HashSet::new();
+                for link in record.catalog.links {
+                    let dest = link_path(&link);
+                    if dest.is_empty()
+                        || dest.contains("://")
+                        || dest.starts_with("mailto:")
+                        || !seen.insert(link.clone())
+                    {
+                        continue;
+                    }
+                    add_link.execute(params![id, stem(&dest), link])?;
+                }
+            }
+        }
+        tx.commit()?;
+        self.counters.indexed.fetch_add(n, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Reconcile a snapshot without reading unmodified file bodies. Every batch
+    /// publishes atomically. A cancelled or incomplete walk never prunes files.
+    pub fn scan(&self) -> Result<Progress> {
+        let mut c = self.writer.lock().map_err(|_| "Cache unavailable")?;
+        for counter in [
+            &self.counters.visited,
+            &self.counters.indexed,
+            &self.counters.failed,
+            &self.counters.deferred,
+        ] {
+            counter.store(0, Ordering::Relaxed);
+        }
+        self.counters.busy.store(true, Ordering::Release);
+        let result = self.walk(&mut c);
+        self.counters.busy.store(false, Ordering::Release);
+        result?;
+        Ok(self.progress())
+    }
+
+    fn walk(&self, c: &mut Connection) -> Result<()> {
+        let mut previous = {
+            let mut q = c.prepare("SELECT path,changed,size,offline,id FROM files")?;
+            q.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    (
+                        Stamp {
+                            changed: r.get(1)?,
+                            size: r.get(2)?,
+                            offline: r.get(3)?,
+                        },
+                        r.get::<_, i64>(4)?,
+                    ),
+                ))
+            })?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?
+        };
+        // File reads run independently of SQLite. Two bounded queues prevent
+        // a large vault from filling RAM, even when the next files are huge.
+        let complete = thread::scope(|scope| -> Result<bool> {
+            let concurrency =
+                thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(2, 6));
+            let (publish, records) = mpsc::sync_channel::<Record>(16);
+            let mut senders = Vec::with_capacity(concurrency);
+            for _ in 0..concurrency {
+                let (send, jobs) = mpsc::sync_channel::<ReadJob>(64);
+                senders.push(send);
+                let publish = publish.clone();
+                scope.spawn(move || {
+                    for job in jobs {
+                        if self.cancel.load(Ordering::Acquire) {
+                            return;
+                        }
+                        match self.read_changed(job) {
+                            Ok(Some(record)) => {
+                                if publish.send(record).is_err() {
+                                    return;
+                                }
+                            }
+                            Ok(None) => (),
+                            Err(_) => {
+                                self.counters.failed.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                });
+            }
+            drop(publish);
+            let inventory = scope.spawn(|| self.enumerate(&mut previous, senders));
+            let mut pending = Vec::with_capacity(BATCH);
+            let mut bytes = 0;
+            for record in records {
+                if self.cancel.load(Ordering::Acquire) {
+                    return Ok(false);
+                }
+                bytes += record.body.len();
+                pending.push(record);
+                if pending.len() >= BATCH || bytes >= 8 * 1024 * 1024 {
+                    self.commit_batch(c, &mut pending)?;
+                    bytes = 0;
+                }
+            }
+            self.commit_batch(c, &mut pending)?;
+            inventory
+                .join()
+                .map_err(|_| "The directory walk stopped unexpectedly")?
+        })?;
+        if complete && !self.cancel.load(Ordering::Acquire) && !previous.is_empty() {
+            let tx = c.transaction()?;
+            for (_, id) in previous.into_values() {
+                tx.prepare_cached("DELETE FROM search WHERE rowid=?")?
+                    .execute([id])?;
+                tx.prepare_cached("DELETE FROM files WHERE id=?")?
+                    .execute([id])?;
+            }
+            tx.commit()?;
+        }
+        self.count(c)
+    }
+
+    fn read_changed(&self, job: ReadJob) -> Result<Option<Record>> {
+        let info = stamp(&job.item.metadata()?);
+        if info.offline {
+            self.counters.deferred.fetch_add(1, Ordering::Relaxed);
+        }
+        if job.previous == Some(info) {
+            return Ok(None);
+        }
+        self.record(job.path, info).map(Some)
+    }
+
+    fn enumerate(
+        &self,
+        previous: &mut HashMap<String, (Stamp, i64)>,
+        senders: Vec<SyncSender<ReadJob>>,
+    ) -> Result<bool> {
+        let mut dirs = vec![self.root.clone()];
+        let mut complete = true;
+        let mut next = 0;
+        while let Some(dir) = dirs.pop() {
+            let items = match fs::read_dir(&dir) {
+                Ok(items) => items,
+                Err(e) if dir == self.root => return Err(e.into()),
+                Err(_) => {
+                    complete = false;
+                    self.counters.failed.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
+            };
+            for item in items {
+                if self.cancel.load(Ordering::Acquire) {
+                    return Ok(false);
+                }
+                let Ok(item) = item else {
+                    complete = false;
+                    continue;
+                };
+                let Ok(name) = item.file_name().into_string() else {
+                    continue;
+                };
+                if hidden(&name) {
+                    continue;
+                }
+                let Ok(t) = item.file_type() else {
+                    complete = false;
+                    continue;
+                };
+                if t.is_dir() {
+                    dirs.push(item.path());
+                    continue;
+                }
+                if !t.is_file() {
+                    continue;
+                }
+                let path = item
+                    .path()
+                    .strip_prefix(&self.root)?
+                    .to_string_lossy()
+                    .to_string();
+                let old = previous.remove(&path).map(|(stamp, _)| stamp);
+                self.counters.visited.fetch_add(1, Ordering::Relaxed);
+                if senders[next]
+                    .send(ReadJob {
+                        item,
+                        path,
+                        previous: old,
+                    })
+                    .is_err()
+                {
+                    return Ok(false);
+                }
+                next = (next + 1) % senders.len();
+            }
+        }
+        Ok(complete)
+    }
+
+    fn count(&self, c: &Connection) -> Result<()> {
+        let n = c.query_row("SELECT count(*) FROM files", [], |r| r.get(0))?;
+        self.counters.total.store(n, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// FSEvents supplies only changed paths. Directory events or a dropped
+    /// event stream are reconciled by scan() at the native boundary.
+    pub fn refresh(&self, paths: &[String]) -> Result<bool> {
+        let mut c = self.writer.lock().map_err(|_| "Cache unavailable")?;
+        let mut pending = Vec::new();
+        let mut bytes = 0;
+        let mut full_scan = false;
+        for path in paths {
+            if path.split('/').any(hidden) {
+                continue;
+            }
+            if self.cancel.load(Ordering::Acquire) {
+                break;
+            }
+            match self.absolute(path) {
+                Ok(p) if p.is_file() && self.root.join(path) == p => {
+                    let info = stamp(&p.metadata()?);
+                    let unchanged = c.query_row("SELECT 1 FROM files WHERE path=? AND changed=? AND size=? AND offline=?",
+                        params![path,info.changed,info.size,info.offline], |_|Ok(())).optional()?.is_some();
+                    if unchanged {
+                        continue;
+                    }
+                    let record = self.record(path.clone(), info)?;
+                    bytes += record.body.len();
+                    pending.push(record);
+                    if pending.len() >= BATCH || bytes > 8 * 1024 * 1024 {
+                        self.commit_batch(&mut c, &mut pending)?;
+                        bytes = 0;
+                    }
+                }
+                Ok(p) if p.is_dir() => full_scan = true,
+                Err(_) if !self.root.join(path).try_exists()? => {
+                    let tx = c.transaction()?;
+                    let id: Option<i64> = tx
+                        .query_row("SELECT id FROM files WHERE path=?", [path], |r| r.get(0))
+                        .optional()?;
+                    if let Some(id) = id {
+                        tx.execute("DELETE FROM search WHERE rowid=?", [id])?;
+                        tx.execute("DELETE FROM files WHERE id=?", [id])?;
+                    } else if tx
+                        .query_row(
+                            "SELECT 1 FROM files WHERE path>=?1 AND path<?2 LIMIT 1",
+                            params![format!("{path}/"), format!("{path}0")],
+                            |_| Ok(()),
+                        )
+                        .optional()?
+                        .is_some()
+                    {
+                        full_scan = true;
+                    }
+                    tx.commit()?;
+                }
+                _ => (),
+            }
+        }
+        self.commit_batch(&mut c, &mut pending)?;
+        self.count(&c)?;
+        Ok(full_scan)
+    }
+
+    fn property_search(
+        c: &Connection,
+        name: &str,
+        value: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<Entry>> {
+        let mut q = c.prepare(if value.is_some() {
+            "SELECT files.path,p.display FROM properties p JOIN files ON files.id=p.source
+             WHERE p.key=?1 AND p.value=?2 LIMIT ?3"
+        } else {
+            "SELECT files.path,p.display FROM properties p JOIN files ON files.id=p.source
+             WHERE p.key=?1 AND ?2 IS NULL LIMIT ?3"
+        })?;
+        let entries = q.query_map(params![name, value, limit], |r| {
+            let value: String = r.get(1)?;
+            Ok(Entry {
+                path: r.get(0)?,
+                snippet: if name.is_empty() {
+                    format!("#{value}")
+                } else {
+                    format!("{name} · {value}")
+                },
+                ..Default::default()
+            })
+        })?;
+        Ok(entries.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn search(&self, query: &str, names_only: bool, limit: usize) -> Result<Vec<Entry>> {
+        let c = connect(&self.db)?;
+        let limit = limit.clamp(1, 500);
+        let key = query.trim().to_lowercase();
+        if !names_only {
+            if let Some(tag) = key.strip_prefix("tag:").or_else(|| key.strip_prefix('#')) {
+                let tag = tag.trim().trim_start_matches('#');
+                if !tag.is_empty() {
+                    return Self::property_search(&c, "", Some(tag), limit);
+                }
+            }
+            if let Some(filter) = key.strip_prefix("property:") {
+                let (name, value) = filter
+                    .split_once('=')
+                    .map_or((filter, None), |(name, v)| (name, Some(v.trim())));
+                if !name.trim().is_empty() {
+                    return Self::property_search(&c, name.trim(), value, limit);
+                }
+            }
+        }
+        if key.is_empty() {
+            let mut q = c.prepare("SELECT path FROM files ORDER BY changed DESC LIMIT ?")?;
+            return Ok(q
+                .query_map([limit], |r| {
+                    Ok(Entry {
+                        path: r.get(0)?,
+                        ..Default::default()
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?);
+        }
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        // Preserve punctuation in file searches (dotted names, #, C++, etc).
+        let mut q = c.prepare(
+            "SELECT path FROM files WHERE instr(folded,?1)>0
+            ORDER BY stem=?1 DESC, instr(stem,?1)=1 DESC, length(path),path LIMIT ?2",
+        )?;
+        for path in q.query_map(
+            params![key, if names_only { limit } else { limit.min(20) }],
+            |r| r.get::<_, String>(0),
+        )? {
+            let path = path?;
+            seen.insert(path.clone());
+            out.push(Entry {
+                path,
+                ..Default::default()
+            });
+        }
+        let terms = key
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .take(16)
+            .map(|t| format!("\"{t}\"*"))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        if !terms.is_empty() && out.len() < limit {
+            let pattern = if names_only {
+                format!("path : ({terms})")
+            } else {
+                terms
+            };
+            // Sorting by FTS rank alone scores every match, even when the UI
+            // requests only a few hits. Bound the candidate set for very common
+            // words, then sort by relevance inside that set.
+            let mut q = c.prepare(
+                "SELECT path, preview FROM (
+                SELECT path,snippet(search,1,'','',' … ',18) AS preview,rank AS score
+                FROM search WHERE search MATCH ?1 LIMIT 1024 OFFSET 0
+            ) ORDER BY score LIMIT ?2",
+            )?;
+            for e in q.query_map(params![pattern, limit], |r| {
+                Ok(Entry {
+                    path: r.get(0)?,
+                    snippet: r.get::<_, String>(1)?.replace(['\n', '\r'], " "),
+                    ..Default::default()
+                })
+            })? {
+                let e = e?;
+                if seen.insert(e.path.clone()) {
+                    out.push(e);
+                }
+                if out.len() == limit {
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn resolve(&self, from: &str, target: &str) -> Result<Option<String>> {
+        let name = link_path(target);
+        if name.is_empty() {
+            return Ok(Some(from.to_owned()));
+        }
+        if name.contains("://") || name.starts_with("mailto:") {
+            return Ok(None);
+        }
+        let parent = Path::new(from).parent().unwrap_or_else(|| Path::new(""));
+        let mut candidates = Vec::new();
+        if !name.starts_with('/') {
+            candidates.push(parent.join(&name));
+        }
+        candidates.push(PathBuf::from(name.trim_start_matches('/')));
+        for path in candidates {
+            for suffix in ["", ".md", ".mdx"] {
+                let p = self.root.join(format!("{}{suffix}", path.display()));
+                if let Ok(full) = fs::canonicalize(p)
+                    && full.starts_with(&self.root)
+                    && full.is_file()
+                {
+                    return Ok(Some(
+                        full.strip_prefix(&self.root)?
+                            .to_string_lossy()
+                            .into_owned(),
+                    ));
+                }
+            }
+        }
+        if name.contains('/') {
+            return Ok(None);
+        }
+        let c = connect(&self.db)?;
+        let mut q = c.prepare(
+            "SELECT path FROM files WHERE stem=?1 OR stem=?2 ORDER BY length(path),path LIMIT 100",
+        )?;
+        let expected = name.to_lowercase();
+        let mut matches = Vec::new();
+        for result in q.query_map(params![stem(&name), expected], |r| r.get::<_, String>(0))? {
+            let path = result?;
+            let file = path.rsplit('/').next().unwrap_or(&path).to_lowercase();
+            if file == expected
+                || file == format!("{expected}.md")
+                || file == format!("{expected}.mdx")
+            {
+                matches.push(path);
+            }
+        }
+        Ok(matches.into_iter().next())
+    }
+
+    pub fn backlinks(&self, path: &str) -> Result<Vec<Entry>> {
+        let c = connect(&self.db)?;
+        let mut q = c.prepare(
+            "SELECT files.path,links.target FROM links JOIN files ON files.id=links.source
+            WHERE links.name=?1 OR links.name=?2 ORDER BY files.path LIMIT 1000",
+        )?;
+        let mut entries = Vec::new();
+        let key = stem(path);
+        let alternate = stem(&key);
+        for result in q.query_map(params![key, alternate], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (source, target) = result?;
+            if self.resolve(&source, &target)?.as_deref() == Some(path) {
+                entries.push(Entry {
+                    path: source,
+                    target,
+                    ..Default::default()
+                });
+                if entries.len() == 200 {
+                    break;
+                }
+            }
+        }
+        Ok(entries)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+    #[test]
+    fn scan_reuse_query_links_delete() -> Result<()> {
+        let t = tempdir()?;
+        let folder = t.path().join("Archive");
+        fs::create_dir_all(folder.join("Light"))?;
+        fs::write(
+            folder.join("Light/Optics.md"),
+            "Fresnel dispersion\n[[Read me#Start]]\n[Notes](../Read%20me.md)",
+        )?;
+        fs::write(
+            folder.join("Read me.md"),
+            "# Start\nAn entrée 🧪\n`[[Light/Optics]]`",
+        )?;
+        fs::write(folder.join("Clip.mp4"), "Fresnel")?;
+        fs::write(folder.join(".hidden"), "secret")?;
+        fs::write(folder.join("notes.txt"), [255, 254, 97, 0, 98, 0, 99, 0])?;
+        let v = Vault::new(&folder, &t.path().join("cache"))?;
+        assert_eq!(v.list("")?.len(), 4);
+        let m = v.scan()?;
+        assert_eq!((m.total, m.indexed), (4, 4));
+        assert_eq!(v.search("Fres disp", false, 60)?.len(), 1);
+        assert_eq!(v.search("entree", false, 60)?.len(), 1);
+        assert_eq!(v.search("abc", false, 60)?.len(), 1);
+        assert_eq!(v.search("fres", true, 60)?.len(), 0);
+        assert_eq!(v.scan()?.indexed, 0);
+        assert_eq!(v.backlinks("Read me.md")?.len(), 2);
+        assert!(v.backlinks("Light/Optics.md")?.is_empty());
+        assert_eq!(
+            v.resolve("Read me.md", "Optics")?.as_deref(),
+            Some("Light/Optics.md")
+        );
+        assert_eq!(v.resolve("Read me.md", "../cache")?, None);
+        fs::write(folder.join("Light/Optics.md"), "Ultraviolet")?;
+        assert!(!v.refresh(&["Light/Optics.md".into()])?);
+        assert_eq!(v.search("Ultrav", false, 60)?.len(), 1);
+        assert!(v.backlinks("Read me.md")?.is_empty());
+        fs::remove_file(folder.join("Read me.md"))?;
+        assert_eq!(v.scan()?.total, 3);
+        assert!(v.search("entree", false, 60)?.is_empty());
+        Ok(())
+    }
+}
