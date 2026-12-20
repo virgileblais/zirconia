@@ -3,14 +3,27 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var workspace: Workspace?
     var launchURL: URL?
+    var checks: Verification?
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let app = Workspace()
+        let testDirectory: URL?
+        if args.count >= 3 && args[1] == "--self-test" {
+            testDirectory = URL(fileURLWithPath: args[2], isDirectory: true)
+        } else {
+            testDirectory = nil
+        }
+        let app = Workspace(testDirectory: testDirectory)
         workspace = app
         app.installMenu()
-        if args.count > 1, !args[1].hasPrefix("-") { launchURL = URL(fileURLWithPath: args[1]) }
-        app.start(at: launchURL)
-        NSApp.activate()
+        if let testDirectory {
+            let harness = Verification(app, directory: testDirectory)
+            checks = harness
+            harness.run()
+        } else {
+            if args.count > 1, !args[1].hasPrefix("-") { launchURL = URL(fileURLWithPath: args[1]) }
+            app.start(at: launchURL)
+            NSApp.activate()
+        }
     }
     func application(_ sender: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
@@ -31,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 let delegate = AppDelegate()
 let app = NSApplication.shared
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(
+    CommandLine.arguments.contains("--self-test") ? .accessory : .regular)
 app.delegate = delegate
 app.run()

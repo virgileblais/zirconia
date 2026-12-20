@@ -18,7 +18,7 @@ else
     SWIFT_FLAGS += -Onone -g -whole-module-optimization -num-threads 4
 endif
 
-.PHONY: all debug run test check
+.PHONY: all debug run test verify check
 all: $(EXE)
 
 debug:
@@ -51,6 +51,11 @@ run: all
 test:
 	cargo test --locked
 	$(MAKE) core-test CONFIG=debug
+	$(MAKE) verify CONFIG=debug
+
+verify: all
+	bash scripts/test-fixtures.sh $(OUTPUT)/verification/fixtures
+	"$(EXE)" --self-test "$(abspath $(OUTPUT))/verification"
 
 .PHONY: core-test
 core-test: $(LIB)
