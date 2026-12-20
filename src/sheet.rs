@@ -1,0 +1,481 @@
+//! Pipe tables stay readable in any Markdown editor. Rules live in adjacent
+//! HTML comments so they travel with the file even without a Zirconia index.
+use crate::formula::{Axis, Change, adjusted, column_name, column_number, evaluate, shifted};
+use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Edit {
+    pub action: String,
+    pub row: usize,
+    pub col: usize,
+    pub value: String,
+    pub op: String,
+    pub color: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Rule {
+    col: usize,
+    op: String,
+    threshold: f64,
+    color: String,
+}
+
+impl Rule {
+    fn new(col: usize, op: &str, n: &str, color: &str) -> Result<Self, String> {
+        if !matches!(op, ">" | "<" | ">=" | "<=" | "=" | "!=") {
+            return Err("Unknown comparison".into());
+        }
+        if color.is_empty() || !color.chars().all(|c| c.is_ascii_alphanumeric() || c == '#') {
+            return Err("Invalid color".into());
+        }
+        let threshold = n
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .ok_or("Enter a number for the threshold")?;
+        Ok(Self {
+            col,
+            op: op.to_owned(),
+            threshold,
+            color: color.to_owned(),
+        })
+    }
+    fn matches(&self, s: &str) -> bool {
+        let Ok(n) = s.parse::<f64>() else {
+            return false;
+        };
+        match self.op.as_str() {
+            ">" => n > self.threshold,
+            "<" => n < self.threshold,
+            ">=" => n >= self.threshold,
+            "<=" => n <= self.threshold,
+            "!=" => n != self.threshold,
+            _ => n == self.threshold,
+        }
+    }
+}
+
+#[derive(Serialize, Debug)]
+pub struct Sheet {
+    pub source: String,
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    pub values: Vec<Vec<String>>,
+    pub colors: Vec<Vec<String>>,
+    pub rules: Vec<Rule>,
+    pub alignment: Vec<String>,
+}
+
+fn split(line: &str) -> Vec<String> {
+    let line = line.trim();
+    let line = line.strip_prefix('|').unwrap_or(line);
+    let mut fields = vec![];
+    let mut s = String::new();
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if matches!(chars.peek(), Some('|' | '\\')) => s.push(chars.next().unwrap()),
+            '|' => {
+                fields.push(s.trim().to_string());
+                s.clear();
+            }
+            _ => s.push(c),
+        }
+    }
+    if !s.is_empty() || !line.ends_with('|') {
+        fields.push(s.trim().to_string());
+    }
+    fields
+}
+fn line_of(fields: &[String]) -> String {
+    let cells = fields
+        .iter()
+        .map(|s| s.replace('\\', "\\\\").replace('|', "\\|"))
+        .collect::<Vec<_>>();
+    format!("| {} |", cells.join(" | "))
+}
+
+fn compare(a: &str, b: &str) -> Ordering {
+    if let (Ok(x), Ok(y)) = (a.parse::<f64>(), b.parse::<f64>()) {
+        x.total_cmp(&y)
+    } else if a.parse::<f64>().is_ok() {
+        Ordering::Less
+    } else if b.parse::<f64>().is_ok() {
+        Ordering::Greater
+    } else {
+        a.to_lowercase().cmp(&b.to_lowercase())
+    }
+}
+
+fn check_size(width: usize, rows: usize) -> Result<(), String> {
+    if width > 256 || rows.saturating_add(1).saturating_mul(width) > 200_000 {
+        return Err(
+            "This table is too large for the interactive grid. Edit the source instead.".into(),
+        );
+    }
+    Ok(())
+}
+
+fn adjust_formulas(rows: &mut [Vec<String>], axis: Axis, change: Change) {
+    for cell in rows.iter_mut().flatten().filter(|s| s.starts_with('=')) {
+        *cell = adjusted(cell, axis, change);
+    }
+}
+
+fn fill_value(previous: Option<&String>, source: &str) -> impl Fn(usize, Axis) -> String + use<> {
+    let series = previous.and_then(|cell| {
+        let first = cell.parse::<f64>().ok()?;
+        let second = source.parse::<f64>().ok()?;
+        Some((second, second - first))
+    });
+    let source = source.to_owned();
+    move |delta, axis| {
+        if let Some((start, step)) = series {
+            let value = start + step * delta as f64;
+            if value.is_finite() {
+                return value.to_string();
+            }
+        }
+        adjusted(&source, axis, Change::Shift(delta as isize))
+    }
+}
+
+pub fn run(raw: &str, edit: Edit) -> Result<Sheet, String> {
+    let mut lines = raw.lines();
+    let mut headers = split(lines.next().ok_or("Missing header")?);
+    let mut alignment = split(lines.next().ok_or("Missing table separator")?);
+    let width = headers.len();
+    if width == 0
+        || width != alignment.len()
+        || alignment.iter().any(|s| {
+            let hyphens = s.trim_matches(':');
+            hyphens.is_empty() || !hyphens.bytes().all(|c| c == b'-')
+        })
+    {
+        return Err("Invalid Markdown table".into());
+    }
+    check_size(width, 0)?;
+    let mut rows = vec![];
+    let mut rules = vec![];
+    for line in lines {
+        if let Some(format) = line
+            .strip_prefix("<!-- zirconia:format ")
+            .and_then(|l| l.strip_suffix("-->"))
+        {
+            let parts = format.split_whitespace().collect::<Vec<_>>();
+            let [col, op, value, color] = &parts[..] else {
+                return Err("Invalid formatting rule".into());
+            };
+            let col = column_number(col)
+                .filter(|n| *n < width)
+                .ok_or("Invalid rule column")?;
+            rules.push(Rule::new(col, op, value, color)?);
+        } else if !line.trim().is_empty() {
+            let mut row = split(line);
+            if row.len() > width {
+                return Err(
+                    "This row has extra cells. Edit it in the source to preserve them.".into(),
+                );
+            }
+            row.resize(width, String::new());
+            rows.push(row);
+        }
+        check_size(width, rows.len())?;
+    }
+    let Edit {
+        action,
+        row,
+        col,
+        value,
+        op,
+        color,
+    } = edit;
+    if col >= width {
+        return Err("Column is out of bounds".into());
+    }
+    if action != "paste" && value.contains(['\r', '\n']) {
+        return Err("Use one line per cell".into());
+    }
+    match action.as_str() {
+        "" | "view" => (),
+        "set" => rows.get_mut(row).ok_or("Invalid cell")?[col] = value,
+        "header" => headers[col] = value,
+        "sort" => {
+            let values = evaluate(&rows);
+            let mut indices = (0..rows.len()).collect::<Vec<_>>();
+            indices.sort_by(|&a, &b| {
+                let order = compare(&values[a][col], &values[b][col]);
+                if value == "desc" {
+                    order.reverse()
+                } else {
+                    order
+                }
+            });
+            rows = indices
+                .into_iter()
+                .enumerate()
+                .map(|(to, from)| {
+                    rows[from]
+                        .iter()
+                        .map(|v| shifted(v, to as isize - from as isize))
+                        .collect()
+                })
+                .collect();
+        }
+        "fill" => {
+            let source = rows.get(row).ok_or("Select a cell to fill down")?[col].clone();
+            let previous = row.checked_sub(1).map(|i| &rows[i][col]);
+            let fill = fill_value(previous, &source);
+            for (i, target) in rows.iter_mut().enumerate().skip(row + 1) {
+                target[col] = fill(i - row, Axis::Row);
+            }
+        }
+        "fillRight" => {
+            let cells = rows.get_mut(row).ok_or("Select a cell to fill right")?;
+            let source = cells[col].clone();
+            let previous = col.checked_sub(1).map(|i| &cells[i]);
+            let fill = fill_value(previous, &source);
+            for (i, target) in cells.iter_mut().enumerate().skip(col + 1) {
+                *target = fill(i - col, Axis::Column);
+            }
+        }
+        "row" | "insertRow" => {
+            let index = if action == "row" { rows.len() } else { row };
+            if index > rows.len() {
+                return Err("Row is out of bounds".into());
+            }
+            check_size(width, rows.len() + 1)?;
+            if index < rows.len() {
+                adjust_formulas(&mut rows, Axis::Row, Change::Insert(index));
+            }
+            rows.insert(index, vec![String::new(); width]);
+        }
+        "column" | "insertColumn" => {
+            check_size(width + 1, rows.len())?;
+            let index = if action == "column" { width } else { col };
+            if index < width {
+                adjust_formulas(&mut rows, Axis::Column, Change::Insert(index));
+                for rule in rules.iter_mut().filter(|r| r.col >= index) {
+                    rule.col += 1;
+                }
+            }
+            headers.insert(
+                index,
+                if value.is_empty() {
+                    column_name(index)
+                } else {
+                    value
+                },
+            );
+            alignment.insert(index, "---".into());
+            for r in &mut rows {
+                r.insert(index, String::new());
+            }
+        }
+        "deleteRow" if row < rows.len() => {
+            rows.remove(row);
+            adjust_formulas(&mut rows, Axis::Row, Change::Delete(row));
+        }
+        "deleteColumn" => {
+            if width == 1 {
+                return Err("The table needs at least one column".into());
+            }
+            headers.remove(col);
+            alignment.remove(col);
+            for r in &mut rows {
+                r.remove(col);
+            }
+            adjust_formulas(&mut rows, Axis::Column, Change::Delete(col));
+            rules.retain(|rule| rule.col != col);
+            for rule in rules.iter_mut().filter(|r| r.col > col) {
+                rule.col -= 1;
+            }
+        }
+        "paste" => {
+            // Clipboard tables use plain tab-separated values. Validate the
+            // whole rectangle before growing the grid or changing any cell.
+            if row > rows.len() || value.len() > 1_048_576 || value.contains('\0') {
+                return Err("Paste a smaller selection into a valid cell".into());
+            }
+            let tsv = value.replace("\r\n", "\n").replace('\r', "\n");
+            let tsv = tsv.strip_suffix('\n').unwrap_or(&tsv);
+            let height = tsv.split('\n').count();
+            let columns = tsv
+                .split('\n')
+                .map(|line| line.split('\t').count())
+                .max()
+                .unwrap_or(1);
+            let new_width = width.max(col + columns);
+            let new_height = rows.len().max(row + height);
+            check_size(new_width, new_height)?;
+            if new_width > width {
+                headers.extend((width..new_width).map(column_name));
+                alignment.resize(new_width, "---".into());
+                for r in &mut rows {
+                    r.resize(new_width, String::new());
+                }
+            }
+            rows.resize_with(new_height, || vec![String::new(); new_width]);
+            for (r, line) in tsv.split('\n').enumerate() {
+                for (c, field) in line.split('\t').enumerate() {
+                    rows[row + r][col + c] = field.trim().to_owned();
+                }
+            }
+        }
+        "clear" => rules.retain(|r| r.col != col),
+        "format" => rules.push(Rule::new(col, &op, &value, &color)?),
+        _ => return Err("Invalid table action".into()),
+    }
+    let values = evaluate(&rows);
+    let colors = values
+        .iter()
+        .map(|r| {
+            r.iter()
+                .enumerate()
+                .map(|(c, s)| {
+                    rules
+                        .iter()
+                        .rev()
+                        .find(|rule| rule.col == c && rule.matches(s))
+                        .map(|rule| rule.color.clone())
+                        .unwrap_or_default()
+                })
+                .collect()
+        })
+        .collect();
+    let source = if action.is_empty() || action == "view" {
+        raw.to_owned()
+    } else {
+        let mut lines = vec![line_of(&headers), line_of(&alignment)];
+        lines.extend(rows.iter().map(|r| line_of(r)));
+        lines.extend(rules.iter().map(|r| {
+            format!(
+                "<!-- zirconia:format {} {} {} {} -->",
+                column_name(r.col),
+                r.op,
+                r.threshold,
+                r.color
+            )
+        }));
+        lines.join("\n")
+    };
+    Ok(Sheet {
+        source,
+        headers,
+        rows,
+        values,
+        colors,
+        rules,
+        alignment,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn edit(source: &str, action: &str, row: usize, col: usize, value: &str) -> Sheet {
+        run(
+            source,
+            Edit {
+                action: action.into(),
+                row,
+                col,
+                value: value.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn paste_fill_and_structural_edits() {
+        let start = "| Price | Count |\n| --- | --- |\n| 1 | 2 |";
+        let pasted = edit(start, "paste", 0, 0, "4\t3\t=A1*B1\t\r\n2\t5\t=A2*B2\t\r\n");
+        assert_eq!(pasted.values[1], ["2", "5", "10", ""]);
+        let right = edit(&pasted.source, "fillRight", 0, 2, "");
+        assert_eq!(right.rows[0][3], "=B1*C1");
+        assert_eq!(right.values[0][3], "36");
+        let ruled = format!("{}\n<!-- zirconia:format C >= 10 green -->", right.source);
+        let col = edit(&ruled, "insertColumn", 0, 0, "Kind");
+        assert_eq!(col.rows[0][3], "=B1*C1");
+        assert_eq!(col.colors[0][3], "green");
+        let back = edit(&col.source, "deleteColumn", 0, 0, "");
+        assert_eq!(back.source, ruled);
+        let inserted = edit(&ruled, "insertRow", 1, 0, "");
+        assert_eq!(inserted.rows[2][2], "=A3*B3");
+        let deleted = edit(&inserted.source, "deleteRow", 0, 0, "");
+        assert_eq!(deleted.rows[1][2], "=A2*B2");
+        assert_eq!(deleted.values[1][2], "10");
+    }
+
+    #[test]
+    fn filling_numeric_progressions_and_limits() {
+        let start = "| A | B | C | D |\n| --- | --- | --- | --- |\n| 1 | 3 | | |";
+        assert_eq!(
+            edit(start, "fillRight", 0, 1, "").rows[0],
+            ["1", "3", "5", "7"]
+        );
+        let too_wide = Edit {
+            action: "paste".into(),
+            value: "\t".repeat(256),
+            ..Default::default()
+        };
+        assert!(run(start, too_wide).is_err());
+        let too_tall = Edit {
+            action: "paste".into(),
+            value: "\n".repeat(50_001),
+            ..Default::default()
+        };
+        assert!(run(start, too_tall).is_err());
+        let wide_header = format!("|{}|\n|{}|", "Header|".repeat(257), "---|".repeat(257));
+        assert!(run(&wide_header, Edit::default()).is_err());
+    }
+
+    #[test]
+    fn sort_fill_format_and_escape() {
+        let s = "| Item | Qty | Cost | Total |\n|:---|---:|---:|---:|\n| A\\|B | 4 | 5 | =B1*C1 |\n| B | 1 | 3 | |\n| C | 12 | 3 | |";
+        let filled = run(
+            s,
+            Edit {
+                action: "fill".into(),
+                col: 3,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(filled.values[2][3], "36");
+        assert_eq!(filled.rows[0][0], "A|B");
+        let sorted = run(
+            &filled.source,
+            Edit {
+                action: "sort".into(),
+                col: 3,
+                value: "desc".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(sorted.values[0][3], "36");
+        assert_eq!(sorted.rows[0][3], "=B1*C1");
+        let formatted = run(
+            &sorted.source,
+            Edit {
+                action: "format".into(),
+                col: 3,
+                value: "20".into(),
+                op: ">=".into(),
+                color: "green".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let reloaded = run(&formatted.source, Edit::default()).unwrap();
+        assert_eq!(reloaded.colors[1][3], "green");
+        assert_eq!(reloaded.colors[2][3], "");
+        assert_eq!(reloaded.source, formatted.source);
+        assert_eq!(reloaded.alignment, [":---", "---:", "---:", "---:"]);
+    }
+}

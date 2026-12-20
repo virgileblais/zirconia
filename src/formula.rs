@@ -1,0 +1,511 @@
+//! A bounded expression evaluator. Formulas never execute user code or access
+//! the filesystem. A1 is the first data cell (the header is not a data row).
+use regex::Regex;
+use std::sync::LazyLock;
+type Number = Result<f64, &'static str>;
+
+pub fn column_name(mut n: usize) -> String {
+    let mut name = String::new();
+    loop {
+        name.insert(0, (b'A' + (n % 26) as u8) as char);
+        if n < 26 {
+            break;
+        }
+        n = n / 26 - 1;
+    }
+    name
+}
+
+pub fn column_number(name: &str) -> Option<usize> {
+    name.bytes()
+        .try_fold(0usize, |n, c| {
+            if !c.is_ascii_alphabetic() {
+                return None;
+            }
+            n.checked_mul(26)?
+                .checked_add((c.to_ascii_uppercase() - b'A' + 1) as usize)
+        })?
+        .checked_sub(1)
+}
+
+// Match ranges as a unit. Deleting an endpoint can then shrink a range,
+// whereas a direct reference to a deleted cell must become an error.
+static REF: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)(\$?)([A-Z]+)(\$?)([1-9][0-9]*)\b",
+        r"(?:\s*:\s*(\$?)([A-Z]+)(\$?)([1-9][0-9]*)\b)?"
+    ))
+    .unwrap()
+});
+
+#[derive(Clone, Copy)]
+pub enum Axis {
+    Row,
+    Column,
+}
+
+#[derive(Clone, Copy)]
+pub enum Change {
+    Shift(isize),
+    Insert(usize),
+    Delete(usize),
+}
+
+#[derive(Clone, Copy)]
+struct Cell {
+    row: usize,
+    col: usize,
+    lock_row: bool,
+    lock_col: bool,
+}
+
+impl Cell {
+    fn parse(m: &regex::Captures<'_>, start: usize) -> Option<Self> {
+        Some(Self {
+            col: column_number(&m[start + 1])?,
+            row: m[start + 3].parse::<usize>().ok()?.checked_sub(1)?,
+            lock_col: !m[start].is_empty(),
+            lock_row: !m[start + 2].is_empty(),
+        })
+    }
+    fn coordinate(&self, axis: Axis) -> usize {
+        match axis {
+            Axis::Row => self.row,
+            Axis::Column => self.col,
+        }
+    }
+    fn adjust(mut self, axis: Axis, change: Change, other: Option<Cell>) -> Option<Self> {
+        let (pos, locked) = match axis {
+            Axis::Row => (&mut self.row, self.lock_row),
+            Axis::Column => (&mut self.col, self.lock_col),
+        };
+        *pos = match change {
+            Change::Shift(delta) if !locked => pos.checked_add_signed(delta)?,
+            Change::Insert(index) if *pos >= index => pos.checked_add(1)?,
+            Change::Delete(index) if *pos > index => *pos - 1,
+            Change::Delete(index) if *pos == index => match other?.coordinate(axis).cmp(&index) {
+                std::cmp::Ordering::Less => pos.checked_sub(1)?,
+                std::cmp::Ordering::Greater => *pos,
+                std::cmp::Ordering::Equal => return None,
+            },
+            _ => *pos,
+        };
+        self.row.checked_add(1)?;
+        Some(self)
+    }
+    fn label(self) -> String {
+        let fixed = |value| if value { "$" } else { "" };
+        format!(
+            "{}{}{}{}",
+            fixed(self.lock_col),
+            column_name(self.col),
+            fixed(self.lock_row),
+            self.row + 1
+        )
+    }
+}
+
+pub fn adjusted(value: &str, axis: Axis, change: Change) -> String {
+    if !value.starts_with('=') || matches!(change, Change::Shift(0)) {
+        return value.to_string();
+    }
+    REF.replace_all(value, |m: &regex::Captures<'_>| {
+        let replace = || -> Option<String> {
+            let first = Cell::parse(m, 1)?;
+            let last = if m.get(5).is_some() {
+                Some(Cell::parse(m, 5)?)
+            } else {
+                None
+            };
+            let left = first.adjust(axis, change, last)?;
+            let mut result = left.label();
+            if let Some(end) = last {
+                result.push(':');
+                result.push_str(&end.adjust(axis, change, Some(first))?.label());
+            }
+            Some(result)
+        };
+        replace().unwrap_or_else(|| "#REF!".to_owned())
+    })
+    .into_owned()
+}
+
+pub fn shifted(value: &str, delta: isize) -> String {
+    adjusted(value, Axis::Row, Change::Shift(delta))
+}
+
+#[derive(Clone, Copy)]
+enum State {
+    Empty,
+    Busy,
+    Value(Number),
+}
+
+struct Calc<'a> {
+    rows: &'a [Vec<String>],
+    cache: Vec<Vec<State>>,
+    steps: usize,
+}
+
+impl Calc<'_> {
+    fn cell(&mut self, row: usize, col: usize, depth: u16) -> Number {
+        if depth > 96 {
+            return Err("#DEPTH!");
+        }
+        match self.cache.get(row).and_then(|r| r.get(col)) {
+            Some(State::Busy) => return Err("#CYCLE!"),
+            Some(State::Value(n)) => return *n,
+            None => return Err("#REF!"),
+            Some(State::Empty) => (),
+        }
+        self.cache[row][col] = State::Busy;
+        let s = self.rows[row][col].trim();
+        let result = if let Some(expr) = s.strip_prefix('=') {
+            let mut reader = Reader {
+                source: expr.as_bytes(),
+                i: 0,
+                calc: self,
+            };
+            reader.expr(0, depth + 1).and_then(|n| {
+                if reader.peek().is_none() {
+                    Ok(n)
+                } else {
+                    Err("#SYNTAX!")
+                }
+            })
+        } else if s.is_empty() {
+            Ok(0.0)
+        } else {
+            s.parse().map_err(|_| "#VALUE!")
+        };
+        let result = result.and_then(|n| if n.is_finite() { Ok(n) } else { Err("#NUM!") });
+        self.cache[row][col] = State::Value(result);
+        result
+    }
+}
+
+struct Reader<'a, 'b, 'c> {
+    source: &'a [u8],
+    i: usize,
+    calc: &'b mut Calc<'c>,
+}
+
+impl Reader<'_, '_, '_> {
+    fn peek(&mut self) -> Option<u8> {
+        while self.source.get(self.i).is_some_and(u8::is_ascii_whitespace) {
+            self.i += 1;
+        }
+        self.source.get(self.i).copied()
+    }
+    fn eat(&mut self, c: u8) -> bool {
+        if self.peek() == Some(c) {
+            self.i += 1;
+            true
+        } else {
+            false
+        }
+    }
+    fn take(&mut self, matches: impl Fn(u8) -> bool) -> &str {
+        let a = self.i;
+        while self.source.get(self.i).is_some_and(|c| matches(*c)) {
+            self.i += 1;
+        }
+        std::str::from_utf8(&self.source[a..self.i]).unwrap_or_default()
+    }
+    fn reference(&mut self) -> Option<(usize, usize)> {
+        self.eat(b'$');
+        let col = column_number(self.take(|c| c.is_ascii_alphabetic()))?;
+        self.eat(b'$');
+        let row = self
+            .take(|c| c.is_ascii_digit())
+            .parse::<usize>()
+            .ok()?
+            .checked_sub(1)?;
+        Some((row, col))
+    }
+    // IF must avoid evaluating unused references or arithmetic, including a
+    // division by zero the condition was written to prevent.
+    fn skip_branch(&mut self, delimiter: u8) -> Result<(), &'static str> {
+        let start = self.i;
+        let mut level = 0usize;
+        while let Some(&c) = self.source.get(self.i) {
+            self.i += 1;
+            match c {
+                b'(' => level += 1,
+                b')' if level > 0 => level -= 1,
+                b',' | b')' if level == 0 => {
+                    return if c == delimiter
+                        && self.source[start..self.i - 1]
+                            .iter()
+                            .any(|b| !b.is_ascii_whitespace())
+                    {
+                        Ok(())
+                    } else {
+                        Err("#SYNTAX!")
+                    };
+                }
+                _ => (),
+            }
+        }
+        Err("#SYNTAX!")
+    }
+    fn conditional(&mut self, depth: u16) -> Number {
+        let condition = self.expr(0, depth + 1)?;
+        if !self.eat(b',') {
+            return Err("#SYNTAX!");
+        }
+        if condition != 0.0 {
+            let result = self.expr(0, depth + 1)?;
+            if !self.eat(b',') {
+                return Err("#SYNTAX!");
+            }
+            self.skip_branch(b')')?;
+            Ok(result)
+        } else {
+            self.skip_branch(b',')?;
+            let result = self.expr(0, depth + 1)?;
+            if !self.eat(b')') {
+                return Err("#SYNTAX!");
+            }
+            Ok(result)
+        }
+    }
+    fn function(&mut self, name: &str, depth: u16) -> Number {
+        if name == "IF" {
+            return self.conditional(depth);
+        }
+        let mut args = Vec::new();
+        loop {
+            let start = self.i;
+            if let Some((r1, c1)) = self.reference()
+                && self.eat(b':')
+            {
+                let (r2, c2) = self.reference().ok_or("#REF!")?;
+                if r1 > r2
+                    || c1 > c2
+                    || r2 >= self.calc.rows.len()
+                    || c2 >= self.calc.rows[r2].len()
+                {
+                    return Err("#REF!");
+                }
+                for r in r1..=r2 {
+                    for c in c1..=c2 {
+                        if self.calc.steps == 0 {
+                            return Err("#LIMIT!");
+                        }
+                        self.calc.steps -= 1;
+                        if self.calc.rows[r][c].trim().is_empty() {
+                            continue;
+                        }
+                        match self.calc.cell(r, c, depth + 1) {
+                            Err("#VALUE!") if !self.calc.rows[r][c].starts_with('=') => (),
+                            n => args.push(n?),
+                        }
+                    }
+                }
+            } else {
+                self.i = start;
+                args.push(self.expr(0, depth + 1)?);
+            }
+            if self.eat(b')') {
+                break;
+            }
+            if !self.eat(b',') {
+                return Err("#SYNTAX!");
+            }
+        }
+        match name {
+            "SUM" => Ok(args.iter().sum()),
+            "MIN" => args.into_iter().reduce(f64::min).ok_or("#VALUE!"),
+            "MAX" => args.into_iter().reduce(f64::max).ok_or("#VALUE!"),
+            "COUNT" => Ok(args.len() as f64),
+            "AVERAGE" | "AVG" if !args.is_empty() => {
+                Ok(args.iter().sum::<f64>() / args.len() as f64)
+            }
+            "ROUND" if (1..=2).contains(&args.len()) => {
+                let factor = 10.0f64
+                    .powi(args.get(1).copied().unwrap_or_default().clamp(-12.0, 12.0) as i32);
+                Ok((args[0] * factor).round() / factor)
+            }
+            "ABS" if args.len() == 1 => Ok(args[0].abs()),
+            "SQRT" if args.len() == 1 => Ok(args[0].sqrt()),
+            _ => Err("#NAME?"),
+        }
+    }
+    fn expr(&mut self, precedence: u8, depth: u16) -> Number {
+        if depth > 96 {
+            return Err("#DEPTH!");
+        }
+        if self.calc.steps == 0 {
+            return Err("#LIMIT!");
+        }
+        self.calc.steps -= 1;
+        let mut left = match self.peek() {
+            Some(b'(') => {
+                self.i += 1;
+                let n = self.expr(0, depth + 1)?;
+                if !self.eat(b')') {
+                    return Err("#SYNTAX!");
+                }
+                n
+            }
+            Some(b'-' | b'+') => {
+                let sign = self.source[self.i];
+                self.i += 1;
+                let n = self.expr(4, depth + 1)?;
+                if sign == b'-' { -n } else { n }
+            }
+            Some(b'0'..=b'9' | b'.') => self
+                .take(|c| c.is_ascii_digit() || c == b'.')
+                .parse()
+                .map_err(|_| "#SYNTAX!")?,
+            Some(b'a'..=b'z' | b'A'..=b'Z' | b'$') => {
+                let start = self.i;
+                let name = self.take(|c| c.is_ascii_alphabetic()).to_ascii_uppercase();
+                if self.eat(b'(') {
+                    self.function(&name, depth)?
+                } else {
+                    self.i = start;
+                    let (row, col) = self.reference().ok_or("#REF!")?;
+                    self.calc.cell(row, col, depth + 1)?
+                }
+            }
+            Some(b'#') => return Err("#REF!"),
+            _ => return Err("#SYNTAX!"),
+        };
+        loop {
+            if self.eat(b'%') {
+                left /= 100.;
+                continue;
+            }
+            let Some(op) = self.peek() else {
+                break;
+            };
+            let level = match op {
+                b'<' | b'>' | b'=' | b'!' => 1,
+                b'+' | b'-' => 2,
+                b'*' | b'/' => 3,
+                b'^' => 4,
+                _ => break,
+            };
+            if level < precedence {
+                break;
+            }
+            self.i += 1;
+            let eq = level == 1 && self.eat(b'=');
+            let neq = op == b'<' && !eq && self.eat(b'>');
+            let right = self.expr(if op == b'^' { level } else { level + 1 }, depth + 1)?;
+            left = match op {
+                b'+' => left + right,
+                b'-' => left - right,
+                b'*' => left * right,
+                b'/' if right == 0.0 => return Err("#DIV/0!"),
+                b'/' => left / right,
+                b'^' => left.powf(right),
+                b'=' => (left == right) as i32 as f64,
+                b'!' | b'<' if neq || op == b'!' && eq => (left != right) as i32 as f64,
+                b'>' => (left > right || eq && left == right) as i32 as f64,
+                b'<' => (left < right || eq && left == right) as i32 as f64,
+                _ => return Err("#SYNTAX!"),
+            };
+        }
+        Ok(left)
+    }
+}
+
+pub fn evaluate(rows: &[Vec<String>]) -> Vec<Vec<String>> {
+    let mut calc = Calc {
+        rows,
+        cache: rows
+            .iter()
+            .map(|row| vec![State::Empty; row.len()])
+            .collect(),
+        steps: 2_000_000,
+    };
+    rows.iter()
+        .enumerate()
+        .map(|(r, row)| {
+            row.iter()
+                .enumerate()
+                .map(|(c, raw)| {
+                    if !raw.trim_start().starts_with('=') {
+                        return raw.clone();
+                    }
+                    match calc.cell(r, c, 0) {
+                        Ok(0.0) => "0".into(),
+                        Ok(n) if n.abs() < 1e-9 || n.abs() > 1e14 => format!("{n:e}"),
+                        Ok(n) => format!("{n:.10}")
+                            .trim_end_matches('0')
+                            .trim_end_matches('.')
+                            .to_owned(),
+                        Err(msg) => msg.into(),
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn formula_dependencies_errors() {
+        let rows = [
+            ["3", "4", "=SQRT(A1^2 + B1^2)", "=IF(C1>=5,10,0)", "=E1"],
+            ["=AVERAGE(A1:B1)", "=C2", "=B2", "=A1/0", "=ROUND(1/6,2)"],
+            ["=SUM(A1:A2,2*3)", "=50%*4", "=A5", "=SUM(A1:E1)", "=2^3^2"],
+        ]
+        .map(|row| row.map(String::from).to_vec());
+        let values = evaluate(&rows);
+        assert_eq!(values[0], ["3", "4", "5", "10", "#CYCLE!"]);
+        assert_eq!(values[1], ["3.5", "#CYCLE!", "#CYCLE!", "#DIV/0!", "0.17"]);
+        assert_eq!(values[2], ["12.5", "2", "#REF!", "#CYCLE!", "512"]);
+    }
+    #[test]
+    fn conditional_evaluates_only_the_selected_branch() {
+        let rows = [[
+            "0",
+            "=IF(A1=0,0,42/A1)",
+            "=IF(A1>0,SUM(B1:C1,1),IF(1,8,1/0))+1",
+            "=IF(0,1)",
+        ]]
+        .map(|r| r.map(String::from).to_vec());
+        assert_eq!(evaluate(&rows)[0], ["0", "0", "9", "#SYNTAX!"]);
+    }
+
+    #[test]
+    fn structural_edits_move_locked_cells_and_shrink_ranges() {
+        assert_eq!(
+            adjusted("=A1+$A$2+A3+SUM(A1:A3)", Axis::Row, Change::Delete(1)),
+            "=A1+#REF!+A2+SUM(A1:A2)"
+        );
+        assert_eq!(
+            adjusted("=SUM($A$1:C4)+B1", Axis::Column, Change::Delete(0)),
+            "=SUM($A$1:B4)+A1"
+        );
+        assert_eq!(
+            adjusted("=SUM(A2:A5)+A5", Axis::Row, Change::Delete(4)),
+            "=SUM(A2:A4)+#REF!"
+        );
+        assert_eq!(
+            adjusted("=SUM(A1:B1)+$C$2", Axis::Column, Change::Insert(1)),
+            "=SUM(A1:C1)+$D$2"
+        );
+        assert_eq!(
+            adjusted("=SUM(A1:B1)+$C$2", Axis::Column, Change::Shift(1)),
+            "=SUM(B1:C1)+$C$2"
+        );
+    }
+
+    #[test]
+    fn refs() {
+        for i in 0..1000 {
+            assert_eq!(column_number(&column_name(i)), Some(i));
+        }
+        assert_eq!(
+            shifted("=SUM(A2:B3)+$B7+C$2+$D$4", 2),
+            "=SUM(A4:B5)+$B9+C$2+$D$4"
+        );
+    }
+}
