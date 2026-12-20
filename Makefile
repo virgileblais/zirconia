@@ -1,8 +1,11 @@
 SHELL := /bin/bash
+APP_NAME := Zirconia
 TARGET := $(shell uname -m)-apple-macosx26.0
 SDK := $(shell xcrun --sdk macosx --show-sdk-path)
 CONFIG ?= release
 OUTPUT := build/$(CONFIG)
+APP := $(OUTPUT)/$(APP_NAME).app
+EXE := $(APP)/Contents/MacOS/$(APP_NAME)
 LIB := target/$(CONFIG)/libzirconia.a
 SWIFT := $(wildcard app/*.swift)
 SWIFT_FLAGS := -target $(TARGET) -sdk $(SDK) -swift-version 5 -module-cache-path build/ModuleCache -import-objc-header app/Bridge.h
@@ -15,18 +18,36 @@ else
     SWIFT_FLAGS += -Onone -g -whole-module-optimization -num-threads 4
 endif
 
-.PHONY: all check
-all: $(LIB) check
+.PHONY: all debug run test check
+all: $(EXE)
+
+debug:
+	$(MAKE) CONFIG=debug all
 
 $(LIB): $(wildcard src/*.rs) Cargo.lock Cargo.toml
 	cargo build --locked --lib $(CARGO_FLAGS)
+
+build/Zirconia.icns: scripts/Icon.swift
+	mkdir -p build/Zirconia.iconset
+	swift -sdk "$(SDK)" -module-cache-path build/ModuleCache scripts/Icon.swift
+	iconutil -c icns build/Zirconia.iconset -o $@
+
+$(EXE): $(LIB) $(SWIFT) app/Info.plist app/Bridge.h Makefile build/Zirconia.icns $(shell find Resources -type f | sed 's/ /\\ /g')
+	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
+	cp app/Info.plist "$(APP)/Contents/"
+	cp -R Resources/ "$(APP)/Contents/Resources/"
+	cp build/Zirconia.icns "$(APP)/Contents/Resources/"
+	swiftc $(SWIFT_FLAGS) $(SWIFT) $(LIB) $(LINK_FLAGS) -o "$@"
+	codesign --force --sign - "$(APP)"
 
 check:
 	cargo fmt --check
 	cargo clippy --locked --all-targets -- -D warnings
 	swiftc $(SWIFT_FLAGS) -typecheck $(SWIFT)
 
-.PHONY: test
+run: all
+	open "$(APP)"
+
 test:
 	cargo test --locked
 	$(MAKE) core-test CONFIG=debug
@@ -36,3 +57,9 @@ core-test: $(LIB)
 	mkdir -p $(OUTPUT)
 	swiftc $(SWIFT_FLAGS) app/Core.swift app/Storage.swift app/Projection.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
 	$(OUTPUT)/CoreChecks
+
+.PHONY: package
+package: all
+	codesign --verify --strict --verbose=2 "$(APP)"
+	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "$(OUTPUT)/Zirconia.zip"
+	unzip -tq "$(OUTPUT)/Zirconia.zip"

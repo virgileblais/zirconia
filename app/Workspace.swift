@@ -1,0 +1,630 @@
+import AppKit
+
+final class Workspace: NSObject, NSWindowDelegate {
+    let window: NSWindow
+    let view: WorkspaceView
+    let prefs: UserDefaults
+    private let testDomain: String?
+    let cache: URL
+    let starter: URL
+    let testing: Bool
+    let scratch: URL?
+    let quick = QuickOpen()
+    var editor: SourceEditor { view.editor }
+    var nav: Navigator { view.sidebar }
+    private(set) var vault: Vault?
+    private(set) var current = ""
+    private(set) var file: OpenFile?
+    private(set) var preview: FilePreview?
+    private(set) var loaded = false
+    private(set) var edited = false
+    private var watcher: VaultWatcher?
+    private var indexTimer: Timer?
+    private var autoSave: DispatchWorkItem?
+    private var readGeneration = 0
+    private var saveBlocked = false
+    private var previous = [String]()
+    private var future = [String]()
+    private var savedOffsets = [String: Int]()
+    let attachments = DispatchQueue(label: "Zirconia.attachments", qos: .userInitiated)
+    var importsInProgress = 0
+    var afterImports: (() -> Void)?
+    private let loading = DispatchQueue(label: "Zirconia.open", qos: .userInitiated)
+    var didLoad: (() -> Void)?
+    var key: String { "vault." + (vault?.id ?? "") + "." }
+
+    init(testDirectory: URL? = nil) {
+        testing = testDirectory != nil
+        let files = FileManager.default
+        testDomain = testing ? "Zirconia.Tests.\(UUID().uuidString)" : nil
+        if let testDomain {
+            prefs = UserDefaults(suiteName: testDomain)!
+        } else {
+            prefs = .standard
+        }
+        scratch =
+            testing
+            ? files.temporaryDirectory.appendingPathComponent("ZirconiaVerify-" + UUID().uuidString, isDirectory: true)
+            : nil
+        let cacheDir = scratch ?? files.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let support = scratch ?? files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        cache = cacheDir.appendingPathComponent("Zirconia/Index", isDirectory: true)
+        starter = support.appendingPathComponent("Zirconia/Fieldbook", isDirectory: true)
+        let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1400, height: 920)
+        let size =
+            testing
+            ? NSSize(width: 1300, height: 848)
+            : NSSize(width: min(1330, screen.width - 60), height: min(870, screen.height - 50))
+        window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered,
+            defer: false)
+        view = WorkspaceView(frame: NSRect(origin: .zero, size: size))
+        super.init()
+        window.title = "Zirconia"
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = .page
+        window.contentMinSize = NSSize(width: 760, height: 540)
+        window.contentView = view
+        window.delegate = self
+        window.center()
+        if !testing { window.setFrameAutosaveName("ZirconiaWindow") }
+        view.sidebarVisible = !prefs.bool(forKey: "hideSidebar")
+        view.inspectorVisible = !prefs.bool(forKey: "hideInspector")
+        view.formatVisible = !prefs.bool(forKey: "hideToolbar")
+        if prefs.double(forKey: "sidebarWidth") > 0 {
+            view.sidebarWidth = CGFloat(prefs.double(forKey: "sidebarWidth"))
+        }
+        if prefs.double(forKey: "fontSize") > 0 { editor.fontSize = CGFloat(prefs.double(forKey: "fontSize")) }
+        connect()
+    }
+
+    func start(at path: URL? = nil) {
+        if !testing { window.makeKeyAndOrderFront(nil) }
+        view.layoutSubtreeIfNeeded()
+        if let path {
+            openURL(path)
+            return
+        }
+        if let previous = prefs.string(forKey: "lastFolder"), FileManager.default.fileExists(atPath: previous) {
+            if use(URL(fileURLWithPath: previous)) { return }
+        }
+        openStarter()
+    }
+    func openStarter() {
+        do {
+            if !FileManager.default.fileExists(atPath: starter.path) { try Starter.install(at: starter) }
+            _ = use(starter)
+        } catch { show(error) }
+    }
+    func openURL(_ url: URL) {
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) else {
+            show(AppError("This file or folder could not be found."))
+            return
+        }
+        if directory.boolValue {
+            _ = use(url)
+            return
+        }
+        if let relative = vault?.relative(url) {
+            open(relative)
+        } else {
+            _ = use(url.deletingLastPathComponent(), path: url.lastPathComponent)
+        }
+    }
+    func show(_ error: Error) {
+        if testing { fputs("Workspace error: \(error.localizedDescription)\n", stderr) } else { presentError(error) }
+    }
+
+    private func connect() {
+        nav.openItem = { [weak self] path in
+            guard let self else { return }
+            let term = self.nav.searchTerm
+            self.open(path, search: term.isEmpty ? nil : term)
+        }
+        nav.context = { [weak self] item in self?.fileMenu(item) }
+        nav.onSearchEnd = { [weak self] in if let self { self.window.makeFirstResponder(self.editor.text) } }
+        nav.onSwitcher = { [weak self] button in self?.foldersMenu().show(below: button) }
+        nav.newNote.run = { [weak self] in self?.create() }
+        nav.newFolder.run = { [weak self] in self?.create(folder: true) }
+        nav.toggle.run = { [weak self] in self?.toggleSidebar() }
+        nav.open.run = { [weak self] in self?.chooseFolder() }
+        nav.settings.run = { [weak self] in if let self { self.foldersMenu().show(below: self.nav.settings) } }
+        view.showSidebar.run = nav.toggle.run
+        view.back.run = { [weak self] in self?.navigate(back: true) }
+        view.forward.run = { [weak self] in self?.navigate(back: false) }
+        view.details.run = { [weak self] in self?.toggleInspector() }
+        view.star.run = { [weak self] in if let self { self.favorite(self.current) } }
+        view.mode.target = self
+        view.mode.action = #selector(changeMode)
+        view.menuButton.run = { [weak self] in
+            if let self {
+                self.fileMenu(self.current.isEmpty ? nil : Entry(path: self.current)).show(below: self.view.menuButton)
+            }
+        }
+        view.toolbar.onLink = { [weak self] in self?.insertLink() }
+        view.toolbar.onEmbed = { [weak self] in self?.insertLink(embed: true) }
+        view.toolbar.onWebsite = { [weak self] in self?.website() }
+        view.toolbar.onImport = { [weak self] in self?.importFiles() }
+        let inspector = view.inspector
+        inspector.onOpen = { [weak self] in self?.follow($0) }
+        inspector.onFold = { [weak self] in self?.editor.toggle($0) }
+        inspector.onAnchor = { [weak self] h in self?.editor.focus(NSRange(location: h.start, length: 0), edit: false) }
+        inspector.onSearch = { [weak self] query in self?.searchVault(query) }
+        editor.onSearch = inspector.onSearch
+        inspector.onProperty = { [weak self] field in self?.editor.changeProperty(field) }
+        inspector.onIcon = { [weak self] in if let self { self.customIcon(Entry(path: self.current)) } }
+        inspector.onBacklink = { [weak self] entry in self?.open(entry.path, search: entry.target) }
+
+        editor.onChanged = { [weak self] text in self?.didEdit(text) }
+        editor.onParsed = { [weak self] in
+            self?.view.inspector.rebuild()
+            self?.view.updatePosition()
+        }
+        editor.onPosition = { [weak self] in self?.view.updatePosition() }
+        editor.onOpen = inspector.onOpen
+        editor.onAttachments = { [weak self] items in self?.attach(items) }
+        editor.onWiki = { [weak self] range in self?.insertLink(range: range) }
+        editor.onNotice = { [weak self] in self?.view.notice($0) }
+        editor.makeBlock = { [weak self] block, raw in
+            guard let self, let vault = self.vault else { return nil }
+            switch block.kind {
+            case "table":
+                do {
+                    let table = try TableWidget(raw: raw)
+                    table.onNotice = self.editor.onNotice
+                    return table
+                } catch { return InvalidTable(error.localizedDescription) }
+            case "embed":
+                let embed = EmbedWidget(block: block, raw: raw, vault: vault, from: self.current)
+                embed.onNotice = self.editor.onNotice
+                return embed
+            case "callout": return CalloutWidget(block: block, size: self.editor.fontSize)
+            default: return nil
+            }
+        }
+    }
+
+    @objc private func changeMode() { setLive(view.mode.selectedSegment == 0) }
+    func toggleEditorMode() {
+        setLive(current.supportsSourcePreview ? file != nil : !editor.live)
+    }
+    func setLive(_ on: Bool) {
+        if current.supportsSourcePreview && loaded {
+            if on != (file == nil) { open(current, record: false, asSource: !on) }
+            view.mode.selectedSegment = file == nil ? 0 : 1
+            return
+        }
+        guard file != nil && editor.markdown else { return }
+        editor.setLive(on)
+        view.mode.selectedSegment = editor.live ? 0 : 1
+        if !editor.large { prefs.set(!editor.live, forKey: "raw") }
+    }
+    func storeState() {
+        guard vault != nil else { return }
+        prefs.set(nav.expandedPaths, forKey: key + "expanded")
+        prefs.set(nav.favorites, forKey: key + "favorites")
+        prefs.set(try? JSONEncoder().encode(nav.icons), forKey: key + "icons")
+        if !current.isEmpty && loaded { prefs.set(current, forKey: key + "file") }
+        prefs.set(Double(view.sidebarWidth), forKey: "sidebarWidth")
+        prefs.set(Double(editor.fontSize), forKey: "fontSize")
+    }
+
+    @discardableResult func use(_ root: URL, path: String? = nil) -> Bool {
+        guard flush() else { return false }
+        do {
+            let next = try Vault(root: root, cache: cache)
+            storeState()
+            readGeneration += 1
+            watcher = nil
+            vault?.cancel()
+            vault = next
+            indexTimer?.invalidate()
+            previous = []
+            future = []
+            view.back.isEnabled = false
+            view.forward.isEnabled = false
+            savedOffsets = [:]
+            current = ""
+            file = nil
+            preview = nil
+            loaded = false
+            let sample = next.root == starter.standardizedFileURL.resolvingSymlinksInPath()
+            prefs.set(next.root.path, forKey: "lastFolder")
+            var recent = prefs.stringArray(forKey: "recent") ?? []
+            recent.removeAll { $0 == next.root.path }
+            recent.insert(next.root.path, at: 0)
+            prefs.set(Array(recent.prefix(12)), forKey: "recent")
+            let icons = prefs.data(forKey: key + "icons").flatMap {
+                try? JSONDecoder().decode([String: FileIcon].self, from: $0)
+            }
+            nav.icons = icons ?? (sample ? Starter.icons : [:])
+            nav.favorites = prefs.stringArray(forKey: key + "favorites") ?? (sample ? Starter.pinned : [])
+            let expanded = prefs.stringArray(forKey: key + "expanded") ?? (sample ? Starter.expanded : [])
+            nav.use(next, expanded: expanded)
+            watcher = VaultWatcher(root: next.root) { [weak self] paths, full in self?.events(paths, full: full) }
+            if watcher == nil {
+                view.notice("External file watching is unavailable. Use Refresh Index after external changes.")
+            }
+            reindex()
+            let initial = path ?? prefs.string(forKey: key + "file") ?? (sample ? Starter.home : "")
+            if !initial.isEmpty && (path != nil || isLocalFile(next.url(initial))) {
+                open(initial)
+            } else {
+                editor.load("", path: "", live: false)
+                window.representedURL = nil
+                let placeholder = EmptyPreview(
+                    next.root.lastPathComponent,
+                    detail: "Choose a file in the sidebar or press ⌘P to find one.", icon: "folder", button: "New Note"
+                ) { [weak self] in self?.create() }
+                view.show(path: "", view: placeholder, fileKind: .other, favorite: false)
+                window.title = next.root.lastPathComponent + " — Zirconia"
+                view.inspector.isHidden = true
+                loading.async { [weak self] in
+                    let candidates = try? next.entries(in: "")
+                    let first = candidates?.first {
+                        !$0.directory && FileKind($0.path) == .markdown && isLocalFile(next.url($0.path))
+                    }
+                    DispatchQueue.main.async {
+                        guard let self, self.vault === next, self.current.isEmpty, let first else { return }
+                        self.open(first.path)
+                    }
+                }
+            }
+            return true
+        } catch {
+            show(error)
+            return false
+        }
+    }
+
+    func reindex() {
+        guard let vault else { return }
+        indexTimer?.invalidate()
+        indexTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            if let state = try? vault.status(), state.busy { self?.nav.showStatus(state) }
+        }
+        vault.indexing.async { [weak self] in
+            let summary = Result { try vault.scan() }
+            DispatchQueue.main.async {
+                guard let self, self.vault === vault else { return }
+                self.indexTimer?.invalidate()
+                switch summary {
+                case .success(let state):
+                    self.nav.showStatus(state)
+                    self.view.inspector.refreshLinks()
+                    self.editor.refreshMissingEmbeds()
+                case .failure(let error): self.nav.showError(error)
+                }
+            }
+        }
+    }
+
+    func events(_ paths: [String], full: Bool = false) {
+        guard let vault else { return }
+        if full {
+            nav.refreshRoot()
+            reindex()
+        } else {
+            nav.refreshFolders(for: paths)
+            vault.indexing.async { [weak self] in
+                do {
+                    try vault.refresh(paths)
+                    let summary = try vault.status()
+                    DispatchQueue.main.async {
+                        guard let self, self.vault === vault else { return }
+                        self.nav.showStatus(summary)
+                        self.view.inspector.refreshLinks()
+                        self.editor.refreshMissingEmbeds()
+                    }
+                } catch {
+                    DispatchQueue.main.async { [weak self] in self?.nav.showError(error) }
+                }
+            }
+        }
+        if let file, full || paths.contains(current) {
+            file.checkExternalChange { [weak self] changed in
+                guard let self, self.file === file, changed else { return }
+                if self.edited || !FileManager.default.fileExists(atPath: file.url.path) {
+                    self.view.saveStatus("Disk changed", symbolName: "exclamationmark.triangle")
+                    self.saveBlocked = true
+                } else {
+                    self.open(self.current, record: false, force: true)
+                }
+            }
+        }
+    }
+
+    func open(
+        _ path: String, fragment: String = "", search: String? = nil, record: Bool = true, force: Bool = false,
+        placeCaretAtEnd: Bool = false, asSource: Bool? = nil
+    ) {
+        guard let vault, !path.isEmpty else { return }
+        let url = vault.url(path)
+        guard vault.relative(url) == path else {
+            view.notice("Choose a file inside the vault.")
+            return
+        }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else {
+            view.notice("Couldn’t find \(url.lastPathComponent)")
+            return
+        }
+        let sourceLink: Bool
+        switch NoteAnchor(fragment) {
+        case .line, .text: sourceLink = true
+        default: sourceLink = false
+        }
+        let requestSource =
+            path.supportsSourcePreview && (asSource ?? (sourceLink || (force && current == path && file != nil)))
+        if current == path && loaded && !force && file != nil && asSource == nil {
+            if !fragment.isEmpty { editor.jump(fragment) }
+            if let search { findFirst(search) }
+            nav.select(path)
+            return
+        }
+        if !force && !flush() { return }
+        if file != nil { savedOffsets[current] = editor.sourceSelection.location }
+        if record && !current.isEmpty && current != path {
+            previous.append(current)
+            if previous.count > 200 { previous.removeFirst() }
+            future.removeAll()
+        }
+        readGeneration += 1
+        let token = readGeneration
+        current = path
+        file = nil
+        preview = nil
+        loaded = false
+        edited = false
+        saveBlocked = false
+        window.isDocumentEdited = false
+        window.representedURL = url
+        window.title = "\(url.lastPathComponent) — \(vault.root.lastPathComponent)"
+        view.back.isEnabled = !previous.isEmpty
+        view.forward.isEnabled = !future.isEmpty
+        nav.select(path)
+        let kind = FileKind(path)
+        let favorite = nav.favorites.contains(path)
+        let target = MediaTarget(path.wikiComponent + (fragment.isEmpty ? "" : "#" + fragment.wikiComponent))
+        func finish(_ item: (OpenFile, PreparedSource)?) {
+            let doc = item?.0
+            guard readGeneration == token && self.vault === vault else { return }
+            file = doc
+            if let doc {
+                view.show(path: path, fileKind: kind, favorite: favorite)
+                view.layoutSubtreeIfNeeded()
+                editor.load(doc.decoded.content, path: path, live: !prefs.bool(forKey: "raw"), prepared: item?.1)
+                view.updatePosition()
+                if placeCaretAtEnd {
+                    editor.focus(NSRange(location: editor.source.units, length: 0))
+                } else if !fragment.isEmpty {
+                    editor.jump(fragment)
+                } else if let search {
+                    findFirst(search)
+                } else if let caret = savedOffsets[path] {
+                    editor.focus(NSRange(location: caret, length: 0), edit: false)
+                    window.makeFirstResponder(editor.text)
+                } else {
+                    window.makeFirstResponder(editor.text)
+                }
+            } else {
+                // Release the previous note's players, delegates and undo stack.
+                editor.load("", path: "", live: false)
+                let media = FilePreview(url: url, target: target, compact: false)
+                media.onCopy = { [weak self] seconds in
+                    copyString("[[/\(path.wikiComponent)#t=\(Int(seconds))]]")
+                    self?.view.notice("Timestamp link copied")
+                }
+                preview = media
+                view.show(path: path, view: media, fileKind: kind, favorite: favorite)
+                if requestSource {
+                    view.notice("This file is binary or has an unsupported encoding. Showing its preview.")
+                }
+            }
+            view.inspector.show(path: path, vault: vault, note: doc != nil && kind == .markdown)
+            view.layoutSubtreeIfNeeded()
+            loaded = true
+            prefs.set(path, forKey: key + "file")
+            didLoad?()
+        }
+        if kind.editable || kind == .other || requestSource {
+            view.show(path: path, view: Panel(fill: .page), fileKind: kind, favorite: favorite)
+            loading.async { [weak self] in
+                let result: Result<(OpenFile, PreparedSource)?, Error> = Result {
+                    if kind == .other || requestSource {
+                        // Probe unknown extensions before treating a movie or archive as text.
+                        let handle = try FileHandle(forReadingFrom: url)
+                        defer { try? handle.close() }
+                        let probe = try handle.read(upToCount: 8192) ?? Data()
+                        if probe.contains(0) && !FileText.hasUnicodeBOM(probe) { return nil }
+                    }
+                    do {
+                        let file = try OpenFile(url: url)
+                        return (file, PreparedSource(file.decoded.content, markdown: kind == .markdown))
+                    } catch StorageIssue.invalidEncoding { return nil }
+                }
+                DispatchQueue.main.async {
+                    guard let self, self.readGeneration == token else { return }
+                    switch result {
+                    case .success(let doc): finish(doc)
+                    case .failure(let error):
+                        self.view.show(
+                            path: path,
+                            view: EmptyPreview(
+                                "Couldn’t open this file", detail: error.localizedDescription,
+                                icon: "exclamationmark.triangle", button: "Try Again"
+                            ) { [weak self] in self?.open(path, record: false) },
+                            fileKind: kind, favorite: favorite)
+                        self.show(error)
+                    }
+                }
+            }
+        } else {
+            finish(nil)
+        }
+    }
+
+    private func findFirst(_ term: String) {
+        let match = editor.source.ns.range(of: term, options: [.caseInsensitive, .diacriticInsensitive])
+        if match.location != NSNotFound {
+            editor.focus(match)
+            editor.text.showFindIndicator(for: editor.text.selectedRange())
+        }
+    }
+    func navigate(back: Bool) {
+        guard flush() else { return }
+        if back, let path = previous.popLast() {
+            future.append(current)
+            open(path, record: false)
+        } else if !back, let path = future.popLast() {
+            previous.append(current)
+            open(path, record: false)
+        }
+    }
+    func follow(_ target: String) {
+        guard let vault else { return }
+        let anchor = MediaTarget(target)
+        if anchor.isRemote || target.lowercased().hasPrefix("mailto:") {
+            if let url = URL(string: target) { NSWorkspace.shared.open(url) }
+            return
+        }
+        guard let path = vault.resolve(target, from: current) else {
+            if !anchor.file.contains("/") && !anchor.file.contains(":")
+                && (anchor.file.ext.isEmpty || FileKind(anchor.file) == .markdown),
+                !testing,
+                alert(
+                    "Create “\(anchor.file)”?", "There’s no matching note in this vault.",
+                    buttons: ["Create Note", "Cancel"]) == 0
+            {
+                create(in: current.parentPath, proposed: anchor.file)
+            } else {
+                view.notice("Couldn’t find \(anchor.file)")
+            }
+            return
+        }
+        open(path, fragment: anchor.fragment)
+    }
+    private func didEdit(_ next: String) {
+        guard let file else { return }
+        edited = true
+        window.isDocumentEdited = true
+        if saveBlocked {
+            view.saveStatus("Review changes", symbolName: "exclamationmark.triangle")
+            return
+        }
+        view.saveStatus("Editing", symbolName: "pencil")
+        autoSave?.cancel()
+        let work = DispatchWorkItem { [weak self, weak file] in
+            guard let self, let file, self.file === file else { return }
+            self.view.saveStatus("Saving…", symbolName: "arrow.triangle.2.circlepath")
+            file.scheduleSave(next) { [weak self] error in
+                guard let self, self.file === file, self.edited else { return }
+                if let error {
+                    self.saveBlocked = true
+                    self.view.saveStatus("Save failed", symbolName: "exclamationmark.triangle")
+                    self.view.notice(error.localizedDescription + " Use ⌘S to review.")
+                } else if self.editor.source.utf8.elementsEqual(next.utf8) {
+                    self.saved()
+                }
+            }
+        }
+        autoSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)
+    }
+    private func saved() {
+        edited = false
+        saveBlocked = false
+        window.isDocumentEdited = false
+        view.saveStatus("Saved")
+        if watcher == nil { events([current]) }
+    }
+
+    @discardableResult func flush() -> Bool {
+        if let responder = window.firstResponder as? NSTextView, responder.isFieldEditor,
+            responder.isDescendant(of: editor.text)
+        {
+            window.makeFirstResponder(editor.text)
+        }
+        autoSave?.cancel()
+        guard edited, let file else { return true }
+        do {
+            try file.save(editor.source)
+            saved()
+            return true
+        } catch let issue as StorageIssue {
+            if testing { return false }
+            let choice = alert(
+                "Review changes to \(file.url.lastPathComponent)", issue.localizedDescription,
+                buttons: ["Save a Copy…", "Cancel", "Reload from Disk", "Replace on Disk"])
+            switch choice {
+            case 0:
+                guard saveCopy() else { return false }
+                edited = false
+                window.isDocumentEdited = false
+                open(current, record: false, force: true)
+                return true
+            case 2:
+                guard FileManager.default.fileExists(atPath: file.url.path) else { return false }
+                edited = false
+                window.isDocumentEdited = false
+                open(current, record: false, force: true)
+                return true
+            case 3:
+                do {
+                    try file.save(editor.source, overwrite: true)
+                    saved()
+                    return true
+                } catch {
+                    show(error)
+                    return false
+                }
+            default: return false
+            }
+        } catch {
+            show(error)
+            return false
+        }
+    }
+    @discardableResult func saveCopy() -> Bool {
+        guard let file else { return false }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue =
+            file.url.deletingPathExtension().lastPathComponent + " copy." + file.url.pathExtension
+        panel.directoryURL = file.url.deletingLastPathComponent()
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        do {
+            try file.decoded.data(editor.source).write(to: url, options: .atomic)
+            view.notice("Copy saved")
+            return true
+        } catch {
+            show(error)
+            return false
+        }
+    }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if importsInProgress > 0 {
+            view.notice("Finishing the file import before closing…")
+            afterImports = { [weak self] in self?.window.performClose(nil) }
+            return false
+        }
+        let canClose = flush()
+        if canClose { storeState() }
+        return canClose
+    }
+    func windowWillClose(_ notification: Notification) { preview?.removeFromSuperview() }
+    func prepareToQuit() -> Bool {
+        guard flush() else { return false }
+        storeState()
+        if let testDomain { prefs.removePersistentDomain(forName: testDomain) }
+        watcher = nil
+        indexTimer?.invalidate()
+        vault?.cancel()
+        return true
+    }
+}

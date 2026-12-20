@@ -1,0 +1,329 @@
+import AppKit
+
+extension Workspace {
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a folder of notes and files. Zirconia opens it in place."
+        panel.prompt = "Open Vault"
+        if panel.runModal() == .OK, let url = panel.url { _ = use(url) }
+    }
+
+    func chooseFile() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = vault?.root
+        panel.canChooseDirectories = true
+        if panel.runModal() == .OK, let url = panel.url { openURL(url) }
+    }
+
+    func foldersMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.entry("Open Folder…", "folder", key: "o") { [weak self] in self?.chooseFolder() }
+        menu.entry("Open File…", "doc") { [weak self] in self?.chooseFile() }
+        menu.entry("Open Starter Vault", "sparkles") { [weak self] in self?.openStarter() }
+        let recent = prefs.stringArray(forKey: "recent") ?? []
+        if !recent.isEmpty { menu.separator() }
+        for item in recent {
+            let url = URL(fileURLWithPath: item)
+            let row = menu.entry(url.lastPathComponent, "folder", checked: vault?.root.path == item) { [weak self] in
+                _ = self?.use(url)
+            }
+            row.toolTip = item
+        }
+        if !nav.favorites.isEmpty {
+            menu.separator()
+            let branch = menu.branch("Favorites", "star")
+            for file in nav.favorites {
+                branch.entry(Entry(path: file).title) { [weak self] in self?.open(file) }
+            }
+        }
+        menu.separator()
+        menu.entry("Show Vault in Finder", "folder") { [weak self] in
+            if let url = self?.vault?.root { NSWorkspace.shared.open(url) }
+        }
+        menu.entry("Refresh Index", "arrow.clockwise") { [weak self] in self?.events([], full: true) }
+        return menu
+    }
+
+    func fileMenu(_ item: Entry?) -> NSMenu {
+        let menu = NSMenu()
+        let parent = item?.directory == true ? item!.path : item?.path.parentPath ?? ""
+        menu.entry("New Note…", "square.and.pencil") { [weak self] in self?.create(in: parent) }
+        menu.entry("New Folder…", "folder.badge.plus") { [weak self] in self?.create(folder: true, in: parent) }
+        guard let item, !item.path.isEmpty else { return menu }
+        menu.separator()
+        if !item.directory {
+            let pinned = nav.favorites.contains(item.path)
+            menu.entry(pinned ? "Remove from Favorites" : "Add to Favorites", pinned ? "star.slash" : "star") {
+                [weak self] in self?.favorite(item.path)
+            }
+            menu.entry("Copy File Link", "link") { [weak self] in
+                copyString("[[/\(item.path.wikiComponent)]]")
+                self?.view.notice("File link copied")
+            }
+            if file != nil && editor.markdown && item.path != current {
+                menu.entry("Embed in Current Note", "paperclip") { [weak self] in
+                    self?.editor.insertBlock("![[/\(item.path.wikiComponent)]]")
+                }
+            }
+        }
+        menu.entry("Change Icon…", "paintpalette") { [weak self] in self?.customIcon(item) }
+        menu.entry("Rename…", "pencil") { [weak self] in self?.rename(item) }
+        menu.entry("Move…", "folder") { [weak self] in self?.move(item) }
+        menu.entry("Show in Finder", "arrow.up.right.square") { [weak self] in
+            if let url = self?.vault?.url(item.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
+        menu.separator()
+        menu.entry("Move to Trash…", "trash") { [weak self] in self?.trash(item) }
+        return menu
+    }
+
+    func favorite(_ path: String) {
+        guard !path.isEmpty else { return }
+        if nav.favorites.contains(path) {
+            nav.favorites.removeAll { $0 == path }
+        } else {
+            nav.favorites.insert(path, at: 0)
+        }
+        view.setStar(nav.favorites.contains(current))
+        storeState()
+    }
+    func customIcon(_ item: Entry) {
+        let spec = nav.icons[item.path] ?? FileIcon.fallback(item)
+        guard
+            let result = prompt(
+                "Change icon",
+                message:
+                    "Enter an SF Symbol name such as leaf.fill or an emoji. Clear the icon to restore the default.",
+                fields: [
+                    PromptField("Symbol", spec.symbol), PromptField("Color", spec.color, hint: "purple or #3C719C"),
+                ])
+        else { return }
+        let name = result[0].trimmed
+        if name.isEmpty {
+            nav.icons.removeValue(forKey: item.path)
+        } else {
+            guard symbol(name) != nil || name.count == 1 else {
+                view.notice("Choose a valid SF Symbol or a single emoji.")
+                return
+            }
+            nav.icons[item.path] = FileIcon(symbol: name, color: result[1])
+        }
+        nav.select(current, reveal: false)
+        storeState()
+    }
+
+    private func valid(_ name: String) -> Bool {
+        if name.isEmpty || name.hasPrefix(".") || name.contains("/") || name.contains(":") || name.utf8.contains(0) {
+            view.notice("Choose a visible file name without slashes or colons.")
+            return false
+        }
+        return true
+    }
+    func create(folder: Bool = false, in parent: String? = nil, proposed: String? = nil) {
+        guard let vault, flush() else { return }
+        let directory = parent ?? nav.selectedFolder
+        let parentURL = vault.url(directory)
+        var fileName = proposed ?? ""
+        if proposed == nil {
+            guard
+                let result = prompt(
+                    folder ? "New folder" : "New note",
+                    message: "Create in \(directory.isEmpty ? vault.root.lastPathComponent : directory)",
+                    fields: [PromptField("Name", hint: folder ? "Folder name" : "Untitled")], accept: "Create")
+            else { return }
+            fileName = result[0].trimmed
+        }
+        if fileName.isEmpty { fileName = folder ? "New folder" : "Untitled" }
+        guard valid(fileName) else { return }
+        if !folder && fileName.ext.isEmpty { fileName += ".md" }
+        let url = parentURL.appendingPathComponent(fileName)
+        guard let relative = vault.relative(url) else { return }
+        do {
+            if folder {
+                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+            } else {
+                let content = FileKind(fileName) == .markdown ? "# \(fileName.ns.deletingPathExtension)\n\n" : ""
+                try Data(content.utf8).write(to: url, options: .withoutOverwriting)
+            }
+            events([relative])
+            if !folder { open(relative, placeCaretAtEnd: true) } else { view.notice("Folder created") }
+        } catch { show(error) }
+    }
+
+    private func rename(_ item: Entry) {
+        guard
+            let result = prompt(
+                "Rename", message: "Existing links keep their original targets.",
+                fields: [PromptField("Name", item.name)], accept: "Rename"),
+            valid(result[0].trimmed)
+        else { return }
+        let path = item.path.parentPath.ns.appendingPathComponent(result[0].trimmed)
+        relocate(item, to: path)
+    }
+
+    private func move(_ item: Entry) {
+        guard let vault else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.directoryURL = vault.root
+        panel.message = "Choose a folder in this vault. Existing links keep their original targets."
+        panel.prompt = "Move Here"
+        guard panel.runModal() == .OK, let dir = panel.url else { return }
+        guard let path = vault.relative(dir.appendingPathComponent(item.name)) else {
+            view.notice("Choose a folder inside the current vault.")
+            return
+        }
+        relocate(item, to: path)
+    }
+    private func relocate(_ item: Entry, to path: String) {
+        guard let vault, path != item.path, flush() else { return }
+        guard vault.relative(vault.url(path)) == path else {
+            view.notice("Invalid destination")
+            return
+        }
+        do {
+            try FileManager.default.moveItem(at: vault.url(item.path), to: vault.url(path))
+            func updated(_ value: String) -> String {
+                if value == item.path { return path }
+                if value.hasPrefix(item.path + "/") { return path + value.dropFirst(item.path.count) }
+                return value
+            }
+            nav.favorites = nav.favorites.map(updated)
+            nav.icons = Dictionary(
+                nav.icons.map { (updated($0.key), $0.value) }, uniquingKeysWith: { _, second in second })
+            events([item.path, path])
+            let next = updated(current)
+            if next != current { open(next, record: false) }
+            storeState()
+        } catch { show(error) }
+    }
+    private func trash(_ item: Entry) {
+        guard let vault, flush() else { return }
+        guard
+            alert(
+                "Move “\(item.name)” to the Trash?",
+                item.directory ? "All files in this folder will also move to the Trash." : "",
+                buttons: ["Move to Trash", "Cancel"]) == 0
+        else { return }
+        do {
+            try FileManager.default.trashItem(at: vault.url(item.path), resultingItemURL: nil)
+            let inside = { (path: String) in path == item.path || path.hasPrefix(item.path + "/") }
+            nav.favorites.removeAll(where: inside)
+            nav.icons = nav.icons.filter { !inside($0.key) }
+            prefs.removeObject(forKey: key + "file")
+            if inside(current) { _ = use(vault.root) } else { events([item.path]) }
+        } catch { show(error) }
+    }
+
+    func quickOpen() {
+        guard let vault else { return }
+        quick.show(in: window, vault: vault, prompt: "Find a file…") { [weak self] name in self?.open(name) }
+    }
+    func insertLink(embed: Bool = false, range: NSRange? = nil) {
+        guard file != nil, editor.markdown, let vault else { return }
+        let r = range ?? editor.sourceSelection
+        let alias = range == nil ? editor.source.slice(r).trimmed : ""
+        let original = current
+        quick.show(
+            in: window, vault: vault,
+            prompt: embed ? "Choose a file or enter a URL…" : "Choose a file, URL or note#heading…",
+            allowTarget: true
+        ) { [weak self] target in
+            guard let self, self.current == original else { return }
+            let media = MediaTarget(target)
+            let name = vault.resolve(target, from: original)
+            let dest =
+                name.map { "/" + $0.wikiComponent + (media.fragment.isEmpty ? "" : "#" + media.fragment.wikiComponent) }
+                ?? target
+            if embed {
+                self.editor.insertBlock("![[\(dest)]]")
+            } else if media.isRemote {
+                let label = alias.isEmpty ? URL(string: target)?.host ?? target : alias
+                self.editor.replace(r, with: "[\(label)](\(target))")
+            } else {
+                let text = alias.isEmpty ? name.map { Entry(path: $0).title } ?? "" : alias
+                let canAlias =
+                    !text.isEmpty && text.rangeOfCharacter(from: CharacterSet(charactersIn: "[]|\n\r")) == nil
+                self.editor.replace(r, with: "[[\(dest)\(canAlias ? "|" + text : "")]]")
+            }
+        }
+    }
+    func website() {
+        guard
+            let input = prompt(
+                "Embed website", fields: [PromptField("URL", hint: "https://example.com")], accept: "Insert")
+        else { return }
+        let target = input[0].trimmed
+        guard MediaTarget(target).isRemote, URL(string: target)?.host != nil else {
+            view.notice("Enter an HTTP or HTTPS address.")
+            return
+        }
+        editor.insertBlock("![[\(target)|680x380]]")
+    }
+    func importFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Embed"
+        panel.message = "Files outside your vault are copied into its Attachments folder."
+        if panel.runModal() == .OK { attach(panel.urls.map(IncomingAttachment.file)) }
+    }
+    func attach(_ items: [IncomingAttachment]) {
+        guard let vault, let file, editor.markdown, !items.isEmpty else { return }
+        let id = editor.markAttachmentPosition()
+        importsInProgress += 1
+        view.notice("Preparing \(items.count) attachment\(items.count == 1 ? "" : "s")…")
+        attachments.async { [weak self] in
+            let results = items.map { item in Result { try AttachmentStore.store(item, into: vault) } }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                defer {
+                    self.importsInProgress -= 1
+                    if self.importsInProgress == 0 {
+                        let action = self.afterImports
+                        self.afterImports = nil
+                        action?()
+                    }
+                }
+                let paths = results.compactMap { try? $0.get() }
+                if self.vault === vault && !paths.isEmpty { self.events(paths) }
+                if self.file === file {
+                    self.editor.insertAttachments(paths, at: id)
+                    if !paths.isEmpty {
+                        self.view.notice(
+                            paths.count == 1 ? "Attachment inserted" : "\(paths.count) attachments inserted")
+                    }
+                } else if !paths.isEmpty {
+                    self.view.notice("Files ready in \(vault.root.lastPathComponent). Use ⇧⌘K to insert them.")
+                }
+                if let issue = results.compactMap({ result -> Error? in
+                    if case .failure(let error) = result { return error }
+                    return nil
+                }).first {
+                    self.show(issue)
+                }
+            }
+        }
+    }
+    func toggleSidebar() {
+        view.sidebarVisible.toggle()
+        prefs.set(!view.sidebarVisible, forKey: "hideSidebar")
+    }
+    func toggleInspector() {
+        if !view.isInspectorOpen && view.sidebarVisible && view.bounds.width - view.sidebarWidth < 738 {
+            toggleSidebar()
+        }
+        view.inspectorVisible = !view.isInspectorOpen
+        prefs.set(!view.inspectorVisible, forKey: "hideInspector")
+    }
+    func searchVault(_ query: String? = nil) {
+        if !view.sidebarVisible { toggleSidebar() }
+        view.layoutSubtreeIfNeeded()
+        nav.beginSearch(query)
+    }
+}
