@@ -301,6 +301,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                 node.loading = false
                 switch loaded {
                 case .success((let items, let index, let folders)):
+                    let timing = PerformanceTrace()
                     node.lookup = index
                     node.children = items
                     if node === self.root {
@@ -309,10 +310,12 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                     } else {
                         self.tree.reloadItem(node, reloadChildren: true)
                     }
+                    timing.mark("Reload outline")
                     for child in folders where self.expand.contains(child.entry.path) {
                         self.tree.expandItem(child)
                     }
                     if !self.current.isEmpty { self.selectCurrent(scroll: self.revealing) }
+                    timing.mark("Reveal current file")
                 case .failure(let e): self.empty.stringValue = e.localizedDescription
                 }
                 self.needsLayout = true

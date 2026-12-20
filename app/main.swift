@@ -4,10 +4,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var workspace: Workspace?
     var launchURL: URL?
     var checks: Verification?
+    var stress: PerformanceChecks?
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
         let testDirectory: URL?
-        if args.count >= 3 && args[1] == "--self-test" {
+        if args.count >= 3 && ["--self-test", "--stress-test"].contains(args[1]) {
             testDirectory = URL(fileURLWithPath: args[2], isDirectory: true)
         } else {
             testDirectory = nil
@@ -15,7 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let app = Workspace(testDirectory: testDirectory)
         workspace = app
         app.installMenu()
-        if let testDirectory {
+        if let testDirectory, args[1] == "--stress-test" {
+            stress = PerformanceChecks(app, output: testDirectory)
+            stress?.run()
+        } else if let testDirectory {
             let harness = Verification(app, directory: testDirectory)
             checks = harness
             harness.run()
@@ -45,6 +49,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 let delegate = AppDelegate()
 let app = NSApplication.shared
 app.setActivationPolicy(
-    CommandLine.arguments.contains("--self-test") ? .accessory : .regular)
+    CommandLine.arguments.contains(where: { ["--self-test", "--stress-test"].contains($0) }) ? .accessory : .regular)
 app.delegate = delegate
 app.run()

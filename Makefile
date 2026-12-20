@@ -18,7 +18,7 @@ else
     SWIFT_FLAGS += -Onone -g -whole-module-optimization -num-threads 4
 endif
 
-.PHONY: all debug run test verify check
+.PHONY: all debug run test verify bench check
 all: $(EXE)
 
 debug:
@@ -57,11 +57,18 @@ verify: all
 	bash scripts/test-fixtures.sh $(OUTPUT)/verification/fixtures
 	"$(EXE)" --self-test "$(abspath $(OUTPUT))/verification"
 
+bench:
+	cargo run --release --locked --example benchmark -- 100000
+
 .PHONY: core-test
 core-test: $(LIB)
 	mkdir -p $(OUTPUT)
 	swiftc $(SWIFT_FLAGS) app/Core.swift app/Storage.swift app/Projection.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
 	$(OUTPUT)/CoreChecks
+
+.PHONY: stress
+stress: all
+	"$(EXE)" --stress-test "$(abspath $(OUTPUT))/verification"
 
 .PHONY: package
 package: all

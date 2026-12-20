@@ -373,6 +373,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         let oldOrigin = scroll.contentView.bounds.origin
         updating = true
         defer { updating = false }
+        let timing = PerformanceTrace()
         let previous = activeBlocks
         // Reuse live controls by source, in order, even when editing above
         // them shifted every offset. A linear pass handles duplicate embeds.
@@ -385,10 +386,12 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         var tableIndex = [Int: Int]()
         for block in model.blocks where block.kind == "table" { tableIndex[block.start] = tableIndex.count + 1 }
         projection = Projection(source: source, model: model, live: live, active: editingLine, folded: folds)
+        timing.mark("Build projection")
         let attributed =
             large
             ? NSMutableAttributedString(string: source, attributes: style.typing)
             : style.styled(projection: projection, model: model, active: editingLine, markdown: markdown, ext: path.ext)
+        timing.mark("Style note")
         activeBlocks.removeAll()
         embeds.removeAll()
         lastBlockSource.removeAll()
@@ -443,6 +446,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             widget.removeFromSuperview()
         }
         storage.setAttributedString(attributed)
+        timing.mark("TextKit storage update")
         text.typingAttributes = style.typing
         let shown = projection.visibleRange(raw).clamped(to: attributed.length)
         text.setSelectedRange(shown)
@@ -450,6 +454,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         // need actual glyph positions, so complete layout only in that case.
         if !large, !placements.isEmpty, let manager = text.layoutManager, let container = text.textContainer {
             manager.ensureLayout(for: container)
+            timing.mark("Layout text")
             let height = ceil(manager.usedRect(for: container).maxY + 2 * text.textContainerInset.height + 44)
             text.setFrameSize(
                 NSSize(width: max(1, scroll.contentSize.width), height: max(height, scroll.contentSize.height)))
@@ -461,6 +466,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
                 if widget.superview !== text { text.addSubview(widget) }
             }
         }
+        timing.mark("Place AppKit blocks")
         if keepScroll {
             let maxY = max(0, text.bounds.height - scroll.contentSize.height)
             scroll.contentView.scroll(to: NSPoint(x: 0, y: min(oldOrigin.y, maxY)))
