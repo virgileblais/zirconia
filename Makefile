@@ -25,3 +25,14 @@ check:
 	cargo fmt --check
 	cargo clippy --locked --all-targets -- -D warnings
 	swiftc $(SWIFT_FLAGS) -typecheck $(SWIFT)
+
+.PHONY: test
+test:
+	cargo test --locked
+	$(MAKE) core-test CONFIG=debug
+
+.PHONY: core-test
+core-test: $(LIB)
+	mkdir -p $(OUTPUT)
+	swiftc $(SWIFT_FLAGS) app/Core.swift app/Storage.swift app/Projection.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
+	$(OUTPUT)/CoreChecks

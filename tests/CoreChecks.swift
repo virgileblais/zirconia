@@ -1,0 +1,131 @@
+import Foundation
+
+@main struct CoreChecks {
+    static func main() {
+        do { try run() } catch {
+            print("Core check failed: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+    private static func run() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("ZirconiaCheck-\(UUID().uuidString)")
+        let folder = path.appendingPathComponent("Workspace")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let original =
+            "---\ntags: [art]\n---\n# 💎 Test\n\nSee [[One#Two|notes]] and ==blue:waves==.\n\n## More\n\n- [x] Hello\n![[test.mp3#t=31,47|420]]\n"
+        var positions = LineIndex("One\nTwo💎\nThree")
+        positions.replace(NSRange(location: 3, length: 1), with: " 👋\n\n")
+        precondition(positions.position(8) == (3, 1))
+        positions.replace(NSRange(location: 0, length: 8), with: "")
+        precondition(positions.position(6) == (2, 1))
+        let metadata = "---\ntags:\n  - One\n  - Two\nparent:\n  child: text\n---\n# Title"
+        let properties = try Markdown.parse(metadata).fields
+        precondition(properties.count == 2 && properties.allSatisfy(\.complex))
+        precondition(metadata.slice(properties[1].range) == "parent:\n  child: text")
+        let d = try Markdown.parse(original)
+        let rendered = Projection(source: original, model: d, live: true, active: nil, folded: [])
+        precondition(rendered.display.hasPrefix("💎 Test\n\nSee notes and waves."), rendered.display)
+        for word in ["💎", "Test", "notes", "waves", "Hello"] {
+            let raw = original.ns.range(of: word)
+            let visible = rendered.display.ns.range(of: word)
+            precondition(raw.location != NSNotFound && visible.location != NSNotFound)
+            precondition(rendered.visibleRange(raw) == visible)
+            precondition(rendered.rawRange(visible) == raw, "\(rendered.rawRange(visible)) vs \(raw)")
+        }
+        let all = NSRange(location: 0, length: rendered.display.units)
+        precondition(rendered.editingRange(all) == NSRange(location: 0, length: original.units))
+        let wrapped = "---\nstatus: Draft\n---\n**Only**"
+        let strong = Projection(
+            source: wrapped, model: try Markdown.parse(wrapped), live: true, active: nil, folded: [])
+        precondition(strong.display == "Only")
+        precondition(
+            strong.editingRange(NSRange(location: 0, length: 4)) == NSRange(location: 0, length: wrapped.units))
+        precondition(wrapped.slice(strong.rawRange(NSRange(location: 0, length: 4))) == "Only")
+        let active = Projection(
+            source: original, model: d, live: true, active: original.line(at: d.links[0].start), folded: [])
+        precondition(active.display.contains("[[One#Two|notes]]"))
+        let folded = Projection(source: original, model: d, live: true, active: nil, folded: [d.headings[1].start])
+        precondition(!folded.display.contains("Hello"))
+        let attachment = rendered.display.ns.range(of: "\u{fffc}")
+        precondition(original.slice(rendered.rawRange(attachment)) == "![[test.mp3#t=31,47|420]]")
+        var edited = rendered
+        let r = original.ns.range(of: "Test")
+        edited.apply(raw: r, shown: rendered.visibleRange(r), text: "Testing 🥳")
+        let revised = original.replacing(r, with: "Testing 🥳")
+        precondition(edited.rawRange(edited.display.ns.range(of: "waves")) == revised.ns.range(of: "waves"))
+        precondition(MediaTarget("notes.m4a#t=1:03,1:30").stop == 90)
+        precondition(NoteAnchor("More").locate(in: original, model: d)?.location == d.headings[1].start)
+        if case .grid(2, 4, 26) = NoteAnchor("table=2&cell=AA5") {} else { fatalError("grid reference") }
+        if case .grid(1, 2, nil) = NoteAnchor("row=3") {} else { fatalError("row reference") }
+        if case .grid(1, nil, 27) = NoteAnchor("col=AB") {} else { fatalError("column reference") }
+        if case .heading("CO2") = NoteAnchor("heading=CO2") {} else { fatalError("explicit heading") }
+        precondition(NoteAnchor("text=one").locate(in: original, model: d) == original.ns.range(of: "One"))
+        let sheet = try Sheet.read("| Rate | Days | Cost |\n|---|---|---|\n| 50 | 2 | =A1*B1 |")
+        precondition(sheet.values[0][2] == "100")
+        let file = folder.appendingPathComponent("Test.md")
+        let bytes = Data([0xef, 0xbb, 0xbf]) + Data(original.replacingOccurrences(of: "\n", with: "\r\n").utf8)
+        try bytes.write(to: file)
+        let open = try OpenFile(url: file)
+        precondition(open.decoded.content == original)
+        try open.save(original + "Next\n")
+        let saved = try Data(contentsOf: file)
+        precondition(saved == bytes + Data("Next\r\n".utf8))
+        try Data("changed elsewhere".utf8).write(to: file)
+        do {
+            try open.save(original)
+            fatalError("Did not catch a conflict")
+        } catch StorageIssue.conflict {}
+        try open.save(original, overwrite: true)
+        let v = try Vault(root: folder, cache: path.appendingPathComponent("Cache"))
+        do {
+            _ = try AttachmentStore.store(.image(Data("Not a picture".utf8)), into: v)
+            fatalError("Accepted non-image clipboard bytes")
+        } catch is AppError {}
+        precondition(!FileManager.default.fileExists(atPath: v.url("Attachments").path))
+        let scan = try v.scan()
+        precondition(scan.total == 1)
+        let found = try v.search("waves")
+        precondition(found.first?.path == "Test.md")
+        let odd = "50% [A|B] #2 💎.md"
+        let url = folder.appendingPathComponent(odd)
+        let noteLink = "[[/\(odd.wikiComponent)#text=A%20B|odd]]"
+        let note = try Markdown.parse(noteLink)
+        precondition(note.links.count == 1 && MediaTarget(note.links[0].target).fragment == "text=A B")
+        let encodings: [(String.Encoding, Data)] = [
+            (.utf16LittleEndian, Data([0xff, 0xfe])), (.utf16BigEndian, Data([0xfe, 0xff])),
+            (.utf32LittleEndian, Data([0xff, 0xfe, 0, 0])), (.utf32BigEndian, Data([0, 0, 0xfe, 0xff])),
+        ]
+        for (i, entry) in encodings.enumerated() {
+            let body = "café 💎 testencoding\(i)\r\n"
+            let bytes = entry.1 + body.data(using: entry.0)!
+            let decoded = try FileText(data: bytes)
+            precondition(decoded.content == "café 💎 testencoding\(i)\n")
+            let roundtrip = try decoded.data(decoded.content)
+            precondition(roundtrip == bytes)
+            try bytes.write(to: url)
+            try v.refresh([odd])
+            let indexed = try v.search("testencoding\(i)")
+            precondition(indexed.first?.path == odd, "Unicode index \(i)")
+        }
+        precondition(v.resolve(note.links[0].target, from: "Test.md") == odd, "Escaped Markdown destination")
+        let script = folder.appendingPathComponent("script.py")
+        try Data("#!/usr/bin/env python3\n".utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o751], ofItemAtPath: script.path)
+        let executable = try OpenFile(url: script)
+        try executable.save("#!/usr/bin/env python3\nprint('é')\n")
+        let attributes = try FileManager.default.attributesOfItem(atPath: script.path)
+        let mode = (attributes[.posixPermissions] as? NSNumber)?.intValue
+        guard mode == 0o751 else { throw AppError("Executable permissions changed on save to \(mode ?? -1)") }
+        let canonical = "#!/usr/bin/env python3\nprint('e\u{301}')\n"
+        try executable.save(canonical)
+        let onDisk = try Data(contentsOf: script)
+        guard onDisk == Data(canonical.utf8) else { throw AppError("Dropped a change in Unicode composition") }
+        try FileManager.default.removeItem(at: script)
+        do {
+            try executable.save("revision")
+            throw AppError("Recreated a deleted file without consent")
+        } catch StorageIssue.missing {}
+        print("Core checks passed: Rust bridge, live offsets, links, folds, tables, saves and conflicts")
+    }
+}
