@@ -1,0 +1,18 @@
+[package]
+name = "zirconia"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+pulldown-cmark = { version = "0.13", default-features = false }
+regex = "1.11"
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

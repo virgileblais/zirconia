@@ -1,0 +1,658 @@
+//! Parse Markdown once and expose source ranges to TextKit. All offsets crossing
+//! the native boundary count UTF-16 code units, and all ends are exclusive.
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag};
+use regex::Regex;
+use serde::Serialize;
+use std::ops::Range;
+use std::sync::LazyLock;
+
+#[derive(Debug, Default, Serialize)]
+pub struct Document {
+    pub spans: Vec<Span>,
+    pub blocks: Vec<Block>,
+    pub headings: Vec<Heading>,
+    pub links: Vec<Link>,
+    pub fields: Vec<Field>,
+    pub words: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+    pub kind: &'static str,
+    pub arg: String,
+}
+
+#[derive(Debug, Serialize, Default)]
+pub struct Block {
+    pub start: usize,
+    pub end: usize,
+    pub kind: &'static str,
+    pub target: String,
+    pub label: String,
+    pub icon: String,
+    pub color: String,
+    pub width: usize,
+    pub height: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Heading {
+    pub start: usize,
+    pub body: usize,
+    pub end: usize,
+    pub level: usize,
+    pub title: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Link {
+    pub start: usize,
+    pub end: usize,
+    pub target: String,
+    pub label: String,
+    pub embed: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Field {
+    pub complex: bool,
+    pub key: String,
+    pub value: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+fn options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+        | Options::ENABLE_SUBSCRIPT
+        | Options::ENABLE_SUPERSCRIPT
+        | Options::ENABLE_WIKILINKS
+}
+
+struct Positions(Vec<usize>);
+impl Positions {
+    fn new(s: &str) -> Self {
+        if s.is_ascii() {
+            return Self(Vec::new());
+        }
+        let mut offsets = vec![0; s.len() + 1];
+        let mut utf16 = 0;
+        for (i, c) in s.char_indices() {
+            offsets[i] = utf16;
+            utf16 += c.len_utf16();
+        }
+        offsets[s.len()] = utf16;
+        Self(offsets)
+    }
+    fn at(&self, index: usize) -> usize {
+        if self.0.is_empty() {
+            index
+        } else {
+            self.0[index]
+        }
+    }
+}
+
+static SCRIPT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\^([^\^\s]+)\^|~([^~\s]+)~").unwrap());
+static MARK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"==(?:(yellow|blue|green|pink|purple|orange|#[0-9A-Fa-f]{6}):)?([^=\r\n]+)==")
+        .unwrap()
+});
+static TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:^|\s)(#[\pL_][\pL\pN_/-]*)").unwrap());
+static ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)(?:^|[ \t])(\^[\w-]+)[ \t]*\r?$").unwrap());
+static CALLOUT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^>\s*\[!([^\]|\n]+)(?:\|([^\]|\n]*))?(?:\|([^\]\n]*))?\]\s*(.*)$").unwrap()
+});
+static SIZE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:^|\|)(\d{1,4})(?:x(\d{1,4}))?$").unwrap());
+
+fn split_link<'a>(raw: &'a str, target: &'a str, ty: LinkType) -> (&'a str, &'a str, usize, usize) {
+    let bang = usize::from(raw.starts_with('!'));
+    if matches!(ty, LinkType::WikiLink { .. })
+        && raw[bang..].starts_with("[[")
+        && raw.ends_with("]]")
+    {
+        let inside = &raw[bang + 2..raw.len() - 2];
+        let (dest, alias) = inside.split_once('|').unwrap_or((inside, ""));
+        let label = if alias.is_empty() { dest } else { alias };
+        let before = bang + 2 + if alias.is_empty() { 0 } else { dest.len() + 1 };
+        (dest.trim(), label, before, before + label.len())
+    } else if raw.starts_with('<') && raw.ends_with('>') {
+        (target, &raw[1..raw.len() - 1], 1, raw.len() - 1)
+    } else if let Some(i) = raw
+        .rfind("](")
+        .or_else(|| raw.rfind("]["))
+        .or_else(|| raw.rfind(']'))
+        && i > bang
+    {
+        (target, &raw[bang + 1..i], bang + 1, i)
+    } else {
+        (target, raw, 0, raw.len())
+    }
+}
+
+fn dest<'a>(url: &'a str, ty: LinkType, raw: &'a str) -> String {
+    let path = split_link(raw, url, ty).0;
+    if ty == LinkType::Email && !path.starts_with("mailto:") {
+        return format!("mailto:{path}");
+    }
+    path.to_owned()
+}
+
+/// Build search metadata without the full span or UTF-16 map used by the
+/// editor. An empty key denotes a tag, either inline or in front matter.
+#[derive(Default)]
+pub struct Catalog {
+    pub links: Vec<String>,
+    pub properties: Vec<(String, String)>,
+}
+
+pub fn catalog(text: &str) -> Catalog {
+    let mut result = Catalog::default();
+    let tagged = text.contains('#') && TAG.is_match(text);
+    if !text.contains('[') && !tagged && !text.starts_with("---") {
+        return result;
+    }
+    let mut skip_until = 0;
+    for (event, r) in Parser::new_ext(text, options()).into_offset_iter() {
+        if r.start < skip_until {
+            continue;
+        }
+        match event {
+            Event::Start(Tag::MetadataBlock(_)) if r.start == 0 => {
+                skip_until = r.end;
+                let metadata = &text[r];
+                let mut doc = Document::default();
+                read_fields(metadata, 0, &Positions::new(metadata), &mut doc);
+                for field in doc.fields {
+                    let key = field.key.to_lowercase();
+                    if key == "tags" || key == "tag" {
+                        for item in field.value.trim_matches(['[', ']']).split(',') {
+                            let value = item
+                                .trim()
+                                .trim_matches(['\'', '"'])
+                                .trim_start_matches('#');
+                            if !value.is_empty() {
+                                result.properties.push((String::new(), value.to_string()));
+                            }
+                        }
+                    }
+                    let value = field.value.trim_matches(['\'', '"']).to_string();
+                    result.properties.push((key, value));
+                }
+            }
+            Event::Start(Tag::CodeBlock(_)) => skip_until = r.end,
+            Event::Start(
+                Tag::Link {
+                    dest_url,
+                    link_type,
+                    ..
+                }
+                | Tag::Image {
+                    dest_url,
+                    link_type,
+                    ..
+                },
+            ) => {
+                result
+                    .links
+                    .push(dest(&dest_url, link_type, &text[r.clone()]));
+                skip_until = r.end;
+            }
+            Event::Text(_) if tagged => {
+                for found in TAG.captures_iter(&text[r.clone()]) {
+                    let tag = found.get(1).unwrap();
+                    let start = r.start + tag.start();
+                    if start == 0
+                        || text[..start]
+                            .chars()
+                            .next_back()
+                            .is_some_and(char::is_whitespace)
+                    {
+                        result
+                            .properties
+                            .push((String::new(), tag.as_str()[1..].to_string()));
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+    result
+}
+
+fn read_fields(source: &str, from: usize, offsets: &Positions, doc: &mut Document) {
+    let mut i = from;
+    for line in source.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if !line.starts_with([' ', '\t', '#', '-'])
+            && let Some((name, value)) = trimmed.split_once(':')
+            && !name.trim().is_empty()
+        {
+            doc.fields.push(Field {
+                complex: false,
+                key: name.trim().to_owned(),
+                value: value.trim().to_owned(),
+                start: offsets.at(i),
+                end: offsets.at(i + trimmed.len()),
+            });
+        } else if !trimmed.trim().is_empty()
+            && (line.starts_with([' ', '\t']) || line.starts_with("- "))
+            && !line.trim_start().starts_with('#')
+            && let Some(field) = doc.fields.last_mut()
+        {
+            field.complex = true;
+            if let Some(part) = line.trim_start().strip_prefix("- ") {
+                if !field.value.is_empty() {
+                    field.value.push_str(", ");
+                }
+                field.value.push_str(part.trim());
+            }
+            field.end = offsets.at(i + trimmed.len());
+        }
+        i += line.len();
+    }
+}
+
+fn callout(raw: &str) -> Option<Block> {
+    let mut lines = raw.lines();
+    let header = CALLOUT.captures(lines.next()?)?;
+    let name = header.get(1)?.as_str().trim();
+    let (default_icon, default_color) = match name.to_ascii_lowercase().as_str() {
+        "warning" | "caution" => ("exclamationmark.triangle.fill", "orange"),
+        "danger" | "error" => ("exclamationmark.octagon.fill", "red"),
+        "tip" | "idea" => ("lightbulb.fill", "purple"),
+        "success" | "done" => ("checkmark.circle.fill", "green"),
+        "question" => ("questionmark.circle.fill", "pink"),
+        _ => ("info.circle.fill", "blue"),
+    };
+    let attr = |i, default: &str| {
+        header
+            .get(i)
+            .map(|m| m.as_str().trim())
+            .filter(|x| !x.is_empty())
+            .unwrap_or(default)
+            .to_owned()
+    };
+    let body = lines
+        .map(|l| l.trim_start().strip_prefix('>').unwrap_or(l).trim_start())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(Block {
+        kind: "callout",
+        label: attr(4, name),
+        icon: attr(2, default_icon),
+        color: attr(3, default_color),
+        target: body,
+        ..Default::default()
+    })
+}
+
+fn trimmed_end(text: &str, r: &Range<usize>) -> usize {
+    r.start + text[r.clone()].trim_end_matches(['\r', '\n']).len()
+}
+
+pub fn parse(text: &str) -> Document {
+    let pos = Positions::new(text);
+    let mut doc = Document {
+        words: text
+            .split_whitespace()
+            .filter(|w| w.chars().any(char::is_alphanumeric))
+            .count(),
+        ..Default::default()
+    };
+    let mut spans = Vec::new();
+    let mut span = |kind, start, end, arg: &str| {
+        if end > start {
+            spans.push(Span {
+                kind,
+                start: pos.at(start),
+                end: pos.at(end),
+                arg: arg.to_owned(),
+            });
+        }
+    };
+    let mut excluded: Vec<Range<usize>> = vec![];
+    let mut sections: Vec<usize> = vec![];
+    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
+        let a = range.start;
+        let b = trimmed_end(text, &range);
+        let raw = &text[a..b];
+        let block = |kind, end| Block {
+            kind,
+            start: pos.at(a),
+            end: pos.at(end),
+            ..Default::default()
+        };
+        match event {
+            Event::Start(Tag::MetadataBlock(_)) if a == 0 => {
+                let end = range.end
+                    + if text[range.end..].starts_with("\r\n") {
+                        2
+                    } else {
+                        usize::from(text[range.end..].starts_with('\n'))
+                    };
+                read_fields(&text[a..end], a, &pos, &mut doc);
+                doc.blocks.push(block("meta", end));
+                excluded.push(range);
+            }
+            Event::Start(Tag::Heading { level, .. }) => {
+                let n = level as usize;
+                let line = raw.lines().next().unwrap_or_default();
+                let title = line.trim_start_matches('#').trim_start();
+                let prefix = line.len() - title.len();
+                span("heading", a, b, &n.to_string());
+                span("hide", a, a + prefix, "");
+                span("hide", a + line.len(), b, "");
+                while let Some(&idx) = sections.last()
+                    && doc.headings[idx].level >= n
+                {
+                    doc.headings[idx].end = pos.at(a);
+                    sections.pop();
+                }
+                sections.push(doc.headings.len());
+                doc.headings.push(Heading {
+                    start: pos.at(a),
+                    body: pos.at(range.end),
+                    end: pos.at(text.len()),
+                    level: n,
+                    title: title.trim_end_matches('#').trim().to_owned(),
+                });
+            }
+            Event::Start(Tag::CodeBlock(kind)) => {
+                let lang = match kind {
+                    CodeBlockKind::Fenced(lang) => {
+                        if let Some(first) = raw.find('\n') {
+                            span("hide", a, a + first + 1, "");
+                            if let Some(last) = raw.rfind('\n')
+                                && last > first
+                                && raw[last + 1..]
+                                    .trim_start()
+                                    .starts_with(if raw.starts_with('~') { "~~~" } else { "```" })
+                            {
+                                span("hide", a + last, b, "");
+                            }
+                        }
+                        lang.to_string()
+                    }
+                    _ => String::new(),
+                };
+                span("codeblock", a, b, &lang);
+                excluded.push(range);
+            }
+            Event::Start(Tag::Table(_)) => {
+                let mut end = b;
+                for line in text[range.end..].split_inclusive('\n') {
+                    let line = line.trim_end_matches(['\r', '\n']);
+                    if !line.starts_with("<!-- zirconia:format ") || !line.ends_with("-->") {
+                        break;
+                    }
+                    let next = text[end..].trim_start_matches(['\r', '\n']);
+                    end = text.len() - next.len() + line.len();
+                }
+                doc.blocks.push(block("table", end));
+                excluded.push(a..end);
+            }
+            Event::Start(Tag::BlockQuote(_)) => {
+                if let Some(mut callout) = callout(raw) {
+                    callout.start = pos.at(a);
+                    callout.end = pos.at(b);
+                    doc.blocks.push(callout);
+                } else {
+                    span("quote", a, b, "");
+                    let mut offset = a;
+                    for line in raw.split_inclusive('\n') {
+                        if line.starts_with('>') {
+                            span(
+                                "hide",
+                                offset,
+                                offset + if line.starts_with("> ") { 2 } else { 1 },
+                                "",
+                            );
+                        }
+                        offset += line.len();
+                    }
+                }
+            }
+            Event::Start(Tag::Item) => {
+                if ["- ", "+ ", "* "].iter().any(|x| raw.starts_with(x))
+                    && !raw[2..].starts_with("[ ] ")
+                    && !raw[2..].starts_with("[x] ")
+                    && !raw[2..].starts_with("[X] ")
+                {
+                    span("bullet", a, a + 1, "");
+                }
+            }
+            Event::TaskListMarker(done) => {
+                let start = if a >= 2 && matches!(&text.as_bytes()[a - 2..a], b"- " | b"+ " | b"* ")
+                {
+                    a - 2
+                } else {
+                    a
+                };
+                span("task", start, b, if done { "1" } else { "0" });
+                if done {
+                    span(
+                        "checked",
+                        b,
+                        b + text[b..].find('\n').unwrap_or(text.len() - b),
+                        "",
+                    );
+                }
+            }
+            Event::Start(
+                tag @ (Tag::Strong
+                | Tag::Emphasis
+                | Tag::Strikethrough
+                | Tag::Subscript
+                | Tag::Superscript),
+            ) => {
+                let (style, size) = match tag {
+                    Tag::Strong => ("bold", 2),
+                    Tag::Emphasis => ("italic", 1),
+                    Tag::Strikethrough => ("strike", 2),
+                    Tag::Subscript => ("sub", 1),
+                    _ => ("sup", 1),
+                };
+                if b >= a + 2 * size {
+                    span(style, a, b, "");
+                    span("hide", a, a + size, "");
+                    span("hide", b - size, b, "");
+                    if matches!(style, "sub" | "sup" | "strike") {
+                        excluded.push(range);
+                    }
+                }
+            }
+            Event::Code(_) => {
+                let size = raw.bytes().take_while(|&c| c == b'`').count();
+                span("code", a, b, "");
+                span("hide", a, a + size, "");
+                span("hide", b - size, b, "");
+                excluded.push(range);
+            }
+            Event::Start(tag @ (Tag::Link { .. } | Tag::Image { .. })) => {
+                let embed = matches!(tag, Tag::Image { .. });
+                let (Tag::Link {
+                    dest_url,
+                    link_type,
+                    ..
+                }
+                | Tag::Image {
+                    dest_url,
+                    link_type,
+                    ..
+                }) = tag
+                else {
+                    unreachable!()
+                };
+                let target = dest(&dest_url, link_type, raw);
+                let (_, label, left, right) = split_link(raw, &dest_url, link_type);
+                if embed
+                    && text[..a]
+                        .chars()
+                        .rev()
+                        .take_while(|&c| c != '\n')
+                        .all(char::is_whitespace)
+                    && text[b..]
+                        .chars()
+                        .take_while(|&c| c != '\n')
+                        .all(char::is_whitespace)
+                {
+                    let size = SIZE.captures(label);
+                    let dim = |i| {
+                        size.as_ref()
+                            .and_then(|c| c.get(i))
+                            .and_then(|m| m.as_str().parse().ok())
+                            .unwrap_or(0)
+                    };
+                    doc.blocks.push(Block {
+                        target: target.clone(),
+                        label: label.to_string(),
+                        width: dim(1),
+                        height: dim(2),
+                        ..block("embed", b)
+                    });
+                }
+                span("link", a, b, &target);
+                span("hide", a, a + left, "");
+                span("hide", a + right, b, "");
+                doc.links.push(Link {
+                    start: pos.at(a),
+                    end: pos.at(b),
+                    target,
+                    label: label.to_string(),
+                    embed,
+                });
+            }
+            Event::Rule => span("rule", a, b, ""),
+            _ => (),
+        }
+    }
+    excluded.sort_unstable_by_key(|r| r.start);
+    // Flatten nested exclusions so a closing inline span doesn't prematurely
+    // end a containing block's exclusion.
+    let mut covered_end = 0;
+    for range in &mut excluded {
+        covered_end = covered_end.max(range.end);
+        range.end = covered_end;
+    }
+    let allowed = |start| {
+        let i = excluded.partition_point(|r| r.start <= start);
+        i == 0 || excluded[i - 1].end <= start
+    };
+    // Allow chemical and mathematical notation inside words, e.g. H~2~O.
+    for found in SCRIPT.find_iter(text) {
+        let (a, b) = (found.start(), found.end());
+        let delimiter = text.as_bytes()[a];
+        if !allowed(a)
+            || (a > 0 && [delimiter, b'\\'].contains(&text.as_bytes()[a - 1]))
+            || text.as_bytes().get(b) == Some(&delimiter)
+        {
+            continue;
+        }
+        span(if delimiter == b'~' { "sub" } else { "sup" }, a, b, "");
+        span("hide", a, a + 1, "");
+        span("hide", b - 1, b, "");
+    }
+    for m in MARK.captures_iter(text) {
+        let r = m.get(0).unwrap().range();
+        if !allowed(r.start) {
+            continue;
+        }
+        let body = m.get(2).unwrap().range();
+        span(
+            "highlight",
+            r.start,
+            r.end,
+            m.get(1).map_or("yellow", |m| m.as_str()),
+        );
+        span("hide", r.start, body.start, "");
+        span("hide", body.end, r.end, "");
+    }
+    for pattern in [&*TAG, &*ID] {
+        for m in pattern.captures_iter(text) {
+            let found = m.get(1).unwrap();
+            if allowed(found.start()) {
+                span(
+                    if found.as_str().starts_with('#') {
+                        "tag"
+                    } else {
+                        "blockID"
+                    },
+                    found.start(),
+                    found.end(),
+                    found.as_str(),
+                );
+            }
+        }
+    }
+    doc.spans = spans;
+    doc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn structural_ranges_and_emoji() {
+        let s = "---\ntags: [light, art]\n---\n# 💎 Optics\n\n*Hello* H~2~O and x^2^, ==pink:test==\n\n## Notes\n- [ ] Research [[Light scattering#Blue|color]]\n\n# End\n";
+        let d = parse(s);
+        assert_eq!(d.headings.len(), 3);
+        assert_eq!(d.headings[0].end, d.headings[2].start);
+        assert_eq!(d.fields[0].value, "[light, art]");
+        assert_eq!(d.links[0].target, "Light scattering#Blue");
+        assert_eq!(d.links[0].label, "color");
+        assert_eq!(
+            d.links[0].start,
+            s[..s.find("[[").unwrap()].encode_utf16().count()
+        );
+        for kind in ["task", "sub", "sup", "italic", "highlight"] {
+            assert!(d.spans.iter().any(|s| s.kind == kind), "{kind}: {d:?}");
+        }
+    }
+    #[test]
+    fn media_and_code() {
+        let s = "![Photo|480x220](View.png)\n\n![[Field notes.m4a#t=31,47|510]]\n\n`[[hidden]] ==skip==`\n\n> [!tip|sun.max|#aceace] Tip of the day\n> Look here.\n";
+        let d = parse(s);
+        assert_eq!(d.blocks.len(), 3, "{d:?}");
+        assert_eq!(d.blocks[0].height, 220);
+        assert_eq!(d.blocks[1].width, 510);
+        assert_eq!(d.blocks[2].icon, "sun.max");
+        assert_eq!(d.blocks[2].target, "Look here.");
+        assert!(!d.spans.iter().any(|s| s.kind == "highlight"));
+        assert_eq!(catalog(s).links, ["View.png", "Field notes.m4a#t=31,47"]);
+    }
+    #[test]
+    fn markup_ranges_are_scalar_boundaries() {
+        for text in [
+            "~é~ **🎸** ~~💎~~ ~~ab~~ ~sub~ ^sup^ H~2~O",
+            "# Équation\n\nH~2~O and x^2^ ==blue:🎨== [🔗](file.pdf)",
+            "~~~rs\nlet p = true;\n~~~",
+            "最初の段落\n\n![[🎥.mov#t=1:02,1:15|480x200]]",
+        ] {
+            let doc = parse(text);
+            let chars = text.encode_utf16().collect::<Vec<_>>();
+            for span in doc.spans {
+                assert!(span.end > span.start, "{span:?}");
+                assert!(String::from_utf16(&chars[span.start..span.end]).is_ok());
+            }
+        }
+        let d = parse("~下~ and ~~上~~");
+        assert_eq!(d.spans.iter().filter(|s| s.kind == "sub").count(), 1);
+        assert_eq!(d.spans.iter().filter(|s| s.kind == "strike").count(), 1);
+    }
+    #[test]
+    fn table_includes_rules() {
+        let s = "| Price |\n|---|\n| 17 |\n<!-- zirconia:format A > 10 green -->\n\nOK";
+        let d = parse(s);
+        assert_eq!(&s[..d.blocks[0].end], s.split("\n\n").next().unwrap());
+    }
+}
