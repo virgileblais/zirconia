@@ -289,6 +289,7 @@ final class Verification {
                     self.app.follow("Refraction#^normal")
                     self.after(0.35) {
                         self.check(self.app.current == "Research/Refraction.md", "Resolve note name")
+                        self.check(!self.app.view.forward.isEnabled, "Following a new link clears forward history")
                         self.check(
                             self.editor.source.slice(self.editor.sourceSelection).contains("perpendicular"),
                             "Select linked block")
@@ -922,13 +923,69 @@ final class Verification {
                         && self.app.nav.icons["Fixtures"]?.symbol == "🎵",
                     "Restore custom file and folder icons after reopening a vault")
                 self.check(self.app.nav.favorites.contains("Created.md"), "Restore per-vault favorites")
-                self.finish()
+                self.testHistory()
             }
             if !self.app.use(self.app.starter, path: "Created.md") {
                 self.check(false, "Reopen starter")
                 self.finish()
             }
         }
+    }
+    private func testHistory() {
+        guard let go = NSApp.mainMenu?.item(withTitle: "Go")?.submenu,
+            let back = go.item(withTitle: "Back"), let forward = go.item(withTitle: "Forward"),
+            let note = app.file?.url, let vault = app.vault
+        else {
+            check(false, "Find navigation commands and the reopened note")
+            finish()
+            return
+        }
+        check(
+            !app.window.validateMenuItem(back) && !app.window.validateMenuItem(forward),
+            "Switching vaults resets both Go commands")
+        let original = editor.source
+        let selected = original.ns.range(of: "First line")
+        editor.focus(selected)
+        let image = "Attachments/Dispersion.svg"
+        let temporary = "Removed.svg"
+        do {
+            try fm.copyItem(at: vault.url(image), to: vault.url(temporary))
+            app.open(temporary)
+            app.open(image)
+            try fm.removeItem(at: vault.url(temporary))
+        } catch {
+            check(false, error.localizedDescription)
+            finish()
+            return
+        }
+        clickMouseButton(3)
+        clickMouseButton(4)
+        check(app.current == image, "Forward can interrupt an in-flight Back request")
+        app.didLoad = {
+            self.app.didLoad = nil
+            self.check(
+                self.app.current == "Created.md" && self.editor.sourceSelection == selected,
+                "Back skips a deleted file and restores the note selection")
+            self.check(
+                !self.app.window.validateMenuItem(back) && self.app.window.validateMenuItem(forward),
+                "Go commands match the remaining history")
+            self.editor.replace(selected, with: "Pending edit")
+            do {
+                try "Changed elsewhere".write(to: note, atomically: true, encoding: .utf8)
+                self.clickMouseButton(4)
+                self.check(
+                    self.app.edited && self.app.current == "Created.md" && self.app.view.forward.isEnabled,
+                    "A save conflict preserves edits and the forward destination")
+                try original.write(to: note, atomically: true, encoding: .utf8)
+                self.clickMouseButton(4)
+                let saved = try String(contentsOf: note, encoding: .utf8)
+                self.check(
+                    self.app.current == image && saved.contains("Pending edit") && !self.app.view.forward.isEnabled,
+                    "Forward saves edits and visits the image exactly once")
+            } catch { self.check(false, error.localizedDescription) }
+            self.finish()
+        }
+        clickMouseButton(3)
     }
     private func finish() {
         trace("\(checks-failures.count)/\(checks) checks passed")

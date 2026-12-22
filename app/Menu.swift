@@ -135,8 +135,12 @@ extension Workspace {
         ).keyEquivalentModifierMask = [.control, .command]
 
         let history = root.branch("Go")
-        history.entry("Back", "chevron.left", key: "[") { [weak self] in self?.navigate(back: true) }
-        history.entry("Forward", "chevron.right", key: "]") { [weak self] in self?.navigate(back: false) }
+        history.addItem(
+            withTitle: "Back", action: #selector(WorkspaceWindow.goBackInVault(_:)), keyEquivalent: "["
+        ).image = symbol("chevron.left")
+        history.addItem(
+            withTitle: "Forward", action: #selector(WorkspaceWindow.goForwardInVault(_:)), keyEquivalent: "]"
+        ).image = symbol("chevron.right")
         let windows = root.branch("Window")
         windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windows.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
