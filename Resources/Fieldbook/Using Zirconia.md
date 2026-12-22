@@ -14,7 +14,7 @@ Select text and try the highlighter. You can write ==blue:blue== or ==green:gree
 - **⌘⇧F** searches the vault. Try `#optics` or `property:status=In progress`. Right-click a property for related notes. **⌘F** searches this file.
 - **⌘K** inserts a link. Typing two opening brackets also brings up the file picker. Hold Option while clicking a link to edit it.
 - **⌘⌥←** toggles the current section. **⌘⌥⇧←** folds all headings and **⌘⌥⇧→** unfolds them.
-- **⌘[** and **⌘]** move through navigation history.
+- Use your mouse’s Back and Forward buttons or **⌘[** and **⌘]** to revisit files.
 
 Copy links to the current heading, selected sentence or block from the editor’s context menu. Link directly to [[Refraction#^normal|a block]] or [[The color of light#table=1&cell=C2|a table cell]].
 

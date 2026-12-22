@@ -10,6 +10,7 @@ Open `build/release/Zirconia.app`. The first launch creates a writable **Fieldbo
 
 - **⌘O** opens a folder, including one in iCloud Drive or Dropbox. **⌘N** creates a note.
 - **⌘P** finds a file by name. **⇧⌘F** searches the vault. **⌘F** searches the open source.
+- Use the mouse’s **Back** and **Forward** buttons or **⌘[** and **⌘]** to revisit files.
 - **⇧⌘E** switches between Live and Raw. In Live, the line under your cursor shows its Markdown.
 - **⌘K** inserts a link. **⇧⌘K** embeds a file. Drop a file from Finder or paste a screenshot with **⌘V**.
 - **⌥⌘←** folds the current section. **⇧⌥⌘←** folds all sections. **⇧⌥⌘→** expands them.

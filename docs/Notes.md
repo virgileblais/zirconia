@@ -6,6 +6,8 @@ Open any folder with **⌘O**. Files stay where they are. The Fieldbook that ope
 
 Use **Live** to read a note and reveal Markdown on the current line. Click a link to follow it or hold Option while clicking to edit the source. **Raw** shows the entire file with syntax colors. Switching modes never converts the file. Open Markdown and MDX files with the same editor. MDX components remain source text and never execute.
 
+Use your mouse’s Back and Forward buttons, the toolbar arrows, or the **Go** menu to revisit files. Zirconia restores your selection when you return to a note. Opening another file after going back clears the forward history. Switching folders starts a new history.
+
 | Action | Shortcut |
 | --- | --- |
 | New note / folder | ⌘N / ⇧⌘N |
