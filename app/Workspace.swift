@@ -55,7 +55,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             testing
             ? NSSize(width: 1300, height: 848)
             : NSSize(width: min(1330, screen.width - 60), height: min(870, screen.height - 50))
-        window = NSWindow(
+        window = WorkspaceWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered,
             defer: false)
@@ -478,7 +478,9 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
     }
     func navigate(back: Bool) {
-        guard flush() else { return }
+        guard window.attachedSheet == nil, NSApp.modalWindow == nil,
+            !(back ? previous : future).isEmpty, flush()
+        else { return }
         if back, let path = previous.popLast() {
             future.append(current)
             open(path, record: false)

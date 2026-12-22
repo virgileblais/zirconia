@@ -145,6 +145,8 @@ final class Verification {
         check(
             editor.source == initial.replacing(NSRange(location: start, length: 0), with: "🔹 "),
             "Type at a projected offset")
+        clickMouseButton(3)
+        check(app.edited && app.current == Starter.home, "Back at the start of history leaves pending edits alone")
         after(0.2) {
             self.editor.undo.undo()
             self.check(self.editor.source == initial, "Undo by source range")
@@ -277,6 +279,7 @@ final class Verification {
             } else {
                 self.check(false, "Load Metal model")
             }
+            self.testNavigation()
             self.app.didLoad = {
                 self.app.didLoad = nil
                 self.after(0.12) {
@@ -293,8 +296,47 @@ final class Verification {
                     }
                 }
             }
-            self.app.navigate(back: true)
+            self.clickMouseButton(3)
         }
+    }
+    private func clickMouseButton(_ number: Int64) {
+        for type in [CGEventType.otherMouseDown, .otherMouseUp] {
+            let mouse = CGEvent(
+                mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: .center)
+            mouse?.setIntegerValueField(.mouseEventButtonNumber, value: number)
+            guard let mouse, let event = NSEvent(cgEvent: mouse) else {
+                check(false, "Create mouse event for button \(number)")
+                return
+            }
+            app.window.sendEvent(event)
+        }
+    }
+    private func testNavigation() {
+        let model = app.current
+        let image = "Attachments/Dispersion.svg"
+        app.open(image)
+        clickMouseButton(2)
+        clickMouseButton(5)
+        check(app.current == image, "Middle and unrelated mouse buttons leave history alone")
+        clickMouseButton(3)
+        check(app.current == model && app.view.forward.isEnabled, "A thumb button press and release go back once")
+        clickMouseButton(4)
+        check(app.current == image && !app.view.forward.isEnabled, "Forward returns to the image preview")
+
+        // AppKit has no public factory for a discrete swipe event.
+        final class Swipe: NSEvent {
+            var horizontal: CGFloat = 1
+            override var type: NSEvent.EventType { .swipe }
+            override var deltaX: CGFloat { horizontal }
+            override var deltaY: CGFloat { 0 }
+        }
+        let swipe = Swipe()
+        app.window.sendEvent(swipe)
+        check(app.current == model, "A left swipe goes back")
+        swipe.horizontal = -1
+        app.window.sendEvent(swipe)
+        check(app.current == image, "A right swipe goes forward")
+        clickMouseButton(3)
     }
     private func testSearch() {
         app.view.openFind()
@@ -307,6 +349,8 @@ final class Verification {
         app.view.closeFind()
         app.quickOpen()
         after(0.5) {
+            self.clickMouseButton(3)
+            self.check(self.app.current == "Research/Refraction.md", "Ignore navigation behind Quick Open")
             self.check(self.app.quick.hasKeyboardFocus, "Quick Open receives keyboard focus")
             self.check(self.app.quick.resultCount >= 9, "Quick Open lists indexed files")
             if let field = self.app.window.attachedSheet?.firstResponder as? NSTextView {
