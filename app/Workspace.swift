@@ -578,6 +578,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             return true
         } catch let issue as StorageIssue {
             if testing { return false }
+            window.makeKeyAndOrderFront(nil)
             let choice = alert(
                 "Review changes to \(file.url.lastPathComponent)", issue.localizedDescription,
                 buttons: ["Save a Copy…", "Cancel", "Reload from Disk", "Replace on Disk"])
@@ -629,7 +630,11 @@ final class Workspace: NSObject, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if importsInProgress > 0 {
             view.notice("Finishing the file import before closing…")
-            afterImports = { [weak self] in self?.window.performClose(nil) }
+            afterImports = { [weak self] in
+                // A subsequent Quit request now owns the save decision for all windows.
+                guard let self, !self.manager.waitingToQuit else { return }
+                self.window.performClose(nil)
+            }
             return false
         }
         let canClose = flush()

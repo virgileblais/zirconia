@@ -88,6 +88,7 @@ final class WorkspaceManager {
     }
 
     private var importing: Bool { workspaces.contains { $0.importsInProgress > 0 } }
+    var waitingToQuit: Bool { quitReply != nil }
 
     func requestQuit(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
         if importing {
@@ -113,6 +114,7 @@ final class WorkspaceManager {
             workspace.storeState()
             workspace.shutdown()
         }
+        workspaces.removeAll()
         if let testDomain { prefs.removePersistentDomain(forName: testDomain) }
         return true
     }

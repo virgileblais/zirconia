@@ -21,8 +21,10 @@ extension Verification {
             finish()
             return
         }
+        fileMenu.update()
         check(
-            command.keyEquivalent == "n" && command.keyEquivalentModifierMask == [.command, .option]
+            command.isEnabled && command.keyEquivalent == "n"
+                && command.keyEquivalentModifierMask == [.command, .option]
                 && fileMenu.item(withTitle: "New Note…")?.keyEquivalentModifierMask == .command
                 && fileMenu.item(withTitle: "New Folder…")?.keyEquivalentModifierMask == [.command, .shift],
             "New Window has a distinct keyboard shortcut")
@@ -159,6 +161,40 @@ extension Verification {
             opened.count == 2 && Set(opened.map(\.current)) == Set(paths) && opened.allSatisfy { $0.vault === vault }
                 && app.current == original, "Finder opens every distinct file in its enclosing vault")
         for workspace in opened { workspace.window.performClose(nil) }
-        finish()
+        testImportQuit()
+    }
+
+    private func testImportQuit() {
+        let path = "Journal/Observations.md"
+        let menu = app.fileMenu(Entry(path: path))
+        let index = menu.indexOfItem(withTitle: "Open in New Window")
+        if index >= 0 { menu.performActionForItem(at: index) }
+        guard let other = app.manager.workspaces.last, other !== app, other.current == path,
+            let first = app.file?.url, let vault = app.vault
+        else {
+            check(false, "Open a sidebar file in its own window")
+            finish()
+            return
+        }
+        other.didLoad = {
+            other.didLoad = nil
+            let attachment = IncomingAttachment.file(vault.url("Attachments/Test.stl"))
+            self.app.attach([attachment])
+            other.attach([attachment])
+            other.window.performClose(nil)
+            self.check(
+                other.window.isVisible && other.importsInProgress == 1 && self.app.importsInProgress == 1,
+                "A close request waits for the window’s pending attachment")
+            let reply = self.app.manager.requestQuit { allowed in
+                let files = [first, vault.url(path)]
+                let saved = files.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+                self.check(
+                    allowed && saved.count == 2 && saved.allSatisfy { $0.contains("![[/Attachments/Test.stl]]") }
+                        && self.app.manager.workspaces.isEmpty,
+                    "Quit waits for both imports, saves both notes and releases all workspaces")
+                self.finish()
+            }
+            self.check(reply == .terminateLater, "Defer termination while any window is importing")
+        }
     }
 }
