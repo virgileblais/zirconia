@@ -154,6 +154,16 @@ extension Verification {
         check(
             app.manager.workspaces.count == 1 && app.manager.workspaces.first === app && second.session == nil
                 && app.window.isVisible, "Closing a window releases its session and leaves the other open")
+        check(
+            app.manager.newWindow(from: app, path: "No such note.md") == nil && app.manager.workspaces.count == 1,
+            "A missing sidebar entry never opens an empty window")
+        let folder = URL(fileURLWithPath: vault.url("Research").path, isDirectory: false)
+        app.manager.open([folder])
+        let folderWindow = app.manager.workspaces.last
+        check(
+            folderWindow?.vault?.root.path == folder.path && app.vault === vault,
+            "A Finder folder opens as a separate vault even without a trailing slash")
+        if folderWindow !== app { folderWindow?.window.performClose(nil) }
         let paths = ["Research/Refraction.md", "Journal/Observations.md"]
         app.manager.open(paths.map { vault.url($0) } + [vault.url(paths[0])])
         let opened = app.manager.workspaces.filter { $0 !== app }
@@ -166,6 +176,7 @@ extension Verification {
 
     private func testImportQuit() {
         let path = "Journal/Observations.md"
+        app.editor.replace(NSRange(location: app.editor.source.units, length: 0), with: " Still editing.")
         let menu = app.fileMenu(Entry(path: path))
         let index = menu.indexOfItem(withTitle: "Open in New Window")
         if index >= 0 { menu.performActionForItem(at: index) }
@@ -176,6 +187,9 @@ extension Verification {
             finish()
             return
         }
+        check(
+            app.edited && app.editor.source.hasSuffix("Still editing."),
+            "Opening a different file in a new window leaves unrelated edits alone")
         other.didLoad = {
             other.didLoad = nil
             let attachment = IncomingAttachment.file(vault.url("Attachments/Test.stl"))

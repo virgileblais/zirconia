@@ -42,7 +42,10 @@ final class WorkspaceManager {
 
     @discardableResult
     func newWindow(from source: Workspace, path: String? = nil) -> Workspace? {
-        guard source.flush() else { return nil }
+        // A duplicate should show the latest text. Opening a different file
+        // should never force a save or a conflict decision in the first window.
+        if (path == nil || path == source.current) && !source.flush() { return nil }
+        if let path, source.fileURL(path, notify: true) == nil { return nil }
         source.storeState()
         let workspace = makeWorkspace(beside: source)
         if let vault = source.vault {
@@ -72,11 +75,17 @@ final class WorkspaceManager {
     func open(_ urls: [URL]) {
         for url in urls {
             let target = url.standardizedFileURL.resolvingSymlinksInPath()
+            var directory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: target.path, isDirectory: &directory) else {
+                if workspaces.isEmpty { makeWorkspace().start() }
+                workspaces.last?.show(AppError("Couldn’t find \(target.lastPathComponent)."))
+                continue
+            }
             if let existing = workspaces.last(where: {
                 $0.vault?.root.path == target.path || $0.window.representedURL?.path == target.path
             }) {
                 existing.showWindow()
-            } else if !target.hasDirectoryPath,
+            } else if !directory.boolValue,
                 let source = workspaces.last(where: { $0.vault?.relative(target) != nil }),
                 let path = source.vault?.relative(target)
             {
