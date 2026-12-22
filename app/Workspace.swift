@@ -3,23 +3,22 @@ import AppKit
 final class Workspace: NSObject, NSWindowDelegate {
     let window: NSWindow
     let view: WorkspaceView
-    let prefs: UserDefaults
-    private let testDomain: String?
-    let cache: URL
-    let starter: URL
-    let testing: Bool
-    let scratch: URL?
+    unowned let manager: WorkspaceManager
+    var prefs: UserDefaults { manager.prefs }
+    var starter: URL { manager.starter }
+    var scratch: URL? { manager.scratch }
+    var testing: Bool { scratch != nil }
+    private var prefersRaw: Bool
     let quick = QuickOpen()
     var editor: SourceEditor { view.editor }
     var nav: Navigator { view.sidebar }
-    private(set) var vault: Vault?
+    private(set) var session: VaultSession?
+    var vault: Vault? { session?.vault }
     private(set) var current = ""
     private(set) var file: OpenFile?
     private(set) var preview: FilePreview?
     private(set) var loaded = false
     private(set) var edited = false
-    private var watcher: VaultWatcher?
-    private var indexTimer: Timer?
     private var autoSave: DispatchWorkItem?
     private var readGeneration = 0
     private var saveBlocked = false
@@ -42,26 +41,12 @@ final class Workspace: NSObject, NSWindowDelegate {
     var didLoad: (() -> Void)?
     var key: String { "vault." + (vault?.id ?? "") + "." }
 
-    init(testDirectory: URL? = nil) {
-        testing = testDirectory != nil
-        let files = FileManager.default
-        testDomain = testing ? "Zirconia.Tests.\(UUID().uuidString)" : nil
-        if let testDomain {
-            prefs = UserDefaults(suiteName: testDomain)!
-        } else {
-            prefs = .standard
-        }
-        scratch =
-            testing
-            ? files.temporaryDirectory.appendingPathComponent("ZirconiaVerify-" + UUID().uuidString, isDirectory: true)
-            : nil
-        let cacheDir = scratch ?? files.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let support = scratch ?? files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        cache = cacheDir.appendingPathComponent("Zirconia/Index", isDirectory: true)
-        starter = support.appendingPathComponent("Zirconia/Fieldbook", isDirectory: true)
+    init(manager: WorkspaceManager, beside source: Workspace?) {
+        self.manager = manager
+        prefersRaw = source?.prefersRaw ?? manager.prefs.bool(forKey: "raw")
         let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1400, height: 920)
         let size =
-            testing
+            manager.scratch != nil
             ? NSSize(width: 1300, height: 848)
             : NSSize(width: min(1330, screen.width - 60), height: min(870, screen.height - 50))
         window = WorkspaceWindow(
@@ -71,6 +56,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         view = WorkspaceView(frame: NSRect(origin: .zero, size: size))
         super.init()
         window.title = "Zirconia"
+        window.tabbingMode = .disallowed
         window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
@@ -80,21 +66,42 @@ final class Workspace: NSObject, NSWindowDelegate {
         window.contentMinSize = NSSize(width: 760, height: 540)
         window.contentView = view
         window.delegate = self
-        window.center()
-        if !testing { window.setFrameAutosaveName("ZirconiaWindow") }
-        view.sidebarVisible = !prefs.bool(forKey: "hideSidebar")
-        view.inspectorVisible = !prefs.bool(forKey: "hideInspector")
-        view.formatVisible = !prefs.bool(forKey: "hideToolbar")
-        if prefs.double(forKey: "sidebarWidth") > 0 {
-            view.sidebarWidth = CGFloat(prefs.double(forKey: "sidebarWidth"))
+        if testing {
+            window.setFrameOrigin(NSPoint(x: -6000, y: 50))
+        } else if let source {
+            let frame = source.window.frame
+            if !source.window.styleMask.contains(.fullScreen) { window.setFrame(frame, display: false) }
+            let next = window.cascadeTopLeft(from: NSPoint(x: frame.minX, y: frame.maxY))
+            window.cascadeTopLeft(from: next)
+        } else {
+            window.center()
+            window.setFrameAutosaveName("ZirconiaWindow")
         }
-        if prefs.double(forKey: "fontSize") > 0 { editor.fontSize = CGFloat(prefs.double(forKey: "fontSize")) }
+        if let source {
+            view.sidebarVisible = source.view.sidebarVisible
+            view.inspectorVisible = source.view.inspectorVisible
+            view.formatVisible = source.view.formatVisible
+            view.sidebarWidth = source.view.sidebarWidth
+            editor.fontSize = source.editor.fontSize
+        } else {
+            view.sidebarVisible = !prefs.bool(forKey: "hideSidebar")
+            view.inspectorVisible = !prefs.bool(forKey: "hideInspector")
+            view.formatVisible = !prefs.bool(forKey: "hideToolbar")
+            if prefs.double(forKey: "sidebarWidth") > 0 {
+                view.sidebarWidth = CGFloat(prefs.double(forKey: "sidebarWidth"))
+            }
+            if prefs.double(forKey: "fontSize") > 0 { editor.fontSize = CGFloat(prefs.double(forKey: "fontSize")) }
+        }
         connect()
     }
 
-    func start(at path: URL? = nil) {
-        if !testing { window.makeKeyAndOrderFront(nil) }
+    func showWindow() {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if testing { window.orderFront(nil) } else { window.makeKeyAndOrderFront(nil) }
         view.layoutSubtreeIfNeeded()
+    }
+    func start(at path: URL? = nil) {
+        showWindow()
         if let path {
             openURL(path)
             return
@@ -213,28 +220,33 @@ final class Workspace: NSObject, NSWindowDelegate {
         guard file != nil && editor.markdown else { return }
         editor.setLive(on)
         view.mode.selectedSegment = editor.live ? 0 : 1
-        if !editor.large { prefs.set(!editor.live, forKey: "raw") }
+        if !editor.large {
+            prefersRaw = !editor.live
+            prefs.set(prefersRaw, forKey: "raw")
+        }
     }
     func storeState() {
-        guard vault != nil else { return }
+        guard let vault else { return }
+        prefs.set(vault.root.path, forKey: "lastFolder")
         prefs.set(nav.expandedPaths, forKey: key + "expanded")
-        prefs.set(nav.favorites, forKey: key + "favorites")
-        prefs.set(try? JSONEncoder().encode(nav.icons), forKey: key + "icons")
         if !current.isEmpty && loaded { prefs.set(current, forKey: key + "file") }
         prefs.set(Double(view.sidebarWidth), forKey: "sidebarWidth")
         prefs.set(Double(editor.fontSize), forKey: "fontSize")
+        prefs.set(!view.sidebarVisible, forKey: "hideSidebar")
+        prefs.set(!view.inspectorVisible, forKey: "hideInspector")
+        prefs.set(!view.formatVisible, forKey: "hideToolbar")
+        prefs.set(prefersRaw, forKey: "raw")
     }
 
-    @discardableResult func use(_ root: URL, path: String? = nil) -> Bool {
+    @discardableResult func use(_ root: URL, path: String? = nil, copying source: Workspace? = nil) -> Bool {
         guard flush() else { return false }
         do {
-            let next = try Vault(root: root, cache: cache)
+            let nextSession = try manager.session(for: root)
+            let next = nextSession.vault
             storeState()
             readGeneration += 1
-            watcher = nil
-            vault?.cancel()
-            vault = next
-            indexTimer?.invalidate()
+            session?.detach(self)
+            session = nextSession
             previous = []
             future = []
             updateHistoryButtons()
@@ -257,14 +269,11 @@ final class Workspace: NSObject, NSWindowDelegate {
             nav.favorites = prefs.stringArray(forKey: key + "favorites") ?? (sample ? Starter.pinned : [])
             let expanded = prefs.stringArray(forKey: key + "expanded") ?? (sample ? Starter.expanded : [])
             nav.use(next, expanded: expanded)
-            watcher = VaultWatcher(root: next.root) { [weak self] paths, full in self?.events(paths, full: full) }
-            if watcher == nil {
-                view.notice("External file watching is unavailable. Use Refresh Index after external changes.")
-            }
-            reindex()
-            let initial = path ?? prefs.string(forKey: key + "file") ?? (sample ? Starter.home : "")
+            nextSession.attach(self)
+            let initial = path ?? source?.current ?? prefs.string(forKey: key + "file") ?? (sample ? Starter.home : "")
             if !initial.isEmpty && (path != nil || isLocalFile(next.url(initial))) {
-                open(initial)
+                let selection = source?.current == initial ? source?.visit.selection : nil
+                open(initial, asSource: selection != nil, selection: selection)
             } else {
                 editor.load("", path: "", live: false)
                 window.representedURL = nil
@@ -293,64 +302,23 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
     }
 
-    func reindex() {
-        guard let vault else { return }
-        indexTimer?.invalidate()
-        indexTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            if let state = try? vault.status(), state.busy { self?.nav.showStatus(state) }
-        }
-        vault.indexing.async { [weak self] in
-            let summary = Result { try vault.scan() }
-            DispatchQueue.main.async {
-                guard let self, self.vault === vault else { return }
-                self.indexTimer?.invalidate()
-                switch summary {
-                case .success(let state):
-                    self.nav.showStatus(state)
-                    self.view.inspector.refreshLinks()
-                    self.editor.refreshMissingEmbeds()
-                case .failure(let error): self.nav.showError(error)
-                }
+    func checkExternalChange() {
+        guard let file else { return }
+        file.checkExternalChange { [weak self] changed in
+            guard let self, self.file === file, changed else { return }
+            self.commitFieldEdit()
+            if self.edited || !FileManager.default.fileExists(atPath: file.url.path) {
+                self.autoSave?.cancel()
+                self.view.saveStatus("Disk changed", symbolName: "exclamationmark.triangle")
+                self.saveBlocked = true
+            } else {
+                self.open(self.current, record: false, force: true, selection: self.editor.sourceSelection)
             }
         }
     }
 
-    func events(_ paths: [String], full: Bool = false) {
-        guard let vault else { return }
-        if full {
-            nav.refreshRoot()
-            reindex()
-        } else {
-            nav.refreshFolders(for: paths)
-            vault.indexing.async { [weak self] in
-                do {
-                    try vault.refresh(paths)
-                    let summary = try vault.status()
-                    DispatchQueue.main.async {
-                        guard let self, self.vault === vault else { return }
-                        self.nav.showStatus(summary)
-                        self.view.inspector.refreshLinks()
-                        self.editor.refreshMissingEmbeds()
-                    }
-                } catch {
-                    DispatchQueue.main.async { [weak self] in self?.nav.showError(error) }
-                }
-            }
-        }
-        if let file, full || paths.contains(current) {
-            file.checkExternalChange { [weak self] changed in
-                guard let self, self.file === file, changed else { return }
-                if self.edited || !FileManager.default.fileExists(atPath: file.url.path) {
-                    self.view.saveStatus("Disk changed", symbolName: "exclamationmark.triangle")
-                    self.saveBlocked = true
-                } else {
-                    self.open(self.current, record: false, force: true)
-                }
-            }
-        }
-    }
-
-    private func fileURL(_ path: String, in vault: Vault, notify: Bool) -> URL? {
+    func fileURL(_ path: String, notify: Bool) -> URL? {
+        guard let vault, !path.isEmpty else { return nil }
         let url = vault.url(path)
         guard vault.relative(url) == path else {
             if notify { view.notice("Choose a file inside the vault.") }
@@ -366,9 +334,9 @@ final class Workspace: NSObject, NSWindowDelegate {
 
     func open(
         _ path: String, fragment: String = "", search: String? = nil, record: Bool = true, force: Bool = false,
-        placeCaretAtEnd: Bool = false, asSource: Bool? = nil
+        placeCaretAtEnd: Bool = false, asSource: Bool? = nil, selection: NSRange? = nil
     ) {
-        guard let vault, !path.isEmpty, let url = fileURL(path, in: vault, notify: true) else { return }
+        guard let vault, let url = fileURL(path, notify: true) else { return }
         if current == path && loaded && !force && file != nil && asSource == nil {
             if !fragment.isEmpty { editor.jump(fragment) }
             if let search { findFirst(search) }
@@ -388,7 +356,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
         load(
             path, url: url, in: vault, fragment: fragment, search: search, placeCaretAtEnd: placeCaretAtEnd,
-            asSource: asSource ?? (sourceLink || (force && current == path && file != nil)))
+            asSource: asSource ?? (sourceLink || (force && current == path && file != nil)), selection: selection)
     }
 
     private func load(
@@ -412,17 +380,17 @@ final class Workspace: NSObject, NSWindowDelegate {
         updateHistoryButtons()
         nav.select(path)
         let kind = FileKind(path)
-        let favorite = nav.favorites.contains(path)
         let target = MediaTarget(path.wikiComponent + (fragment.isEmpty ? "" : "#" + fragment.wikiComponent))
-        func finish(_ item: (OpenFile, PreparedSource)?) {
+        let finish: ((OpenFile, PreparedSource)?) -> Void = { [weak self] item in
+            guard let self, readGeneration == token && self.vault === vault else { return }
             let doc = item?.0
-            guard readGeneration == token && self.vault === vault else { return }
+            let favorite = nav.favorites.contains(path)
             pendingSelection = nil
             file = doc
             if let doc {
                 view.show(path: path, fileKind: kind, favorite: favorite)
                 view.layoutSubtreeIfNeeded()
-                editor.load(doc.decoded.content, path: path, live: !prefs.bool(forKey: "raw"), prepared: item?.1)
+                editor.load(doc.decoded.content, path: path, live: !prefersRaw, prepared: item?.1)
                 view.updatePosition()
                 if placeCaretAtEnd {
                     editor.focus(NSRange(location: editor.source.units, length: 0))
@@ -457,7 +425,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             didLoad?()
         }
         if kind.editable || kind == .other || requestSource {
-            view.show(path: path, view: Panel(fill: .page), fileKind: kind, favorite: favorite)
+            view.show(path: path, view: Panel(fill: .page), fileKind: kind, favorite: nav.favorites.contains(path))
             loading.async { [weak self] in
                 let result: Result<(OpenFile, PreparedSource)?, Error> = Result {
                     if kind == .other || requestSource {
@@ -483,7 +451,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                                 "Couldn’t open this file", detail: error.localizedDescription,
                                 icon: "exclamationmark.triangle", button: "Try Again"
                             ) { [weak self] in self?.open(path, record: false) },
-                            fileKind: kind, favorite: favorite)
+                            fileKind: kind, favorite: self.nav.favorites.contains(path))
                         self.show(error)
                     }
                 }
@@ -504,6 +472,25 @@ final class Workspace: NSObject, NSWindowDelegate {
         view.back.isEnabled = !previous.isEmpty
         view.forward.isEnabled = !future.isEmpty
     }
+    func updateHistoryPaths(_ transform: (String) -> String?) {
+        func updated(_ entry: Visit) -> Visit? {
+            transform(entry.path).map { Visit(path: $0, selection: entry.selection) }
+        }
+        previous = previous.compactMap(updated)
+        future = future.compactMap(updated)
+        updateHistoryButtons()
+        if let next = updated(visit) {
+            if next.path != current {
+                open(next.path, record: false, asSource: next.selection != nil, selection: next.selection)
+            }
+        } else if let vault {
+            // The displayed file was trashed. Show the same folder's empty state or first note.
+            use(vault.root, path: "")
+        }
+        savedOffsets = Dictionary(
+            savedOffsets.compactMap { path, offset in transform(path).map { ($0, offset) } },
+            uniquingKeysWith: { _, second in second })
+    }
     func canNavigate(back: Bool) -> Bool {
         window.attachedSheet == nil && NSApp.modalWindow == nil && !(back ? previous : future).isEmpty
     }
@@ -511,7 +498,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         guard let vault, canNavigate(back: back), flush() else { return }
         // Missing files must not add a duplicate of the current note to the opposite stack.
         while let next = back ? previous.popLast() : future.popLast() {
-            guard next.path != current, let url = fileURL(next.path, in: vault, notify: false) else { continue }
+            guard next.path != current, let url = fileURL(next.path, notify: false) else { continue }
             if back { future.append(visit) } else { previous.append(visit) }
             load(next.path, url: url, in: vault, asSource: next.selection != nil, selection: next.selection)
             return
@@ -573,15 +560,19 @@ final class Workspace: NSObject, NSWindowDelegate {
         saveBlocked = false
         window.isDocumentEdited = false
         view.saveStatus("Saved")
-        if watcher == nil { events([current]) }
+        session?.saved(in: self)
     }
 
-    @discardableResult func flush() -> Bool {
+    private func commitFieldEdit() {
         if let responder = window.firstResponder as? NSTextView, responder.isFieldEditor,
             responder.isDescendant(of: editor.text)
         {
             window.makeFirstResponder(editor.text)
         }
+    }
+
+    @discardableResult func flush() -> Bool {
+        commitFieldEdit()
         autoSave?.cancel()
         guard edited, let file else { return true }
         do {
@@ -590,6 +581,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             return true
         } catch let issue as StorageIssue {
             if testing { return false }
+            window.makeKeyAndOrderFront(nil)
             let choice = alert(
                 "Review changes to \(file.url.lastPathComponent)", issue.localizedDescription,
                 buttons: ["Save a Copy…", "Cancel", "Reload from Disk", "Replace on Disk"])
@@ -641,21 +633,35 @@ final class Workspace: NSObject, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if importsInProgress > 0 {
             view.notice("Finishing the file import before closing…")
-            afterImports = { [weak self] in self?.window.performClose(nil) }
+            afterImports = { [weak self] in
+                // A subsequent Quit request now owns the save decision for all windows.
+                guard let self, !self.manager.waitingToQuit else { return }
+                self.window.performClose(nil)
+            }
             return false
         }
         let canClose = flush()
         if canClose { storeState() }
         return canClose
     }
-    func windowWillClose(_ notification: Notification) { preview?.removeFromSuperview() }
-    func prepareToQuit() -> Bool {
-        guard flush() else { return false }
-        storeState()
-        if let testDomain { prefs.removePersistentDomain(forName: testDomain) }
-        watcher = nil
-        indexTimer?.invalidate()
-        vault?.cancel()
-        return true
+    func windowDidBecomeMain(_ notification: Notification) { manager.focused(self) }
+
+    func windowWillClose(_ notification: Notification) {
+        shutdown()
+        manager.closed(self)
+    }
+
+    func shutdown() {
+        readGeneration += 1
+        autoSave?.cancel()
+        didLoad = nil
+        afterImports = nil
+        preview?.removeFromSuperview()
+        session?.detach(self)
+        session = nil
+        file = nil
+        preview = nil
+        window.delegate = nil
+        window.contentView = nil
     }
 }

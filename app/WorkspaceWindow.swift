@@ -3,10 +3,19 @@ import AppKit
 final class WorkspaceWindow: NSWindow {
     private var workspace: Workspace? { delegate as? Workspace }
 
+    @objc func performWorkspaceCommand(_ item: WorkspaceCommand) {
+        guard let workspace, validateMenuItem(item) else { return }
+        item.run(workspace)
+    }
+
     @objc func goBackInVault(_ sender: Any?) { workspace?.navigate(back: true) }
     @objc func goForwardInVault(_ sender: Any?) { workspace?.navigate(back: false) }
 
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let command = item as? WorkspaceCommand {
+            guard let workspace, attachedSheet == nil, NSApp.modalWindow == nil else { return false }
+            return command.available(workspace)
+        }
         switch item.action {
         case #selector(goBackInVault(_:)): return workspace?.canNavigate(back: true) == true
         case #selector(goForwardInVault(_:)): return workspace?.canNavigate(back: false) == true

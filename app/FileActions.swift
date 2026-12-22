@@ -44,7 +44,7 @@ extension Workspace {
         menu.entry("Show Vault in Finder", "folder") { [weak self] in
             if let url = self?.vault?.root { NSWorkspace.shared.open(url) }
         }
-        menu.entry("Refresh Index", "arrow.clockwise") { [weak self] in self?.events([], full: true) }
+        menu.entry("Refresh Index", "arrow.clockwise") { [weak self] in self?.session?.events([], full: true) }
         return menu
     }
 
@@ -56,6 +56,9 @@ extension Workspace {
         guard let item, !item.path.isEmpty else { return menu }
         menu.separator()
         if !item.directory {
+            menu.entry("Open in New Window", "macwindow.badge.plus") { [weak self] in
+                if let self { self.manager.newWindow(from: self, path: item.path) }
+            }
             let pinned = nav.favorites.contains(item.path)
             menu.entry(pinned ? "Remove from Favorites" : "Add to Favorites", pinned ? "star.slash" : "star") {
                 [weak self] in self?.favorite(item.path)
@@ -81,6 +84,21 @@ extension Workspace {
         return menu
     }
 
+    // Favorites and icons belong to the vault. Never write a window's old copy
+    // over them when saving layout or closing a window.
+    private func saveFileSettings() {
+        guard let session else { return }
+        prefs.set(nav.favorites, forKey: key + "favorites")
+        prefs.set(try? JSONEncoder().encode(nav.icons), forKey: key + "icons")
+        for workspace in session.workspaces {
+            if workspace.nav.favorites != nav.favorites { workspace.nav.favorites = nav.favorites }
+            if workspace.nav.icons != nav.icons {
+                workspace.nav.icons = nav.icons
+                workspace.nav.select(workspace.current, reveal: false)
+            }
+            workspace.view.setStar(nav.favorites.contains(workspace.current))
+        }
+    }
     func favorite(_ path: String) {
         guard !path.isEmpty else { return }
         if nav.favorites.contains(path) {
@@ -88,8 +106,7 @@ extension Workspace {
         } else {
             nav.favorites.insert(path, at: 0)
         }
-        view.setStar(nav.favorites.contains(current))
-        storeState()
+        saveFileSettings()
     }
     func customIcon(_ item: Entry) {
         let spec = nav.icons[item.path] ?? FileIcon.fallback(item)
@@ -113,7 +130,7 @@ extension Workspace {
             nav.icons[item.path] = FileIcon(symbol: name, color: result[1])
         }
         nav.select(current, reveal: false)
-        storeState()
+        saveFileSettings()
     }
 
     private func valid(_ name: String) -> Bool {
@@ -149,7 +166,7 @@ extension Workspace {
                 let content = FileKind(fileName) == .markdown ? "# \(fileName.ns.deletingPathExtension)\n\n" : ""
                 try Data(content.utf8).write(to: url, options: .withoutOverwriting)
             }
-            events([relative])
+            session?.events([relative])
             if !folder { open(relative, placeCaretAtEnd: true) } else { view.notice("Folder created") }
         } catch { show(error) }
     }
@@ -181,43 +198,50 @@ extension Workspace {
         }
         relocate(item, to: path)
     }
-    private func relocate(_ item: Entry, to path: String) {
-        guard let vault, path != item.path, flush() else { return }
+    private func saveAffectedEditors(_ item: Entry) -> Bool {
+        guard let session else { return false }
+        return session.workspaces.allSatisfy { workspace in
+            !item.contains(workspace.current) || workspace.flush()
+        }
+    }
+
+    private func updatePaths(_ transform: (String) -> String?) {
+        nav.favorites = nav.favorites.compactMap(transform)
+        nav.icons = Dictionary(
+            nav.icons.compactMap { path, icon in transform(path).map { ($0, icon) } },
+            uniquingKeysWith: { _, second in second })
+        saveFileSettings()
+        for workspace in session?.workspaces ?? [] { workspace.updateHistoryPaths(transform) }
+        if let last = prefs.string(forKey: key + "file") { prefs.set(transform(last), forKey: key + "file") }
+    }
+
+    func relocate(_ item: Entry, to path: String) {
+        guard let vault, path != item.path, saveAffectedEditors(item) else { return }
         guard vault.relative(vault.url(path)) == path else {
             view.notice("Invalid destination")
             return
         }
         do {
             try FileManager.default.moveItem(at: vault.url(item.path), to: vault.url(path))
-            func updated(_ value: String) -> String {
-                if value == item.path { return path }
-                if value.hasPrefix(item.path + "/") { return path + value.dropFirst(item.path.count) }
-                return value
+            updatePaths { value in
+                item.contains(value) ? path + value.dropFirst(item.path.count) : value
             }
-            nav.favorites = nav.favorites.map(updated)
-            nav.icons = Dictionary(
-                nav.icons.map { (updated($0.key), $0.value) }, uniquingKeysWith: { _, second in second })
-            events([item.path, path])
-            let next = updated(current)
-            if next != current { open(next, record: false) }
-            storeState()
+            session?.events([item.path, path])
         } catch { show(error) }
     }
     private func trash(_ item: Entry) {
-        guard let vault, flush() else { return }
+        guard let vault else { return }
         guard
             alert(
                 "Move “\(item.name)” to the Trash?",
                 item.directory ? "All files in this folder will also move to the Trash." : "",
-                buttons: ["Move to Trash", "Cancel"]) == 0
+                buttons: ["Move to Trash", "Cancel"]) == 0,
+            saveAffectedEditors(item)
         else { return }
         do {
             try FileManager.default.trashItem(at: vault.url(item.path), resultingItemURL: nil)
-            let inside = { (path: String) in path == item.path || path.hasPrefix(item.path + "/") }
-            nav.favorites.removeAll(where: inside)
-            nav.icons = nav.icons.filter { !inside($0.key) }
-            prefs.removeObject(forKey: key + "file")
-            if inside(current) { _ = use(vault.root) } else { events([item.path]) }
+            updatePaths { item.contains($0) ? nil : $0 }
+            session?.events([item.path])
         } catch { show(error) }
     }
 
@@ -288,10 +312,11 @@ extension Workspace {
                         let action = self.afterImports
                         self.afterImports = nil
                         action?()
+                        self.manager.importsFinished()
                     }
                 }
                 let paths = results.compactMap { try? $0.get() }
-                if self.vault === vault && !paths.isEmpty { self.events(paths) }
+                if self.vault === vault && !paths.isEmpty { self.session?.events(paths) }
                 if self.file === file {
                     self.editor.insertAttachments(paths, at: id)
                     if !paths.isEmpty {
@@ -326,4 +351,8 @@ extension Workspace {
         view.layoutSubtreeIfNeeded()
         nav.beginSearch(query)
     }
+}
+
+extension Entry {
+    fileprivate func contains(_ other: String) -> Bool { other == path || other.hasPrefix(path + "/") }
 }
