@@ -44,7 +44,7 @@ extension Workspace {
         menu.entry("Show Vault in Finder", "folder") { [weak self] in
             if let url = self?.vault?.root { NSWorkspace.shared.open(url) }
         }
-        menu.entry("Refresh Index", "arrow.clockwise") { [weak self] in self?.events([], full: true) }
+        menu.entry("Refresh Index", "arrow.clockwise") { [weak self] in self?.session?.events([], full: true) }
         return menu
     }
 
@@ -149,7 +149,7 @@ extension Workspace {
                 let content = FileKind(fileName) == .markdown ? "# \(fileName.ns.deletingPathExtension)\n\n" : ""
                 try Data(content.utf8).write(to: url, options: .withoutOverwriting)
             }
-            events([relative])
+            session?.events([relative])
             if !folder { open(relative, placeCaretAtEnd: true) } else { view.notice("Folder created") }
         } catch { show(error) }
     }
@@ -197,7 +197,7 @@ extension Workspace {
             nav.favorites = nav.favorites.map(updated)
             nav.icons = Dictionary(
                 nav.icons.map { (updated($0.key), $0.value) }, uniquingKeysWith: { _, second in second })
-            events([item.path, path])
+            session?.events([item.path, path])
             let next = updated(current)
             if next != current { open(next, record: false) }
             storeState()
@@ -217,7 +217,7 @@ extension Workspace {
             nav.favorites.removeAll(where: inside)
             nav.icons = nav.icons.filter { !inside($0.key) }
             prefs.removeObject(forKey: key + "file")
-            if inside(current) { _ = use(vault.root) } else { events([item.path]) }
+            if inside(current) { _ = use(vault.root) } else { session?.events([item.path]) }
         } catch { show(error) }
     }
 
@@ -291,7 +291,7 @@ extension Workspace {
                     }
                 }
                 let paths = results.compactMap { try? $0.get() }
-                if self.vault === vault && !paths.isEmpty { self.events(paths) }
+                if self.vault === vault && !paths.isEmpty { self.session?.events(paths) }
                 if self.file === file {
                     self.editor.insertAttachments(paths, at: id)
                     if !paths.isEmpty {

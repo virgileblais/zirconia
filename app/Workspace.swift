@@ -12,14 +12,13 @@ final class Workspace: NSObject, NSWindowDelegate {
     let quick = QuickOpen()
     var editor: SourceEditor { view.editor }
     var nav: Navigator { view.sidebar }
-    private(set) var vault: Vault?
+    private(set) var session: VaultSession?
+    var vault: Vault? { session?.vault }
     private(set) var current = ""
     private(set) var file: OpenFile?
     private(set) var preview: FilePreview?
     private(set) var loaded = false
     private(set) var edited = false
-    private var watcher: VaultWatcher?
-    private var indexTimer: Timer?
     private var autoSave: DispatchWorkItem?
     private var readGeneration = 0
     private var saveBlocked = false
@@ -228,13 +227,12 @@ final class Workspace: NSObject, NSWindowDelegate {
     @discardableResult func use(_ root: URL, path: String? = nil) -> Bool {
         guard flush() else { return false }
         do {
-            let next = try Vault(root: root, cache: cache)
+            let nextSession = try VaultSession(Vault(root: root, cache: cache))
+            let next = nextSession.vault
             storeState()
             readGeneration += 1
-            watcher = nil
-            vault?.cancel()
-            vault = next
-            indexTimer?.invalidate()
+            session?.detach(self)
+            session = nextSession
             previous = []
             future = []
             updateHistoryButtons()
@@ -257,11 +255,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             nav.favorites = prefs.stringArray(forKey: key + "favorites") ?? (sample ? Starter.pinned : [])
             let expanded = prefs.stringArray(forKey: key + "expanded") ?? (sample ? Starter.expanded : [])
             nav.use(next, expanded: expanded)
-            watcher = VaultWatcher(root: next.root) { [weak self] paths, full in self?.events(paths, full: full) }
-            if watcher == nil {
-                view.notice("External file watching is unavailable. Use Refresh Index after external changes.")
-            }
-            reindex()
+            nextSession.attach(self)
             let initial = path ?? prefs.string(forKey: key + "file") ?? (sample ? Starter.home : "")
             if !initial.isEmpty && (path != nil || isLocalFile(next.url(initial))) {
                 open(initial)
@@ -293,59 +287,15 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
     }
 
-    func reindex() {
-        guard let vault else { return }
-        indexTimer?.invalidate()
-        indexTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            if let state = try? vault.status(), state.busy { self?.nav.showStatus(state) }
-        }
-        vault.indexing.async { [weak self] in
-            let summary = Result { try vault.scan() }
-            DispatchQueue.main.async {
-                guard let self, self.vault === vault else { return }
-                self.indexTimer?.invalidate()
-                switch summary {
-                case .success(let state):
-                    self.nav.showStatus(state)
-                    self.view.inspector.refreshLinks()
-                    self.editor.refreshMissingEmbeds()
-                case .failure(let error): self.nav.showError(error)
-                }
-            }
-        }
-    }
-
-    func events(_ paths: [String], full: Bool = false) {
-        guard let vault else { return }
-        if full {
-            nav.refreshRoot()
-            reindex()
-        } else {
-            nav.refreshFolders(for: paths)
-            vault.indexing.async { [weak self] in
-                do {
-                    try vault.refresh(paths)
-                    let summary = try vault.status()
-                    DispatchQueue.main.async {
-                        guard let self, self.vault === vault else { return }
-                        self.nav.showStatus(summary)
-                        self.view.inspector.refreshLinks()
-                        self.editor.refreshMissingEmbeds()
-                    }
-                } catch {
-                    DispatchQueue.main.async { [weak self] in self?.nav.showError(error) }
-                }
-            }
-        }
-        if let file, full || paths.contains(current) {
-            file.checkExternalChange { [weak self] changed in
-                guard let self, self.file === file, changed else { return }
-                if self.edited || !FileManager.default.fileExists(atPath: file.url.path) {
-                    self.view.saveStatus("Disk changed", symbolName: "exclamationmark.triangle")
-                    self.saveBlocked = true
-                } else {
-                    self.open(self.current, record: false, force: true)
-                }
+    func checkExternalChange() {
+        guard let file else { return }
+        file.checkExternalChange { [weak self] changed in
+            guard let self, self.file === file, changed else { return }
+            if self.edited || !FileManager.default.fileExists(atPath: file.url.path) {
+                self.view.saveStatus("Disk changed", symbolName: "exclamationmark.triangle")
+                self.saveBlocked = true
+            } else {
+                self.open(self.current, record: false, force: true)
             }
         }
     }
@@ -573,7 +523,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         saveBlocked = false
         window.isDocumentEdited = false
         view.saveStatus("Saved")
-        if watcher == nil { events([current]) }
+        session?.saved(current)
     }
 
     @discardableResult func flush() -> Bool {
@@ -653,9 +603,8 @@ final class Workspace: NSObject, NSWindowDelegate {
         guard flush() else { return false }
         storeState()
         if let testDomain { prefs.removePersistentDomain(forName: testDomain) }
-        watcher = nil
-        indexTimer?.invalidate()
-        vault?.cancel()
+        session?.detach(self)
+        session = nil
         return true
     }
 }
