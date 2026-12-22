@@ -469,6 +469,25 @@ final class Workspace: NSObject, NSWindowDelegate {
         view.back.isEnabled = !previous.isEmpty
         view.forward.isEnabled = !future.isEmpty
     }
+    func updateHistoryPaths(_ transform: (String) -> String?) {
+        func updated(_ entry: Visit) -> Visit? {
+            transform(entry.path).map { Visit(path: $0, selection: entry.selection) }
+        }
+        previous = previous.compactMap(updated)
+        future = future.compactMap(updated)
+        updateHistoryButtons()
+        if let next = updated(visit) {
+            if next.path != current {
+                open(next.path, record: false, asSource: next.selection != nil, selection: next.selection)
+            }
+        } else if let vault {
+            // The displayed file was trashed. Show the same folder's empty state or first note.
+            use(vault.root, path: "")
+        }
+        savedOffsets = Dictionary(
+            savedOffsets.compactMap { path, offset in transform(path).map { ($0, offset) } },
+            uniquingKeysWith: { _, second in second })
+    }
     func canNavigate(back: Bool) -> Bool {
         window.attachedSheet == nil && NSApp.modalWindow == nil && !(back ? previous : future).isEmpty
     }

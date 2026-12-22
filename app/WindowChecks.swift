@@ -113,9 +113,28 @@ extension Verification {
             self.check(
                 self.performCommand("Go", "Forward", in: second) && second.current == "Attachments/Dispersion.svg"
                     && self.app.current == "Created.md", "Go commands follow the window responder chain")
-            self.testWindowClose(second)
+            self.testWindowRename(second)
         }
         clickMouseButton(3, in: second)
+    }
+
+    private func testWindowRename(_ second: Workspace) {
+        let destination = "Journal/Moved.md"
+        app.editor.replace(NSRange(location: app.editor.source.units, length: 0), with: " Before moving.")
+        app.didLoad = {
+            self.app.didLoad = nil
+            self.check(
+                self.app.current == destination && self.app.editor.source.hasSuffix("Before moving.")
+                    && self.app.nav.icons[destination]?.symbol == "moon" && second.nav.icons["Created.md"] == nil,
+                "Moving a file saves the other window’s edits and updates both sidebars")
+            second.didLoad = {
+                second.didLoad = nil
+                self.check(second.current == destination, "The second window’s history follows the move")
+                self.testWindowClose(second)
+            }
+            self.clickMouseButton(3, in: second)
+        }
+        second.relocate(Entry(path: app.current), to: destination)
     }
 
     private func testWindowClose(_ second: Workspace) {
@@ -125,8 +144,9 @@ extension Verification {
             return
         }
         let empty = scratch.appendingPathComponent("Empty")
+        let original = app.current
         check(
-            second.use(empty) && second.vault !== vault && app.vault === vault && app.current == "Created.md",
+            second.use(empty) && second.vault !== vault && app.vault === vault && app.current == original,
             "Switch folders in one window without changing the other")
         second.window.performClose(nil)
         check(
@@ -137,7 +157,7 @@ extension Verification {
         let opened = app.manager.workspaces.filter { $0 !== app }
         check(
             opened.count == 2 && Set(opened.map(\.current)) == Set(paths) && opened.allSatisfy { $0.vault === vault }
-                && app.current == "Created.md", "Finder opens every distinct file in its enclosing vault")
+                && app.current == original, "Finder opens every distinct file in its enclosing vault")
         for workspace in opened { workspace.window.performClose(nil) }
         finish()
     }

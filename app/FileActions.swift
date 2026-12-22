@@ -198,45 +198,50 @@ extension Workspace {
         }
         relocate(item, to: path)
     }
-    private func relocate(_ item: Entry, to path: String) {
-        guard let vault, path != item.path, flush() else { return }
+    private func saveAffectedEditors(_ item: Entry) -> Bool {
+        guard let session else { return false }
+        return session.workspaces.allSatisfy { workspace in
+            !item.contains(workspace.current) || workspace.flush()
+        }
+    }
+
+    private func updatePaths(_ transform: (String) -> String?) {
+        nav.favorites = nav.favorites.compactMap(transform)
+        nav.icons = Dictionary(
+            nav.icons.compactMap { path, icon in transform(path).map { ($0, icon) } },
+            uniquingKeysWith: { _, second in second })
+        saveFileSettings()
+        for workspace in session?.workspaces ?? [] { workspace.updateHistoryPaths(transform) }
+        if let last = prefs.string(forKey: key + "file") { prefs.set(transform(last), forKey: key + "file") }
+    }
+
+    func relocate(_ item: Entry, to path: String) {
+        guard let vault, path != item.path, saveAffectedEditors(item) else { return }
         guard vault.relative(vault.url(path)) == path else {
             view.notice("Invalid destination")
             return
         }
         do {
             try FileManager.default.moveItem(at: vault.url(item.path), to: vault.url(path))
-            func updated(_ value: String) -> String {
-                if value == item.path { return path }
-                if value.hasPrefix(item.path + "/") { return path + value.dropFirst(item.path.count) }
-                return value
+            updatePaths { value in
+                item.contains(value) ? path + value.dropFirst(item.path.count) : value
             }
-            nav.favorites = nav.favorites.map(updated)
-            nav.icons = Dictionary(
-                nav.icons.map { (updated($0.key), $0.value) }, uniquingKeysWith: { _, second in second })
-            saveFileSettings()
             session?.events([item.path, path])
-            let next = updated(current)
-            if next != current { open(next, record: false) }
-            storeState()
         } catch { show(error) }
     }
     private func trash(_ item: Entry) {
-        guard let vault, flush() else { return }
+        guard let vault else { return }
         guard
             alert(
                 "Move “\(item.name)” to the Trash?",
                 item.directory ? "All files in this folder will also move to the Trash." : "",
-                buttons: ["Move to Trash", "Cancel"]) == 0
+                buttons: ["Move to Trash", "Cancel"]) == 0,
+            saveAffectedEditors(item)
         else { return }
         do {
             try FileManager.default.trashItem(at: vault.url(item.path), resultingItemURL: nil)
-            let inside = { (path: String) in path == item.path || path.hasPrefix(item.path + "/") }
-            nav.favorites.removeAll(where: inside)
-            nav.icons = nav.icons.filter { !inside($0.key) }
-            saveFileSettings()
-            prefs.removeObject(forKey: key + "file")
-            if inside(current) { _ = use(vault.root) } else { session?.events([item.path]) }
+            updatePaths { item.contains($0) ? nil : $0 }
+            session?.events([item.path])
         } catch { show(error) }
     }
 
@@ -346,4 +351,8 @@ extension Workspace {
         view.layoutSubtreeIfNeeded()
         nav.beginSearch(query)
     }
+}
+
+extension Entry {
+    fileprivate func contains(_ other: String) -> Bool { other == path || other.hasPrefix(path + "/") }
 }
