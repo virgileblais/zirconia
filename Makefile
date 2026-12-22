@@ -27,7 +27,7 @@ debug:
 $(LIB): $(wildcard src/*.rs) Cargo.lock Cargo.toml
 	cargo build --locked --lib $(CARGO_FLAGS)
 
-build/Zirconia.icns: scripts/Icon.swift
+build/Zirconia.icns: scripts/Icon.swift Artwork/Zirconia.svg Artwork/Zirconia-Small.svg
 	mkdir -p build/Zirconia.iconset
 	swift -sdk "$(SDK)" -module-cache-path build/ModuleCache scripts/Icon.swift
 	iconutil -c icns build/Zirconia.iconset -o $@
