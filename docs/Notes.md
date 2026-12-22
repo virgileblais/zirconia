@@ -2,6 +2,14 @@
 
 Open any folder with **⌘O**. Files stay where they are. The Fieldbook that opens on first launch is a writable copy under `~/Library/Application Support/Zirconia/Fieldbook`. You can return to it from the folder menu.
 
+## Working in several windows
+
+Choose **File → New Window** (**⌥⌘N**) to open the current folder and file in a second window. It starts at your selection with its own navigation history, undo stack and layout. To compare two files, right-click the other file in the sidebar and choose **Open in New Window**.
+
+Press **⌘O** to switch folders in just the active window. Windows on the same folder share favorites and icons. When you save a note, other windows showing it reload the saved text. If you have unsaved edits in another window, Zirconia keeps them and shows **Disk changed**. Press **⌘S** there to review the conflict or save a separate copy.
+
+Use the **Window** menu to switch windows. **⌘W** closes the active window. Closing the last window quits Zirconia.
+
 ## Editing
 
 Use **Live** to read a note and reveal Markdown on the current line. Click a link to follow it or hold Option while clicking to edit the source. **Raw** shows the entire file with syntax colors. Switching modes never converts the file. Open Markdown and MDX files with the same editor. MDX components remain source text and never execute.
@@ -11,6 +19,7 @@ Use your mouse’s Back and Forward buttons, the toolbar arrows, or the **Go** m
 | Action | Shortcut |
 | --- | --- |
 | New note / folder | ⌘N / ⇧⌘N |
+| New window / close window | ⌥⌘N / ⌘W |
 | Open folder / file | ⌘O / ⇧⌘O |
 | Quick Open | ⌘P |
 | Search vault / current file | ⇧⌘F / ⌘F |

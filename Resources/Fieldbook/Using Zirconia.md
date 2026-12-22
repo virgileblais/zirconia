@@ -15,6 +15,7 @@ Select text and try the highlighter. You can write ==blue:blue== or ==green:gree
 - **⌘K** inserts a link. Typing two opening brackets also brings up the file picker. Hold Option while clicking a link to edit it.
 - **⌘⌥←** toggles the current section. **⌘⌥⇧←** folds all headings and **⌘⌥⇧→** unfolds them.
 - Use your mouse’s Back and Forward buttons or **⌘[** and **⌘]** to revisit files.
+- **File → New Window** (**⌥⌘N**) opens this note in a second window. To read two notes side by side, right-click another note in the sidebar and choose **Open in New Window**. Each window keeps its own history.
 
 Copy links to the current heading, selected sentence or block from the editor’s context menu. Link directly to [[Refraction#^normal|a block]] or [[The color of light#table=1&cell=C2|a table cell]].
 

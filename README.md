@@ -9,6 +9,7 @@ A native Mac notebook for a folder of Markdown, code, documents, recordings and 
 Open `build/release/Zirconia.app`. The first launch creates a writable **Fieldbook** with sample notes, a vector illustration and a small OBJ model. Choose **Using Zirconia** in Favorites for an introduction.
 
 - **⌘O** opens a folder, including one in iCloud Drive or Dropbox. **⌘N** creates a note.
+- **File → New Window** (**⌥⌘N**) opens the current file in a second window. To put a different file beside it, right-click that file in the sidebar and choose **Open in New Window**.
 - **⌘P** finds a file by name. **⇧⌘F** searches the vault. **⌘F** searches the open source.
 - Use the mouse’s **Back** and **Forward** buttons or **⌘[** and **⌘]** to revisit files.
 - **⇧⌘E** switches between Live and Raw. In Live, the line under your cursor shows its Markdown.
@@ -44,7 +45,7 @@ The native checks require a logged-in graphical session. Optional `ffmpeg` and `
 
 ## Files and privacy
 
-Zirconia edits files in place. Your storage provider handles sync, recovery and version history. Autosave uses coordinated atomic writes and checks the previous bytes before replacement. If another application changes a file with unsaved edits, use **⌘S** to review the conflict. You can save a separate copy, cancel, reload the disk version or deliberately replace it.
+Zirconia edits files in place. Your storage provider handles sync, recovery and version history. Autosave uses coordinated atomic writes and checks the previous bytes before replacement. If another window or application changes a file while you have unsaved edits, use **⌘S** to review the conflict. You can save a separate copy, cancel, reload the disk version or deliberately replace it.
 
 - The sample vault lives in `~/Library/Application Support/Zirconia/Fieldbook`.
 - The disposable search index under `~/Library/Caches/Zirconia/Index` includes local text and file paths. Icons, favorites, layout and recently opened locations are local Mac preferences.
@@ -56,7 +57,7 @@ Zirconia edits files in place. Your storage provider handles sync, recovery and 
 
 Rust parses Markdown with source offsets, calculates pipe tables, parses meshes, and maintains an incremental SQLite search and backlink index. Independent readers, bounded worker queues and batched writes keep search available during a scan. The sidebar requests directories as they expand. Files are opened directly from disk.
 
-Swift implements the AppKit window, Liquid Glass controls and TextKit editor. A projection maps displayed text to UTF-16 source ranges, so hidden punctuation, embedded controls and folds never enter the saved Markdown. Native previews use ImageIO, PDFKit, Quick Look, AVFoundation, WebKit and MetalKit. The Metal model viewer draws triangles on demand and supports rotation, zoom and wireframe.
+Swift implements the AppKit windows, Liquid Glass controls and TextKit editor. Windows showing the same folder share one index and file watcher. A projection maps displayed text to UTF-16 source ranges, so hidden punctuation, embedded controls and folds never enter the saved Markdown. Native previews use ImageIO, PDFKit, Quick Look, AVFoundation, WebKit and MetalKit. The Metal model viewer draws triangles on demand and supports rotation, zoom and wireframe.
 
 ## Scope
 
