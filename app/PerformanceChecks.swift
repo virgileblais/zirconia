@@ -144,7 +144,7 @@ final class PerformanceChecks {
         timer?.cancel()
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try? report.write(to: output.appendingPathComponent("performance.txt"), atomically: true, encoding: .utf8)
-        _ = app.prepareToQuit()
+        _ = app.manager.prepareToQuit()
         app.window.orderOut(nil)
         if let scratch = app.scratch { try? FileManager.default.removeItem(at: scratch) }
         exit(success ? 0 : 1)

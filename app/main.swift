@@ -1,10 +1,11 @@
 import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var workspace: Workspace?
-    var launchURL: URL?
-    var checks: Verification?
-    var stress: PerformanceChecks?
+    private var manager: WorkspaceManager?
+    private var launchURLs = [URL]()
+    private var checks: Verification?
+    private var stress: PerformanceChecks?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
         let testDirectory: URL?
@@ -13,34 +14,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             testDirectory = nil
         }
-        let app = Workspace(testDirectory: testDirectory)
-        workspace = app
+        let manager = WorkspaceManager(testing: testDirectory != nil)
+        self.manager = manager
         Workspace.installMenu()
         if let testDirectory, args[1] == "--stress-test" {
-            stress = PerformanceChecks(app, output: testDirectory)
+            stress = PerformanceChecks(manager.makeWorkspace(), output: testDirectory)
             stress?.run()
         } else if let testDirectory {
-            let harness = Verification(app, directory: testDirectory)
+            let harness = Verification(manager.makeWorkspace(), directory: testDirectory)
             checks = harness
             harness.run()
         } else {
-            if args.count > 1, !args[1].hasPrefix("-") { launchURL = URL(fileURLWithPath: args[1]) }
-            app.start(at: launchURL)
+            if args.count > 1, !args[1].hasPrefix("-") { launchURLs.append(URL(fileURLWithPath: args[1])) }
+            if launchURLs.isEmpty { manager.makeWorkspace().start() } else { manager.open(launchURLs) }
+            launchURLs.removeAll()
             NSApp.activate()
         }
     }
     func application(_ sender: NSApplication, open urls: [URL]) {
-        guard let url = urls.first else { return }
-        if let workspace { workspace.openURL(url) } else { launchURL = url }
+        if let manager { manager.open(urls) } else { launchURLs.append(contentsOf: urls) }
+    }
+    @objc func newWindow(_ sender: Any?) {
+        guard let manager else { return }
+        if let source = manager.workspaces.last {
+            manager.newWindow(from: source)
+        } else {
+            manager.makeWorkspace().start()
+        }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if let workspace, workspace.importsInProgress > 0 {
-            workspace.afterImports = { [weak workspace] in
-                sender.reply(toApplicationShouldTerminate: workspace?.prepareToQuit() ?? true)
-            }
-            return .terminateLater
-        }
-        return workspace?.prepareToQuit() == false ? .terminateCancel : .terminateNow
+        manager?.requestQuit { sender.reply(toApplicationShouldTerminate: $0) } ?? .terminateNow
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }

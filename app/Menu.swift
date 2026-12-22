@@ -54,6 +54,10 @@ extension Workspace {
         file.command("New Folder…", "folder.badge.plus", key: "n", flags: [.command, .shift], when: hasVault) {
             $0.create(folder: true)
         }
+        let newWindow = file.addItem(
+            withTitle: "New Window", action: #selector(AppDelegate.newWindow(_:)), keyEquivalent: "n")
+        newWindow.keyEquivalentModifierMask = [.command, .option]
+        newWindow.image = symbol("macwindow.badge.plus")
         file.separator()
         file.command("Open Folder…", "folder", key: "o") { $0.chooseFolder() }
         file.command("Open File…", "doc", key: "o", flags: [.command, .shift]) { $0.chooseFile() }
@@ -63,7 +67,7 @@ extension Workspace {
         file.command("Save a Copy…", key: "s", flags: [.command, .shift], when: hasFile) { $0.saveCopy() }
         file.command("Toggle Favorite", "star", key: "d", when: hasSelection) { $0.favorite($0.current) }
         file.separator()
-        file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
         let edit = root.branch("Edit")
         let canUndo = { (w: Workspace) in w.activeUndoManager?.canUndo == true }
@@ -168,6 +172,9 @@ extension Workspace {
         let windows = root.branch("Window")
         windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windows.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windows.separator()
+        windows.addItem(
+            withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = windows
         let help = root.branch("Help")
         help.command("Using Zirconia", "questionmark.circle") { workspace in

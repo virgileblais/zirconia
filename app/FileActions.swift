@@ -56,6 +56,9 @@ extension Workspace {
         guard let item, !item.path.isEmpty else { return menu }
         menu.separator()
         if !item.directory {
+            menu.entry("Open in New Window", "macwindow.badge.plus") { [weak self] in
+                if let self { self.manager.newWindow(from: self, path: item.path) }
+            }
             let pinned = nav.favorites.contains(item.path)
             menu.entry(pinned ? "Remove from Favorites" : "Add to Favorites", pinned ? "star.slash" : "star") {
                 [weak self] in self?.favorite(item.path)
@@ -288,6 +291,7 @@ extension Workspace {
                         let action = self.afterImports
                         self.afterImports = nil
                         action?()
+                        self.manager.importsFinished()
                     }
                 }
                 let paths = results.compactMap { try? $0.get() }

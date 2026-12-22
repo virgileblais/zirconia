@@ -3,12 +3,12 @@ import AppKit
 final class Workspace: NSObject, NSWindowDelegate {
     let window: NSWindow
     let view: WorkspaceView
-    let prefs: UserDefaults
-    private let testDomain: String?
-    let cache: URL
-    let starter: URL
-    let testing: Bool
-    let scratch: URL?
+    unowned let manager: WorkspaceManager
+    var prefs: UserDefaults { manager.prefs }
+    var starter: URL { manager.starter }
+    var scratch: URL? { manager.scratch }
+    var testing: Bool { scratch != nil }
+    private var prefersRaw: Bool
     let quick = QuickOpen()
     var editor: SourceEditor { view.editor }
     var nav: Navigator { view.sidebar }
@@ -41,26 +41,12 @@ final class Workspace: NSObject, NSWindowDelegate {
     var didLoad: (() -> Void)?
     var key: String { "vault." + (vault?.id ?? "") + "." }
 
-    init(testDirectory: URL? = nil) {
-        testing = testDirectory != nil
-        let files = FileManager.default
-        testDomain = testing ? "Zirconia.Tests.\(UUID().uuidString)" : nil
-        if let testDomain {
-            prefs = UserDefaults(suiteName: testDomain)!
-        } else {
-            prefs = .standard
-        }
-        scratch =
-            testing
-            ? files.temporaryDirectory.appendingPathComponent("ZirconiaVerify-" + UUID().uuidString, isDirectory: true)
-            : nil
-        let cacheDir = scratch ?? files.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let support = scratch ?? files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        cache = cacheDir.appendingPathComponent("Zirconia/Index", isDirectory: true)
-        starter = support.appendingPathComponent("Zirconia/Fieldbook", isDirectory: true)
+    init(manager: WorkspaceManager, beside source: Workspace?) {
+        self.manager = manager
+        prefersRaw = source?.prefersRaw ?? manager.prefs.bool(forKey: "raw")
         let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1400, height: 920)
         let size =
-            testing
+            manager.scratch != nil
             ? NSSize(width: 1300, height: 848)
             : NSSize(width: min(1330, screen.width - 60), height: min(870, screen.height - 50))
         window = WorkspaceWindow(
@@ -70,6 +56,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         view = WorkspaceView(frame: NSRect(origin: .zero, size: size))
         super.init()
         window.title = "Zirconia"
+        window.tabbingMode = .disallowed
         window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
@@ -79,8 +66,17 @@ final class Workspace: NSObject, NSWindowDelegate {
         window.contentMinSize = NSSize(width: 760, height: 540)
         window.contentView = view
         window.delegate = self
-        window.center()
-        if !testing { window.setFrameAutosaveName("ZirconiaWindow") }
+        if testing {
+            window.setFrameOrigin(NSPoint(x: -6000, y: 50))
+        } else if let source {
+            let frame = source.window.frame
+            if !source.window.styleMask.contains(.fullScreen) { window.setFrame(frame, display: false) }
+            let next = window.cascadeTopLeft(from: NSPoint(x: frame.minX, y: frame.maxY))
+            window.cascadeTopLeft(from: next)
+        } else {
+            window.center()
+            window.setFrameAutosaveName("ZirconiaWindow")
+        }
         view.sidebarVisible = !prefs.bool(forKey: "hideSidebar")
         view.inspectorVisible = !prefs.bool(forKey: "hideInspector")
         view.formatVisible = !prefs.bool(forKey: "hideToolbar")
@@ -88,12 +84,22 @@ final class Workspace: NSObject, NSWindowDelegate {
             view.sidebarWidth = CGFloat(prefs.double(forKey: "sidebarWidth"))
         }
         if prefs.double(forKey: "fontSize") > 0 { editor.fontSize = CGFloat(prefs.double(forKey: "fontSize")) }
+        if let source {
+            view.sidebarVisible = source.view.sidebarVisible
+            view.inspectorVisible = source.view.inspectorVisible
+            view.formatVisible = source.view.formatVisible
+            view.sidebarWidth = source.view.sidebarWidth
+            editor.fontSize = source.editor.fontSize
+        }
         connect()
     }
 
-    func start(at path: URL? = nil) {
-        if !testing { window.makeKeyAndOrderFront(nil) }
+    func showWindow() {
+        if testing { window.orderFront(nil) } else { window.makeKeyAndOrderFront(nil) }
         view.layoutSubtreeIfNeeded()
+    }
+    func start(at path: URL? = nil) {
+        showWindow()
         if let path {
             openURL(path)
             return
@@ -212,7 +218,10 @@ final class Workspace: NSObject, NSWindowDelegate {
         guard file != nil && editor.markdown else { return }
         editor.setLive(on)
         view.mode.selectedSegment = editor.live ? 0 : 1
-        if !editor.large { prefs.set(!editor.live, forKey: "raw") }
+        if !editor.large {
+            prefersRaw = !editor.live
+            prefs.set(prefersRaw, forKey: "raw")
+        }
     }
     func storeState() {
         guard vault != nil else { return }
@@ -224,10 +233,10 @@ final class Workspace: NSObject, NSWindowDelegate {
         prefs.set(Double(editor.fontSize), forKey: "fontSize")
     }
 
-    @discardableResult func use(_ root: URL, path: String? = nil) -> Bool {
+    @discardableResult func use(_ root: URL, path: String? = nil, copying source: Workspace? = nil) -> Bool {
         guard flush() else { return false }
         do {
-            let nextSession = try VaultSession(Vault(root: root, cache: cache))
+            let nextSession = try manager.session(for: root)
             let next = nextSession.vault
             storeState()
             readGeneration += 1
@@ -256,9 +265,10 @@ final class Workspace: NSObject, NSWindowDelegate {
             let expanded = prefs.stringArray(forKey: key + "expanded") ?? (sample ? Starter.expanded : [])
             nav.use(next, expanded: expanded)
             nextSession.attach(self)
-            let initial = path ?? prefs.string(forKey: key + "file") ?? (sample ? Starter.home : "")
+            let initial = path ?? source?.current ?? prefs.string(forKey: key + "file") ?? (sample ? Starter.home : "")
             if !initial.isEmpty && (path != nil || isLocalFile(next.url(initial))) {
-                open(initial)
+                let selection = source?.current == initial ? source?.visit.selection : nil
+                open(initial, asSource: selection != nil, selection: selection)
             } else {
                 editor.load("", path: "", live: false)
                 window.representedURL = nil
@@ -316,7 +326,7 @@ final class Workspace: NSObject, NSWindowDelegate {
 
     func open(
         _ path: String, fragment: String = "", search: String? = nil, record: Bool = true, force: Bool = false,
-        placeCaretAtEnd: Bool = false, asSource: Bool? = nil
+        placeCaretAtEnd: Bool = false, asSource: Bool? = nil, selection: NSRange? = nil
     ) {
         guard let vault, !path.isEmpty, let url = fileURL(path, in: vault, notify: true) else { return }
         if current == path && loaded && !force && file != nil && asSource == nil {
@@ -338,7 +348,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
         load(
             path, url: url, in: vault, fragment: fragment, search: search, placeCaretAtEnd: placeCaretAtEnd,
-            asSource: asSource ?? (sourceLink || (force && current == path && file != nil)))
+            asSource: asSource ?? (sourceLink || (force && current == path && file != nil)), selection: selection)
     }
 
     private func load(
@@ -372,7 +382,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             if let doc {
                 view.show(path: path, fileKind: kind, favorite: favorite)
                 view.layoutSubtreeIfNeeded()
-                editor.load(doc.decoded.content, path: path, live: !prefs.bool(forKey: "raw"), prepared: item?.1)
+                editor.load(doc.decoded.content, path: path, live: !prefersRaw, prepared: item?.1)
                 view.updatePosition()
                 if placeCaretAtEnd {
                     editor.focus(NSRange(location: editor.source.units, length: 0))
@@ -598,13 +608,24 @@ final class Workspace: NSObject, NSWindowDelegate {
         if canClose { storeState() }
         return canClose
     }
-    func windowWillClose(_ notification: Notification) { preview?.removeFromSuperview() }
-    func prepareToQuit() -> Bool {
-        guard flush() else { return false }
-        storeState()
-        if let testDomain { prefs.removePersistentDomain(forName: testDomain) }
+    func windowDidBecomeMain(_ notification: Notification) { manager.focused(self) }
+
+    func windowWillClose(_ notification: Notification) {
+        shutdown()
+        manager.closed(self)
+    }
+
+    func shutdown() {
+        readGeneration += 1
+        autoSave?.cancel()
+        didLoad = nil
+        afterImports = nil
+        preview?.removeFromSuperview()
         session?.detach(self)
         session = nil
-        return true
+        file = nil
+        preview = nil
+        window.delegate = nil
+        window.contentView = nil
     }
 }

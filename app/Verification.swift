@@ -8,7 +8,7 @@ import WebKit
 /// Integration checks run in a fresh temporary workspace. Only snapshots and
 /// the check log are written to the caller's output directory.
 final class Verification {
-    private let app: Workspace
+    let app: Workspace
     private let directory: URL
     private var failures = [String]()
     private var checks = 0
@@ -25,7 +25,7 @@ final class Verification {
         fflush(stdout)
         log += text + "\n"
     }
-    private func check(_ value: @autoclosure () -> Bool, _ name: String) {
+    func check(_ value: @autoclosure () -> Bool, _ name: String) {
         checks += 1
         if value() {
             trace("PASS  " + name)
@@ -34,10 +34,10 @@ final class Verification {
             failures.append(name)
         }
     }
-    private func after(_ seconds: Double, _ callback: @escaping () -> Void) {
+    func after(_ seconds: Double, _ callback: @escaping () -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: callback)
     }
-    private func performCommand(_ menu: String, _ title: String, in workspace: Workspace? = nil) -> Bool {
+    func performCommand(_ menu: String, _ title: String, in workspace: Workspace? = nil) -> Bool {
         guard let submenu = NSApp.mainMenu?.item(withTitle: menu)?.submenu,
             let item = submenu.item(withTitle: title), let action = item.action, item.target == nil
         else {
@@ -313,7 +313,7 @@ final class Verification {
             self.clickMouseButton(3)
         }
     }
-    private func clickMouseButton(_ number: Int64) {
+    func clickMouseButton(_ number: Int64, in workspace: Workspace? = nil) {
         for type in [CGEventType.otherMouseDown, .otherMouseUp] {
             let mouse = CGEvent(
                 mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: .center)
@@ -322,7 +322,7 @@ final class Verification {
                 check(false, "Create mouse event for button \(number)")
                 return
             }
-            app.window.sendEvent(event)
+            (workspace ?? app).window.sendEvent(event)
         }
     }
     private func testNavigation() {
@@ -998,15 +998,15 @@ final class Verification {
                     self.app.current == image && saved.contains("Pending edit") && !self.app.view.forward.isEnabled,
                     "Forward saves edits and visits the image exactly once")
             } catch { self.check(false, error.localizedDescription) }
-            self.finish()
+            self.testWindows()
         }
         clickMouseButton(3)
     }
-    private func finish() {
+    func finish() {
         trace("\(checks-failures.count)/\(checks) checks passed")
         if !failures.isEmpty { trace("Failed: " + failures.joined(separator: ", ")) }
         try? log.write(to: directory.appendingPathComponent("checks.txt"), atomically: true, encoding: .utf8)
-        _ = app.prepareToQuit()
+        _ = app.manager.prepareToQuit()
         app.window.orderOut(nil)
         if let scratch = app.scratch { try? fm.removeItem(at: scratch) }
         exit(failures.isEmpty ? 0 : 1)
