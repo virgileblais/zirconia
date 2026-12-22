@@ -224,13 +224,16 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
     }
     func storeState() {
-        guard vault != nil else { return }
+        guard let vault else { return }
+        prefs.set(vault.root.path, forKey: "lastFolder")
         prefs.set(nav.expandedPaths, forKey: key + "expanded")
-        prefs.set(nav.favorites, forKey: key + "favorites")
-        prefs.set(try? JSONEncoder().encode(nav.icons), forKey: key + "icons")
         if !current.isEmpty && loaded { prefs.set(current, forKey: key + "file") }
         prefs.set(Double(view.sidebarWidth), forKey: "sidebarWidth")
         prefs.set(Double(editor.fontSize), forKey: "fontSize")
+        prefs.set(!view.sidebarVisible, forKey: "hideSidebar")
+        prefs.set(!view.inspectorVisible, forKey: "hideInspector")
+        prefs.set(!view.formatVisible, forKey: "hideToolbar")
+        prefs.set(prefersRaw, forKey: "raw")
     }
 
     @discardableResult func use(_ root: URL, path: String? = nil, copying source: Workspace? = nil) -> Bool {
@@ -301,11 +304,13 @@ final class Workspace: NSObject, NSWindowDelegate {
         guard let file else { return }
         file.checkExternalChange { [weak self] changed in
             guard let self, self.file === file, changed else { return }
+            self.commitFieldEdit()
             if self.edited || !FileManager.default.fileExists(atPath: file.url.path) {
+                self.autoSave?.cancel()
                 self.view.saveStatus("Disk changed", symbolName: "exclamationmark.triangle")
                 self.saveBlocked = true
             } else {
-                self.open(self.current, record: false, force: true)
+                self.open(self.current, record: false, force: true, selection: self.editor.sourceSelection)
             }
         }
     }
@@ -533,15 +538,19 @@ final class Workspace: NSObject, NSWindowDelegate {
         saveBlocked = false
         window.isDocumentEdited = false
         view.saveStatus("Saved")
-        session?.saved(current)
+        session?.saved(in: self)
     }
 
-    @discardableResult func flush() -> Bool {
+    private func commitFieldEdit() {
         if let responder = window.firstResponder as? NSTextView, responder.isFieldEditor,
             responder.isDescendant(of: editor.text)
         {
             window.makeFirstResponder(editor.text)
         }
+    }
+
+    @discardableResult func flush() -> Bool {
+        commitFieldEdit()
         autoSave?.cancel()
         guard edited, let file else { return true }
         do {

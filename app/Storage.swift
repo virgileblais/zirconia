@@ -7,7 +7,7 @@ enum StorageIssue: LocalizedError {
     case conflict, missing, invalidEncoding
     var errorDescription: String? {
         switch self {
-        case .conflict: return "Another app or a sync provider changed this file."
+        case .conflict: return "Another window, app or sync provider changed this file."
         case .missing: return "The file was moved or deleted outside Zirconia."
         case .invalidEncoding: return "This file is binary or does not use a supported Unicode encoding."
         }

@@ -6,6 +6,7 @@ import AppKit
 final class VaultSession {
     let vault: Vault
     private let observers = NSHashTable<Workspace>.weakObjects()
+    var workspaces: [Workspace] { observers.allObjects }
     private var watcher: VaultWatcher?
     private var indexTimer: Timer?
     private var pendingScans = 0
@@ -31,12 +32,19 @@ final class VaultSession {
 
     func detach(_ workspace: Workspace) { observers.remove(workspace) }
 
-    func saved(_ path: String) {
-        if watcher == nil { events([path]) }
+    func saved(in source: Workspace) {
+        if watcher == nil {
+            events([source.current])
+        } else {
+            // Don't wait for FSEvents to catch up when a sibling shows the same file.
+            for workspace in workspaces where workspace !== source && workspace.current == source.current {
+                workspace.checkExternalChange()
+            }
+        }
     }
 
     func events(_ paths: [String], full: Bool = false) {
-        for workspace in observers.allObjects {
+        for workspace in workspaces {
             if full {
                 workspace.nav.refreshRoot()
             } else {
@@ -53,7 +61,7 @@ final class VaultSession {
             if indexTimer == nil {
                 indexTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
                     guard let self, let state = try? self.vault.status(), state.busy else { return }
-                    for workspace in self.observers.allObjects { workspace.nav.showStatus(state) }
+                    for workspace in self.workspaces { workspace.nav.showStatus(state) }
                 }
             }
         }
@@ -72,7 +80,7 @@ final class VaultSession {
                         self.indexTimer = nil
                     }
                 }
-                for workspace in self.observers.allObjects {
+                for workspace in self.workspaces {
                     switch summary {
                     case .success(let state):
                         workspace.nav.showStatus(state)

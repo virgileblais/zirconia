@@ -60,6 +60,50 @@ extension Verification {
         check(
             performCommand("View", "Toggle Sidebar", in: second) && second.view.sidebarVisible != sidebar
                 && app.view.sidebarVisible == sidebar, "Each window has an independent layout")
+        let favorite = app.nav.favorites.contains(app.current)
+        second.nav.icons[second.current] = FileIcon(symbol: "moon", color: "blue")
+        check(
+            performCommand("File", "Toggle Favorite", in: second) && app.nav.favorites.contains(app.current) != favorite
+                && app.nav.icons[app.current]?.symbol == "moon", "Synchronize favorites and icons between windows")
+        let range = app.editor.sourceSelection
+        second.editor.replace(NSRange(location: original.units, length: 0), with: "\nSaved in another window.")
+        app.didLoad = {
+            self.app.didLoad = nil
+            self.check(
+                self.app.editor.source == second.editor.source && self.app.editor.sourceSelection == range,
+                "A clean window reloads a sibling’s save without losing its selection")
+            self.testConcurrentEdits(second)
+        }
+        check(performCommand("File", "Save", in: second) && !second.edited, "Save targets the receiving editor")
+    }
+
+    private func testConcurrentEdits(_ second: Workspace) {
+        let end = NSRange(location: app.editor.source.units, length: 0)
+        app.editor.replace(end, with: " First change.")
+        second.editor.replace(end, with: " Conflicting change.")
+        let reply = app.manager.requestQuit { _ in self.check(false, "Unexpected deferred quit") }
+        guard reply == .terminateCancel, let note = app.file?.url else {
+            check(false, "A conflicting edit cancels quit")
+            finish()
+            return
+        }
+        second.window.performClose(nil)
+        let disk = try? String(contentsOf: note, encoding: .utf8)
+        check(
+            app.manager.workspaces.count == 2 && app.session != nil && app.session === second.session
+                && disk == app.editor.source && second.edited && second.editor.source.hasSuffix("Conflicting change."),
+            "Conflicting edits cancel quit and close without overwriting either version")
+        // Exercise the same reload path as the conflict dialog's Reload from Disk button.
+        second.didLoad = {
+            second.didLoad = nil
+            self.check(
+                second.editor.source == self.app.editor.source, "Both windows remain usable after cancelling quit")
+            self.testWindowHistory(second)
+        }
+        second.open(second.current, record: false, force: true)
+    }
+
+    private func testWindowHistory(_ second: Workspace) {
         second.open("Attachments/Dispersion.svg")
         second.didLoad = {
             second.didLoad = nil

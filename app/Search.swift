@@ -1,6 +1,6 @@
 import AppKit
 
-struct FileIcon: Codable {
+struct FileIcon: Codable, Equatable {
     let symbol: String
     let color: String
     static func fallback(_ entry: Entry) -> FileIcon {

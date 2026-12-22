@@ -84,6 +84,21 @@ extension Workspace {
         return menu
     }
 
+    // Favorites and icons belong to the vault. Never write a window's old copy
+    // over them when saving layout or closing a window.
+    private func saveFileSettings() {
+        guard let session else { return }
+        prefs.set(nav.favorites, forKey: key + "favorites")
+        prefs.set(try? JSONEncoder().encode(nav.icons), forKey: key + "icons")
+        for workspace in session.workspaces {
+            if workspace.nav.favorites != nav.favorites { workspace.nav.favorites = nav.favorites }
+            if workspace.nav.icons != nav.icons {
+                workspace.nav.icons = nav.icons
+                workspace.nav.select(workspace.current, reveal: false)
+            }
+            workspace.view.setStar(nav.favorites.contains(workspace.current))
+        }
+    }
     func favorite(_ path: String) {
         guard !path.isEmpty else { return }
         if nav.favorites.contains(path) {
@@ -91,8 +106,7 @@ extension Workspace {
         } else {
             nav.favorites.insert(path, at: 0)
         }
-        view.setStar(nav.favorites.contains(current))
-        storeState()
+        saveFileSettings()
     }
     func customIcon(_ item: Entry) {
         let spec = nav.icons[item.path] ?? FileIcon.fallback(item)
@@ -116,7 +130,7 @@ extension Workspace {
             nav.icons[item.path] = FileIcon(symbol: name, color: result[1])
         }
         nav.select(current, reveal: false)
-        storeState()
+        saveFileSettings()
     }
 
     private func valid(_ name: String) -> Bool {
@@ -200,6 +214,7 @@ extension Workspace {
             nav.favorites = nav.favorites.map(updated)
             nav.icons = Dictionary(
                 nav.icons.map { (updated($0.key), $0.value) }, uniquingKeysWith: { _, second in second })
+            saveFileSettings()
             session?.events([item.path, path])
             let next = updated(current)
             if next != current { open(next, record: false) }
@@ -219,6 +234,7 @@ extension Workspace {
             let inside = { (path: String) in path == item.path || path.hasPrefix(item.path + "/") }
             nav.favorites.removeAll(where: inside)
             nav.icons = nav.icons.filter { !inside($0.key) }
+            saveFileSettings()
             prefs.removeObject(forKey: key + "file")
             if inside(current) { _ = use(vault.root) } else { session?.events([item.path]) }
         } catch { show(error) }
