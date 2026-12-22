@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let app = Workspace(testDirectory: testDirectory)
         workspace = app
-        app.installMenu()
+        Workspace.installMenu()
         if let testDirectory, args[1] == "--stress-test" {
             stress = PerformanceChecks(app, output: testDirectory)
             stress?.run()

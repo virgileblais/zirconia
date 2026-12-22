@@ -37,6 +37,19 @@ final class Verification {
     private func after(_ seconds: Double, _ callback: @escaping () -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: callback)
     }
+    private func performCommand(_ menu: String, _ title: String, in workspace: Workspace? = nil) -> Bool {
+        guard let submenu = NSApp.mainMenu?.item(withTitle: menu)?.submenu,
+            let item = submenu.item(withTitle: title), let action = item.action, item.target == nil
+        else {
+            check(false, "Find an untargeted command for \(title)")
+            return false
+        }
+        // Accessory tests have no NSApp.keyWindow. Start at the tested window’s
+        // real first responder without taking focus from the foreground app.
+        let window = (workspace ?? app).window
+        let responder = window.firstResponder ?? window
+        return window.validateMenuItem(item) && responder.tryToPerform(action, with: item)
+    }
     func run() {
         do { try fm.createDirectory(at: directory, withIntermediateDirectories: true) } catch {
             trace(error.localizedDescription)
@@ -128,7 +141,7 @@ final class Verification {
 
     private func editing() {
         let initial = editor.source
-        app.setLive(false)
+        check(performCommand("View", "Toggle Source View"), "Route a menu command through the window responder chain")
         check(!editor.live && editor.text.string == initial, "Raw Markdown round trip")
         snapshot("raw")
         app.setLive(true)
@@ -148,7 +161,7 @@ final class Verification {
         clickMouseButton(3)
         check(app.edited && app.current == Starter.home, "Back at the start of history leaves pending edits alone")
         after(0.2) {
-            self.editor.undo.undo()
+            self.check(self.performCommand("Edit", "Undo"), "Route Undo through the Edit menu")
             self.check(self.editor.source == initial, "Undo by source range")
             self.editor.foldAll(true)
             self.check(
@@ -316,6 +329,7 @@ final class Verification {
         let model = app.current
         let image = "Attachments/Dispersion.svg"
         app.open(image)
+        check(!performCommand("Format", "Bold"), "Disable formatting commands in a preview")
         clickMouseButton(2)
         clickMouseButton(5)
         check(app.current == image, "Middle and unrelated mouse buttons leave history alone")
@@ -352,6 +366,7 @@ final class Verification {
         after(0.5) {
             self.clickMouseButton(3)
             self.check(self.app.current == "Research/Refraction.md", "Ignore navigation behind Quick Open")
+            self.check(!self.performCommand("View", "Toggle Sidebar"), "Disable workspace commands behind a sheet")
             self.check(self.app.quick.hasKeyboardFocus, "Quick Open receives keyboard focus")
             self.check(self.app.quick.resultCount >= 9, "Quick Open lists indexed files")
             if let field = self.app.window.attachedSheet?.firstResponder as? NSTextView {
