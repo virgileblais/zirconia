@@ -1,0 +1,37 @@
+import AppKit
+
+final class WorkspaceWindow: NSWindow {
+    private var workspace: Workspace? { delegate as? Workspace }
+
+    @objc func goBackInVault(_ sender: Any?) { workspace?.navigate(back: true) }
+    @objc func goForwardInVault(_ sender: Any?) { workspace?.navigate(back: false) }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(goBackInVault(_:)): return workspace?.canNavigate(back: true) == true
+        case #selector(goForwardInVault(_:)): return workspace?.canNavigate(back: false) == true
+        default: return super.validateMenuItem(item)
+        }
+    }
+
+    // Handle these before hit testing so the sidebar, editor and native previews
+    // all navigate the window that received the event.
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .otherMouseDown, .otherMouseDragged, .otherMouseUp:
+            // AppKit numbers the primary buttons 0 and 1, and the middle button 2.
+            if event.buttonNumber == 3 || event.buttonNumber == 4 {
+                if event.type == .otherMouseDown {
+                    workspace?.navigate(back: event.buttonNumber == 3)
+                }
+                return
+            }
+        case .swipe where abs(event.deltaX) > abs(event.deltaY):
+            // Mouse utilities can translate the thumb buttons into discrete swipes.
+            workspace?.navigate(back: event.deltaX > 0)
+            return
+        default: break
+        }
+        super.sendEvent(event)
+    }
+}

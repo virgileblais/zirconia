@@ -23,8 +23,17 @@ final class Workspace: NSObject, NSWindowDelegate {
     private var autoSave: DispatchWorkItem?
     private var readGeneration = 0
     private var saveBlocked = false
-    private var previous = [String]()
-    private var future = [String]()
+    private struct Visit {
+        let path: String
+        let selection: NSRange?
+    }
+    // A second history command can arrive before the first read completes.
+    private var pendingSelection: NSRange?
+    private var visit: Visit {
+        Visit(path: current, selection: file == nil ? pendingSelection : editor.sourceSelection)
+    }
+    private var previous = [Visit]()
+    private var future = [Visit]()
     private var savedOffsets = [String: Int]()
     let attachments = DispatchQueue(label: "Zirconia.attachments", qos: .userInitiated)
     var importsInProgress = 0
@@ -55,7 +64,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             testing
             ? NSSize(width: 1300, height: 848)
             : NSSize(width: min(1330, screen.width - 60), height: min(870, screen.height - 50))
-        window = NSWindow(
+        window = WorkspaceWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered,
             defer: false)
@@ -136,6 +145,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         nav.open.run = { [weak self] in self?.chooseFolder() }
         nav.settings.run = { [weak self] in if let self { self.foldersMenu().show(below: self.nav.settings) } }
         view.showSidebar.run = nav.toggle.run
+        updateHistoryButtons()
         view.back.run = { [weak self] in self?.navigate(back: true) }
         view.forward.run = { [weak self] in self?.navigate(back: false) }
         view.details.run = { [weak self] in self?.toggleInspector() }
@@ -227,9 +237,9 @@ final class Workspace: NSObject, NSWindowDelegate {
             indexTimer?.invalidate()
             previous = []
             future = []
-            view.back.isEnabled = false
-            view.forward.isEnabled = false
+            updateHistoryButtons()
             savedOffsets = [:]
+            pendingSelection = nil
             current = ""
             file = nil
             preview = nil
@@ -340,28 +350,25 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
     }
 
+    private func fileURL(_ path: String, in vault: Vault, notify: Bool) -> URL? {
+        let url = vault.url(path)
+        guard vault.relative(url) == path else {
+            if notify { view.notice("Choose a file inside the vault.") }
+            return nil
+        }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else {
+            if notify { view.notice("Couldn’t find \(url.lastPathComponent)") }
+            return nil
+        }
+        return url
+    }
+
     func open(
         _ path: String, fragment: String = "", search: String? = nil, record: Bool = true, force: Bool = false,
         placeCaretAtEnd: Bool = false, asSource: Bool? = nil
     ) {
-        guard let vault, !path.isEmpty else { return }
-        let url = vault.url(path)
-        guard vault.relative(url) == path else {
-            view.notice("Choose a file inside the vault.")
-            return
-        }
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else {
-            view.notice("Couldn’t find \(url.lastPathComponent)")
-            return
-        }
-        let sourceLink: Bool
-        switch NoteAnchor(fragment) {
-        case .line, .text: sourceLink = true
-        default: sourceLink = false
-        }
-        let requestSource =
-            path.supportsSourcePreview && (asSource ?? (sourceLink || (force && current == path && file != nil)))
+        guard let vault, !path.isEmpty, let url = fileURL(path, in: vault, notify: true) else { return }
         if current == path && loaded && !force && file != nil && asSource == nil {
             if !fragment.isEmpty { editor.jump(fragment) }
             if let search { findFirst(search) }
@@ -369,14 +376,30 @@ final class Workspace: NSObject, NSWindowDelegate {
             return
         }
         if !force && !flush() { return }
-        if file != nil { savedOffsets[current] = editor.sourceSelection.location }
         if record && !current.isEmpty && current != path {
-            previous.append(current)
+            previous.append(visit)
             if previous.count > 200 { previous.removeFirst() }
             future.removeAll()
         }
+        let sourceLink: Bool
+        switch NoteAnchor(fragment) {
+        case .line, .text: sourceLink = true
+        default: sourceLink = false
+        }
+        load(
+            path, url: url, in: vault, fragment: fragment, search: search, placeCaretAtEnd: placeCaretAtEnd,
+            asSource: asSource ?? (sourceLink || (force && current == path && file != nil)))
+    }
+
+    private func load(
+        _ path: String, url: URL, in vault: Vault, fragment: String = "", search: String? = nil,
+        placeCaretAtEnd: Bool = false, asSource: Bool, selection: NSRange? = nil
+    ) {
+        let requestSource = path.supportsSourcePreview && asSource
+        if file != nil { savedOffsets[current] = editor.sourceSelection.location }
         readGeneration += 1
         let token = readGeneration
+        pendingSelection = selection
         current = path
         file = nil
         preview = nil
@@ -386,8 +409,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         window.isDocumentEdited = false
         window.representedURL = url
         window.title = "\(url.lastPathComponent) — \(vault.root.lastPathComponent)"
-        view.back.isEnabled = !previous.isEmpty
-        view.forward.isEnabled = !future.isEmpty
+        updateHistoryButtons()
         nav.select(path)
         let kind = FileKind(path)
         let favorite = nav.favorites.contains(path)
@@ -395,6 +417,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         func finish(_ item: (OpenFile, PreparedSource)?) {
             let doc = item?.0
             guard readGeneration == token && self.vault === vault else { return }
+            pendingSelection = nil
             file = doc
             if let doc {
                 view.show(path: path, fileKind: kind, favorite: favorite)
@@ -407,10 +430,10 @@ final class Workspace: NSObject, NSWindowDelegate {
                     editor.jump(fragment)
                 } else if let search {
                     findFirst(search)
-                } else if let caret = savedOffsets[path] {
-                    editor.focus(NSRange(location: caret, length: 0), edit: false)
-                    window.makeFirstResponder(editor.text)
                 } else {
+                    if let range = selection ?? savedOffsets[path].map({ NSRange(location: $0, length: 0) }) {
+                        editor.focus(range, edit: false)
+                    }
                     window.makeFirstResponder(editor.text)
                 }
             } else {
@@ -477,15 +500,23 @@ final class Workspace: NSObject, NSWindowDelegate {
             editor.text.showFindIndicator(for: editor.text.selectedRange())
         }
     }
+    private func updateHistoryButtons() {
+        view.back.isEnabled = !previous.isEmpty
+        view.forward.isEnabled = !future.isEmpty
+    }
+    func canNavigate(back: Bool) -> Bool {
+        window.attachedSheet == nil && NSApp.modalWindow == nil && !(back ? previous : future).isEmpty
+    }
     func navigate(back: Bool) {
-        guard flush() else { return }
-        if back, let path = previous.popLast() {
-            future.append(current)
-            open(path, record: false)
-        } else if !back, let path = future.popLast() {
-            previous.append(current)
-            open(path, record: false)
+        guard let vault, canNavigate(back: back), flush() else { return }
+        // Missing files must not add a duplicate of the current note to the opposite stack.
+        while let next = back ? previous.popLast() : future.popLast() {
+            guard next.path != current, let url = fileURL(next.path, in: vault, notify: false) else { continue }
+            if back { future.append(visit) } else { previous.append(visit) }
+            load(next.path, url: url, in: vault, asSource: next.selection != nil, selection: next.selection)
+            return
         }
+        updateHistoryButtons()
     }
     func follow(_ target: String) {
         guard let vault else { return }
