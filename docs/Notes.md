@@ -125,7 +125,7 @@ Choose **Copy Block Link** in the editor’s context menu to add an ID and copy 
 
 ## Embeds and callouts
 
-Put an embed on its own line. Use a corner handle to resize it. The hover controls open it separately, edit the source, or set dimensions and clip times. A web embed loads only after you click **Load Website**.
+Put an embed on its own line. Use a corner handle to resize it. The hover controls open it separately, edit the source, or set dimensions and clip times. For audio, hover over the player and click **…** for these actions. The chain icon copies a link to the current playback time. A web embed loads only after you click **Load Website**.
 
 Drag in a file or paste a screenshot with **⌘V**. Zirconia saves pasted images and external files in **Attachments** inside the open folder. Files already in the open folder are linked in place. Undo removes the inserted Markdown and leaves the attachment available for other notes.
 
