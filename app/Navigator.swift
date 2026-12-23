@@ -502,7 +502,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         }
     }
 
-    func select(_ path: String, reveal: Bool = true) {
+    func select(_ path: String, reveal: Bool = true, deferExpansion: Bool = false) {
         if reveal && isRenaming && path != renameTarget?.path {
             if nameField != nil { window?.makeFirstResponder(tree) }
             renameTarget = nil
@@ -523,9 +523,15 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         }
         revealing = reveal
         if reveal { endSearch(restoreFocus: false) }
-        selectCurrent(scroll: reveal)
+        selectCurrent(scroll: reveal, allowExpansion: !deferExpansion)
     }
-    private func selectCurrent(scroll: Bool) {
+    func revealPendingSelection() {
+        if revealing { selectCurrent(scroll: true) }
+    }
+    var currentRowSelected: Bool {
+        tree.selectedRow >= 0 && (tree.item(atRow: tree.selectedRow) as? TreeNode)?.entry.path == current
+    }
+    private func selectCurrent(scroll: Bool, allowExpansion: Bool = true) {
         guard !isRenaming else { return }
         var node = root
         var component = ""
@@ -533,7 +539,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
             component = component.isEmpty ? String(name) : component + "/" + name
             guard let next = node.lookup[component] else { return }
             if next.entry.directory && !tree.isItemExpanded(next) {
-                if !scroll { return }
+                if !scroll || !allowExpansion { return }
                 tree.expandItem(next)
             }
             node = next
@@ -541,8 +547,8 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         guard node !== root else { return }
         let row = tree.row(forItem: node)
         if row >= 0 {
-            tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            if scroll { tree.scrollRowToVisible(row) }
+            if tree.selectedRow != row { tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
+            if scroll && !tree.visibleRect.contains(tree.rect(ofRow: row)) { tree.scrollRowToVisible(row) }
             revealing = false
         }
     }

@@ -142,10 +142,15 @@ final class PerformanceChecks {
         }
     }
     private var switches = [Double]()
+    private var selections = [Double]()
     private func switchNotes(in vault: Vault) {
         if switches.count == 30 {
             let ordered = switches.sorted()
             trace("30 note switches: median \(ms(ordered[15])), p95 \(ms(ordered[28])), worst \(ms(ordered[29]))")
+            let selected = selections.sorted()
+            trace(
+                "Note and sidebar both ready: median \(ms(selected[15])), p95 \(ms(selected[28])), worst \(ms(selected[29]))"
+            )
             trace("Kept the previous editor and status visible during all 30 reads")
             checkFolderPreview(in: vault)
             return
@@ -167,7 +172,18 @@ final class PerformanceChecks {
                 self.finish(false)
             }
             self.switches.append(self.now - begin)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { self.switchNotes(in: vault) }
+            func awaitRow() {
+                if self.app.nav.currentRowSelected {
+                    self.selections.append(self.now - begin)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { self.switchNotes(in: vault) }
+                } else if self.now - begin > 2 {
+                    self.trace("Sidebar failed to follow the opened file")
+                    self.finish(false)
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.001) { awaitRow() }
+                }
+            }
+            awaitRow()
         }
         app.open(path)
         guard

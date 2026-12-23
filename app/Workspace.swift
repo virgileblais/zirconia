@@ -368,6 +368,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         _ path: String, url: URL, in vault: Vault, fragment: String = "", search: String? = nil,
         placeCaretAtEnd: Bool = false, asSource: Bool, selection: NSRange? = nil
     ) {
+        let timing = PerformanceTrace()
         let requestSource = path.supportsSourcePreview && asSource
         resetHeading()
         if file != nil { savedOffsets[current] = editor.sourceSelection.location }
@@ -386,11 +387,12 @@ final class Workspace: NSObject, NSWindowDelegate {
         window.tab.title = Entry(path: path).title
         window.tab.toolTip = path
         updateHistoryButtons()
-        nav.select(path)
+        timing.mark("Window title")
         let kind = FileKind(path)
         let target = MediaTarget(path.wikiComponent + (fragment.isEmpty ? "" : "#" + fragment.wikiComponent))
         let finish: ((OpenFile, PreparedSource)?) -> Void = { [weak self] item in
             guard let self, readGeneration == token && self.vault === vault else { return }
+            timing.mark("Await note")
             let doc = item?.0
             let favorite = nav.favorites.contains(path)
             pendingSelection = nil
@@ -429,7 +431,9 @@ final class Workspace: NSObject, NSWindowDelegate {
                 }
             }
             view.layoutSubtreeIfNeeded()
+            nav.revealPendingSelection()
             loaded = true
+            timing.mark("Display file")
             prefs.set(path, forKey: key + "file")
             didLoad?()
         }
@@ -462,13 +466,19 @@ final class Workspace: NSObject, NSWindowDelegate {
                                 icon: "exclamationmark.triangle", button: "Try Again"
                             ) { [weak self] in self?.open(path, record: false) },
                             fileKind: kind, favorite: self.nav.favorites.contains(path))
+                        self.nav.revealPendingSelection()
                         self.show(error)
                     }
                 }
             }
             pendingRead = request
+            // Start the file read before scrolling the outline. A large
+            // expansion can lay out thousands of rows on the main thread.
             loading.async(execute: request)
+            nav.select(path, deferExpansion: true)
+            timing.mark("Select navigation row")
         } else {
+            nav.select(path)
             finish(nil)
         }
     }
