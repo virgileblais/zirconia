@@ -203,6 +203,8 @@ final class ModelView: Panel {
             case .failure(let error): self?.info.stringValue = error.localizedDescription
             }
         }
+        home.useBezel(size: .small)
+        fit.useBezel(size: .small)
         cube.canvas = canvas
         canvas.onCameraChange = { [weak self] in self?.cube.needsDisplay = true }
         home.run = { [weak self] in self?.canvas.home() }
@@ -213,8 +215,8 @@ final class ModelView: Panel {
         super.layout()
         info.place(14, bounds.height - 32, bounds.width - 28, 20)
         cube.isHidden = bounds.width < 290 || bounds.height < 190
-        cube.place(bounds.width - 116, 12, 104, 104)
-        home.place(bounds.width - 108, 10, 25, 25)
-        fit.place(bounds.width - 40, 10, 25, 25)
+        cube.place(bounds.width - 116, 21, 104, 104)
+        home.place(bounds.width - 116, 10, 30, 30)
+        fit.place(bounds.width - 42, 10, 30, 30)
     }
 }

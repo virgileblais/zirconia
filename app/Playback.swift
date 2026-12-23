@@ -18,11 +18,11 @@ final class PlaybackView: Panel {
     private let name: NSTextField
     private let timing = label("", 11, .medium, .mutedInk)
     private let thumb = iconView("waveform", .zircon, 27)
-    private let well = Panel(fill: NSColor.zircon.withAlphaComponent(0.10), radius: 12)
+    private let well = Panel(fill: NSColor.quaternaryLabelColor, radius: 12)
     private let play = ActionButton("play.fill", tip: "Play or pause", size: 16, color: .zircon)
     private let link = ActionButton("link", tip: "Copy a link to this timestamp", size: 13, color: .mutedInk)
     private let track = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
-    private let surface = Panel(fill: .subtle, radius: 15)
+    private lazy var surface = Glass(radius: 20, interactive: true)
     private var movie: AVPlayerView?
     private var observer: Any?
     private var state: NSKeyValueObservation?
@@ -51,7 +51,7 @@ final class PlaybackView: Panel {
             track.trackFillColor = .zircon
             track.setAccessibilityLabel("Playback position")
             play.run = { [weak self] in self?.toggle() }
-            surface.add(well, thumb, play, name, timing, track, link)
+            surface.content.add(well, thumb, play, name, timing, track, link)
             addSubview(surface)
             timing.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
             timing.alignment = .right
@@ -61,8 +61,8 @@ final class PlaybackView: Panel {
             view.controlsStyle = .floating
             view.showsFullScreenToggleButton = true
             add(view, link)
-            link.resting = .black.withAlphaComponent(0.5)
-            link.contentTintColor = .white
+            link.useBezel()
+            link.contentTintColor = .labelColor
             movie = view
         }
         link.run = { [weak self] in
@@ -135,6 +135,7 @@ final class PlaybackView: Panel {
         track.maxValue = end.isFinite ? max(start + 0.01, end) : max(start + 1, position)
         track.doubleValue = position
         timing.stringValue = "\(clockText(position))  /  \(clockText(end))"
+        track.toolTip = timing.stringValue
     }
     override func layout() {
         super.layout()
@@ -151,13 +152,15 @@ final class PlaybackView: Panel {
             well.place(14, (sh - 54) / 2, 54, 54)
             thumb.place(20, (sh - 42) / 2, 42, 42)
             play.place(side - 5, sh / 2 - 1, 28, 28)
-            name.place(side, sh / 2 - 25, sw - side - 150, 19)
-            timing.place(sw - 150, sh / 2 - 23, 106, 16)
-            track.place(side + 28, sh / 2 + 2, sw - side - 42, 22)
+            let titleEnd = sw - (compact ? 78 : 44)
+            timing.isHidden = titleEnd - side < 170
+            name.place(side, sh / 2 - 25, titleEnd - side - (timing.isHidden ? 0 : 112), 19)
+            timing.place(titleEnd - 106, sh / 2 - 23, 106, 16)
+            track.place(side + 28, sh / 2 + 2, sw - side - (compact ? 70 : 42), 22)
             link.place(sw - 40, sh / 2 - 31, 27, 27)
         } else {
             movie?.frame = bounds
-            link.place(12, 12, 30, 28)
+            link.place(12, 12, 32, 32)
         }
     }
 }

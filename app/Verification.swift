@@ -162,6 +162,15 @@ final class Verification {
             let embed = editor.blockView(at: start) as? EmbedWidget
         {
             check(embed.preview?.content is NSImageView, "Render SVG in the note")
+            embed.hovered = true
+            embed.layoutSubtreeIfNeeded()
+            let surface = embed.subviews.compactMap { $0 as? Glass }.first
+            check(
+                surface?.content.subviews.compactMap { $0 as? NSButton }.count == 3 && surface?.tintColor == nil
+                    && surface?.content.stroke == nil && surface?.content.fill == nil,
+                "Present attachment actions on a single untinted glass surface")
+            embed.hovered = false
+            check(surface?.superview == nil, "Remove attachment controls when the pointer leaves")
         } else {
             check(false, "Image widget")
         }
@@ -362,6 +371,10 @@ final class Verification {
                 let coverage = self.captureModel(canvas, name: "prism")
                 self.check(canvas.frames > 0, "Submit Metal model frame")
                 self.check(coverage > 0.02 && coverage < 0.9, "Read shaded OBJ geometry from the Metal drawable")
+                let buttons = canvas.superview?.subviews.compactMap { $0 as? NSButton } ?? []
+                self.check(
+                    buttons.count == 2 && buttons.allSatisfy { $0.isBordered && $0.bezelStyle == .glass },
+                    "Use native glass controls for Home and Fit")
                 self.snapshot("orientation")
                 let start = canvas.camera
                 let anchor = NSPoint(x: canvas.bounds.midX + 52, y: canvas.bounds.midY)
@@ -664,6 +677,15 @@ final class Verification {
                 self.check(
                     abs(actual - second) < 0.05 && item?.forwardPlaybackEndTime.seconds == end,
                     "Seek and trim \(name)")
+                if kind == .audio {
+                    self.check(
+                        player?.subviews.compactMap { $0 as? Glass }.count == 1,
+                        "Group playback controls on a single glass surface")
+                } else {
+                    self.check(
+                        player?.subviews.contains { ($0 as? NSButton)?.bezelStyle == .glass } == true,
+                        "Use a glass button for the video timestamp link")
+                }
                 if name == "clip.m4a" { self.snapshot("audio") }
             default: break
             }
