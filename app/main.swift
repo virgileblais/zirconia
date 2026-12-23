@@ -7,13 +7,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var stress: PerformanceChecks?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if let logo = NSImage.zirconiaLogo { NSApp.applicationIconImage = logo }
         let args = CommandLine.arguments
         let testDirectory: URL?
         if args.count >= 3 && ["--self-test", "--stress-test"].contains(args[1]) {
             testDirectory = URL(fileURLWithPath: args[2], isDirectory: true)
         } else {
             testDirectory = nil
+            if let logo = NSImage.zirconiaLogo { NSApp.applicationIconImage = logo }
         }
         let manager = WorkspaceManager(testing: testDirectory != nil)
         self.manager = manager

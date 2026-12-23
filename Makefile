@@ -23,7 +23,7 @@ else
     LINK_FLAGS += -framework ScreenCaptureKit
 endif
 
-.PHONY: all debug run test verify bench check
+.PHONY: all debug run test test-headless verify bench check
 all: $(EXE)
 
 debug:
@@ -56,20 +56,33 @@ check:
 screenshots: debug
 	bash scripts/test-fixtures.sh build/debug/verification/fixtures
 	ditto tests/Notebook build/debug/verification/Notebook
+	@touch build/debug/verification/started
 	"build/debug/$(APP_NAME).app/Contents/MacOS/$(APP_NAME)" --self-test "$(abspath build/debug)/verification" --glass
+	$(call check-result,build/debug/verification)
 
 run: all
 	open "$(APP)"
 
-test:
+test-headless:
 	cargo test --locked
 	$(MAKE) core-test CONFIG=debug
+
+test: test-headless
 	$(MAKE) verify CONFIG=debug
+
+# Closing the app early can return a successful process status. Only a
+# complete harness run writes a new report with a passing total.
+define check-result
+	@test "$(1)/checks.txt" -nt "$(1)/started" && grep -Eq '^[0-9]+/[0-9]+ checks passed$$' "$(1)/checks.txt" || \
+		{ echo "Zirconia exited before the checks finished" >&2; exit 1; }
+endef
 
 verify: all
 	bash scripts/test-fixtures.sh $(OUTPUT)/verification/fixtures
 	ditto tests/Notebook $(OUTPUT)/verification/Notebook
+	@touch $(OUTPUT)/verification/started
 	"$(EXE)" --self-test "$(abspath $(OUTPUT))/verification"
+	$(call check-result,$(OUTPUT)/verification)
 
 bench:
 	cargo run --release --locked --example benchmark -- 100000

@@ -33,6 +33,7 @@ The 2.0.0 build was tested on Apple silicon with macOS 27.2.1, Xcode 27.3 and th
 | --- | --- |
 | `make debug` | Builds under `build/debug` |
 | `make check` | Checks formatting, Clippy diagnostics and Swift types |
+| `make test-headless` | Runs Rust and Swift core tests without opening the app or requesting input focus |
 | `make test` | Runs Rust tests, Swift core checks and a native debug session |
 | `make verify` | Exercises the optimized app and writes component snapshots to `build/release/verification` |
 | `make screenshots` | Captures the system-rendered test window and its sheets in `build/debug/verification` |
