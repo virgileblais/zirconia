@@ -218,7 +218,6 @@ final class WorkspaceView: Panel {
     var mode: ModePicker { header.mode }
     var back: ToolbarCommand { header.back }
     var forward: ToolbarCommand { header.forward }
-    var star: ToolbarCommand { header.star }
     let find = FindBar()
     let page = Panel(fill: .page)
     private let readShield = Panel()
@@ -226,7 +225,6 @@ final class WorkspaceView: Panel {
     private let toastGlass = Glass(radius: 15)
     private var hideNotice: DispatchWorkItem?
     private var viewer: NSView?
-    private var hasFile = false
     private var hasNote = false
     private var sourcePreview = false
     private var editable = false
@@ -265,7 +263,7 @@ final class WorkspaceView: Panel {
         super.layout()
         let w = bounds.width
         let h = bounds.height
-        header.fit(in: window, width: w, sidebarVisible: sidebarVisible)
+        header.fit(width: w, sidebarVisible: sidebarVisible)
         let y = editable ? 0 : safeAreaInsets.top
         page.place(0, y, w, h - y - (editable ? 0 : safeAreaInsets.bottom))
         let tw = min(w - 30, ceil(toast.intrinsicContentSize.width) + 38)
@@ -284,7 +282,7 @@ final class WorkspaceView: Panel {
         header.show(formatting: hasNote && formatVisible, mode: hasNote || sourcePreview)
     }
 
-    func show(path: String, view: NSView? = nil, fileKind: FileKind, favorite: Bool) {
+    func show(path: String, view: NSView? = nil, fileKind: FileKind) {
         find.cancelPending()
         readShield.removeFromSuperview()
         editor.text.isEditable = true
@@ -292,23 +290,15 @@ final class WorkspaceView: Panel {
         viewer = view
         editable = view == nil
         editor.isHidden = !editable
-        hasFile = !path.isEmpty
-        star.isEnabled = hasFile
         hasNote = editable && fileKind == .markdown
         sourcePreview = path.supportsSourcePreview
         updateHeader()
         if sourcePreview { mode.selectedSegment = editable ? 1 : 0 }
         if let view { view.pin(to: page) }
         showFind = false
-        setStar(favorite)
         needsLayout = true
     }
 
-    func setStar(_ value: Bool) {
-        star.image = symbol(value ? "star.fill" : "star", 15)
-        star.label = value ? "Remove from Favorites" : "Add to Favorites"
-        star.toolTip = star.label
-    }
     func notice(_ message: String) {
         hideNotice?.cancel()
         toast.stringValue = message

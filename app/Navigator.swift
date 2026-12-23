@@ -42,9 +42,7 @@ private final class FileOutline: NSOutlineView {
 }
 
 final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate {
-    private let brand = NSImageView()
-    private let folder = label("Zirconia", 15, .semibold, .ink)
-    let newNote = ActionButton("square.and.pencil", tip: "New note (⌘N)", size: 16, color: .ink)
+    let newNote = ActionButton("square.and.pencil", tip: "New note (⌘N)", size: 13, color: .mutedInk)
     let search = NSSearchField()
     private let favoritesTitle = label("Favorites", 12, .semibold, .mutedInk)
     private let favoritesView = Panel()
@@ -134,9 +132,6 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        brand.image = .zirconiaLogo
-        brand.imageScaling = .scaleProportionallyDown
-        folder.alignment = .left
         collapse.run = { [weak self] in self?.collapseAll() }
         sort.run = { [weak self] in
             if let self { self.sortMenu().show(below: self.sort) }
@@ -197,9 +192,9 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
             self.selectedHit = nil
         }
         add(
-            brand, folder, newNote, search, favoritesTitle,
+            search, favoritesTitle,
             favoritesView, filesTitle,
-            sort, collapse, newFolder, scroll, empty, results, line, open, status, settings)
+            sort, collapse, newNote, newFolder, scroll, empty, results, line, open, status, settings)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -207,22 +202,21 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         super.layout()
         let w = bounds.width
         let h = bounds.height
-        brand.place(11, 7, 35, 35)
-        folder.place(50, 14, w - 97, 21)
-        newNote.place(w - 43, 9, 31, 30)
-        search.place(12, 52, w - 24, search.intrinsicContentSize.height)
+        search.place(12, 10, w - 24, search.intrinsicContentSize.height)
         let active = !search.stringValue.trimmed.isEmpty
         let pinned = !favorites.isEmpty && !active
         favoritesTitle.isHidden = !pinned
         favoritesView.isHidden = !pinned
-        favoritesTitle.place(21, 102, w - 35, 18)
+        favoritesTitle.place(21, 60, w - 35, 18)
         let pinnedHeight = CGFloat(min(favorites.count, 5) * 30)
-        favoritesView.place(11, 126, w - 22, pinnedHeight)
+        favoritesView.place(11, 84, w - 22, pinnedHeight)
         for (i, row) in favoritesView.subviews.enumerated() { row.place(0, CGFloat(i) * 30, w - 22, 29) }
-        let top: CGFloat = pinned ? 143 + pinnedHeight : 101
+        let top: CGFloat = pinned ? 101 + pinnedHeight : 59
         filesTitle.stringValue = active ? "Search results" : "Files"
-        filesTitle.place(21, top, w - (active ? 42 : 122), 18)
-        sort.place(w - 97, top - 5, 26, 26)
+        filesTitle.place(21, top, w - (active ? 42 : 151), 18)
+        sort.place(w - 126, top - 5, 26, 26)
+        newNote.place(w - 97, top - 5, 26, 26)
+        newNote.isHidden = active
         sort.isHidden = active
         newFolder.place(w - 68, top - 5, 26, 26)
         collapse.place(w - 39, top - 5, 26, 26)
@@ -290,8 +284,6 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         self.order = order
         self.vault = vault
         results.discard()
-        folder.stringValue = vault.root.lastPathComponent
-        folder.toolTip = vault.root.path
         current = ""
         expand = Set(expanded)
         search.stringValue = ""

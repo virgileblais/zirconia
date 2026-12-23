@@ -94,7 +94,6 @@ extension Workspace {
                 workspace.nav.icons = nav.icons
                 workspace.nav.select(workspace.current, reveal: false)
             }
-            workspace.view.setStar(nav.favorites.contains(workspace.current))
         }
     }
     func favorite(_ path: String) {

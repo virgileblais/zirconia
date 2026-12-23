@@ -198,13 +198,11 @@ final class Verification {
         clip.scroll(to: top)
         scroll.reflectScrolledClipView(clip)
         let header = app.view.header
-        let actions = header.actions.menu
-        actions.delegate?.menuNeedsUpdate?(actions)
-        actions.update()
+        let actions = app.fileMenu(Entry(path: app.current))
         check(
-            header.actions.isEnabled && actions.item(withTitle: "Rename")?.isEnabled == true
+            app.window.titleVisibility == .hidden && actions.item(withTitle: "Rename") != nil
                 && actions.item(withTitle: "Copy File Link") != nil,
-            "Build file actions for the current document in the native toolbar menu")
+            "Keep document commands in the file tree and the filename out of the title bar")
         check(
             performCommand("View", "Toggle Formatting Bar") && header.formatting.isHidden
                 && !header.modeItem.isHidden && performCommand("View", "Toggle Formatting Bar")
@@ -1160,7 +1158,7 @@ final class Verification {
         check(
             workspace.window.toolbar === view.header.bar && view.header.formatting.isVisible
                 && !view.header.formatting.isBordered && view.header.modeItem.isVisible && view.mode.isEnabled
-                && view.header.actions.isVisible && view.star.isVisible && view.star.isEnabled
+                && view.header.sidebar.isVisible && view.header.brand.isVisible
                 && view.back.isVisible && view.forward.isVisible && abs(formatting.midY - mode.midY) <= 2
                 && formatting.maxX <= mode.minX
                 && view.mode.trackingMode == .selectOne && view.mode.label(forSegment: 0) == "Live"

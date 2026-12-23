@@ -18,17 +18,16 @@ final class ToolbarCommand: NSToolbarItem {
 
 /// Navigation and mode switching use the window's native toolbar. The
 /// formatting strip already has a glass surface and supplies its own view.
-final class WorkspaceToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
+final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
     let bar = NSToolbar(identifier: "Zirconia.Document")
     let back = ToolbarCommand("Back", symbol: "chevron.left", label: "Go back", navigation: true)
     let forward = ToolbarCommand("Forward", symbol: "chevron.right", label: "Go forward", navigation: true)
-    let star = ToolbarCommand("Favorite", symbol: "star", label: "Add to Favorites")
-    let actions = NSMenuToolbarItem(itemIdentifier: .init("Zirconia.Actions"))
+    let sidebar = ToolbarCommand("Sidebar", symbol: "sidebar.left", label: "Toggle Sidebar", navigation: true)
+    let brand = NSToolbarItem(itemIdentifier: .init("Zirconia.Logo"))
     let formatting = NSToolbarItem(itemIdentifier: .init("Zirconia.Formatting"))
     let modeItem = NSToolbarItem(itemIdentifier: .init("Zirconia.Mode"))
     let mode = ModePicker()
     let strip = FormattingBar()
-    var populateMenu: ((NSMenu) -> Void)?
 
     override init() {
         super.init()
@@ -37,14 +36,20 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
         bar.delegate = self
         back.isEnabled = false
         forward.isEnabled = false
-        star.isEnabled = false
-
-        actions.label = "File Actions"
-        actions.toolTip = actions.label
-        actions.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: actions.label)
-        actions.showsIndicator = false
-        actions.menu = NSMenu()
-        actions.menu.delegate = self
+        let logo = NSImageView()
+        logo.image = .zirconiaLogo
+        logo.imageScaling = .scaleProportionallyDown
+        logo.setAccessibilityLabel("Zirconia")
+        logo.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            logo.widthAnchor.constraint(equalToConstant: 32), logo.heightAnchor.constraint(equalToConstant: 32),
+        ])
+        brand.label = "Zirconia"
+        brand.isBordered = false
+        brand.autovalidates = false
+        brand.isNavigational = true
+        brand.visibilityPriority = .high
+        brand.view = logo
 
         formatting.label = "Formatting"
         formatting.view = strip
@@ -61,9 +66,9 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [
-            .toggleSidebar, .sidebarTrackingSeparator, back.itemIdentifier, forward.itemIdentifier,
+            brand.itemIdentifier, sidebar.itemIdentifier, .sidebarTrackingSeparator,
+            back.itemIdentifier, forward.itemIdentifier,
             .flexibleSpace, formatting.itemIdentifier, .flexibleSpace, modeItem.itemIdentifier,
-            .space, star.itemIdentifier, actions.itemIdentifier,
         ]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -73,21 +78,13 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
         _ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
-        [back, forward, formatting, modeItem, star, actions].first { $0.itemIdentifier == id }
-    }
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        populateMenu?(menu)
+        [brand, sidebar, back, forward, formatting, modeItem].first { $0.itemIdentifier == id }
     }
 
-    func fit(in window: NSWindow?, width: CGFloat, sidebarVisible: Bool) {
-        // Keep navigation and document actions out of the overflow menu.
-        // When collapsed, the window controls share the document's row.
-        let controls: CGFloat = sidebarVisible ? 318 : 450
-        let available = width - controls
-        let title: NSWindow.TitleVisibility = available >= 720 ? .visible : .hidden
-        if window?.titleVisibility != title { window?.titleVisibility = title }
-        strip.fit(in: available)
+    func fit(width: CGFloat, sidebarVisible: Bool) {
+        // The traffic lights, logo and momentary sidebar button move into
+        // the document's row when the split view collapses.
+        strip.fit(in: width - (sidebarVisible ? 232 : 422))
     }
 
     func show(formatting enabled: Bool, mode: Bool) {

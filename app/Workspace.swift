@@ -60,6 +60,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         view = WorkspaceView(frame: NSRect(origin: .zero, size: size))
         super.init()
         window.title = "Zirconia"
+        window.titleVisibility = .hidden
         window.tabbingIdentifier = "Zirconia"
         window.tab.title = "New Tab"
         window.isReleasedWhenClosed = false
@@ -163,12 +164,8 @@ final class Workspace: NSObject, NSWindowDelegate {
         updateHistoryButtons()
         view.back.run = { [weak self] in self?.navigate(back: true) }
         view.forward.run = { [weak self] in self?.navigate(back: false) }
-        view.star.run = { [weak self] in if let self { self.favorite(self.current) } }
+        view.header.sidebar.run = { [weak self] in self?.toggleSidebar() }
         view.mode.onChange = { [weak self] live in self?.setLive(live) }
-        view.header.populateMenu = { [weak self] menu in
-            guard let self else { return }
-            self.fileMenu(self.current.isEmpty ? nil : Entry(path: self.current), into: menu)
-        }
         view.toolbar.onLink = { [weak self] in self?.insertLink() }
         view.toolbar.widthButton.run = { [weak self] in self?.toggleWidth() }
         view.toolbar.displayWidth(editor.fullWidth)
@@ -283,7 +280,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                     next.root.lastPathComponent,
                     detail: "Choose a file in the sidebar or press ⌘P to find one.", icon: "folder", button: "New Note"
                 ) { [weak self] in self?.create() }
-                view.show(path: "", view: placeholder, fileKind: .other, favorite: false)
+                view.show(path: "", view: placeholder, fileKind: .other)
                 window.title = next.root.lastPathComponent + " — Zirconia"
                 window.tab.title = blank ? "New Tab" : next.root.lastPathComponent
                 window.tab.toolTip = next.root.path
@@ -392,11 +389,10 @@ final class Workspace: NSObject, NSWindowDelegate {
             guard let self, readGeneration == token && self.vault === vault else { return }
             timing.mark("Await note")
             let doc = item?.0
-            let favorite = nav.favorites.contains(path)
             pendingSelection = nil
             file = doc
             if let doc {
-                view.show(path: path, fileKind: kind, favorite: favorite)
+                view.show(path: path, fileKind: kind)
                 view.layoutSubtreeIfNeeded()
                 editor.load(doc.decoded.content, path: path, live: !prefersRaw, prepared: item?.1)
                 headingOnDisk = editor.model.title
@@ -421,7 +417,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                     self?.view.notice("Timestamp link copied")
                 }
                 preview = media
-                view.show(path: path, view: media, fileKind: kind, favorite: favorite)
+                view.show(path: path, view: media, fileKind: kind)
                 if let model = media.content as? ModelView { window.makeFirstResponder(model.canvas) }
                 if requestSource {
                     view.notice("This file is binary or has an unsupported encoding. Showing its preview.")
@@ -462,7 +458,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                                 "Couldn’t open this file", detail: error.localizedDescription,
                                 icon: "exclamationmark.triangle", button: "Try Again"
                             ) { [weak self] in self?.open(path, record: false) },
-                            fileKind: kind, favorite: self.nav.favorites.contains(path))
+                            fileKind: kind)
                         self.nav.revealPendingSelection()
                         self.show(error)
                     }
@@ -515,7 +511,6 @@ final class Workspace: NSObject, NSWindowDelegate {
                     window.tab.title = Entry(path: current).title
                     window.tab.toolTip = current
                     nav.select(current, reveal: false)
-                    view.setStar(nav.favorites.contains(current))
                 } else {
                     open(next.path, record: false, asSource: next.selection != nil, selection: next.selection)
                 }
