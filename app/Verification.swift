@@ -292,6 +292,11 @@ final class Verification {
                 return
             }
             self.check(table.isActive && table.row == 1 && table.col == 2, "Follow a table cell link")
+            self.editor.jump("table=1")
+            self.check(
+                !table.isActive && self.app.window.firstResponder === self.editor.text,
+                "A link to the whole table leaves every cell inactive")
+            self.editor.jump("table=1&cell=C2")
             self.check(
                 table.menuForSelection().item(withTitle: "Copy Cell Link") != nil
                     && table.menuForSelection().item(withTitle: "Copy Row Link") == nil,

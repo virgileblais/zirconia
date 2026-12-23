@@ -854,6 +854,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             return
         }
         if case .grid = anchor, live {
+            if case .grid(_, nil, nil) = anchor { window?.makeFirstResponder(text) }
             focus(NSRange(location: range.location, length: 0), edit: false)
             activeBlocks[range.location]?.jump(anchor)
             text.scrollRangeToVisible(projection.visibleRange(range))

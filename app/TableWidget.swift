@@ -32,7 +32,7 @@ private final class GridHeader: NSTableHeaderCell {
 
 private final class GridHeaderView: NSTableHeaderView {
     var menuForColumn: ((Int) -> NSMenu?)?
-    var editColumn: ((Int) -> Void)?
+    var selectColumn: ((Int, Bool) -> Void)?
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let i = column(at: convert(event.locationInWindow, from: nil))
@@ -41,11 +41,14 @@ private final class GridHeaderView: NSTableHeaderView {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let i = column(at: point)
-        if event.clickCount == 2 && i > 0 && headerRect(ofColumn: i).insetBy(dx: 4, dy: 0).contains(point) {
-            editColumn?(i - 1)
-        } else {
-            super.mouseDown(with: event)
+        if i > 0 && headerRect(ofColumn: i).insetBy(dx: 4, dy: 0).contains(point) {
+            // Finish a pending cell edit in its original column before
+            // AppKit begins tracking the drag and reorders its views.
+            let edit = event.clickCount == 2
+            selectColumn?(i - 1, edit)
+            if edit { return }
         }
+        super.mouseDown(with: event)
     }
 }
 
@@ -63,7 +66,7 @@ private final class GridTable: NSTableView {
         let row = row(at: p)
         let col = column(at: p)
         if col >= 0 && (row >= 0 || numberOfRows == 0) {
-            select?(max(0, row), col - 1, event.clickCount == 2)
+            select?(max(0, row), col - 1, col > 0 && event.clickCount == 2)
             // The gutter starts an AppKit row drag. Inside a data cell
             // the same gesture is reserved for the inline editor.
             if col == 0 && row >= 0 { super.mouseDown(with: event) }
@@ -149,7 +152,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
             self?.select(-1, c)
             return self?.menuForSelection()
         }
-        header.editColumn = { [weak self] c in self?.select(-1, c, edit: true) }
+        header.selectColumn = { [weak self] c, edit in self?.select(-1, c, edit: edit) }
         grid.headerView = header
         grid.rowHeight = 30
         grid.style = .plain
@@ -276,7 +279,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
 
     func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn) {
         guard let c = grid.tableColumns.firstIndex(of: tableColumn), c > 0 else { return }
-        select(-1, c - 1)
+        if selection != .column || col != c - 1 { select(-1, c - 1) }
     }
 
     func tableView(_ tableView: NSTableView, shouldReorderColumn columnIndex: Int, toColumn newColumnIndex: Int) -> Bool
@@ -531,7 +534,11 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
 
     override func jump(_ anchor: NoteAnchor) {
         guard case .grid(_, let r, let c) = anchor else { return }
-        if (r ?? 0) >= sheet.rows.count || (c ?? 0) >= sheet.headers.count {
+        guard r != nil || c != nil else {
+            deactivate()
+            return
+        }
+        guard r.map(sheet.rows.indices.contains) ?? true, c.map(sheet.headers.indices.contains) ?? true else {
             onNotice?("That cell is outside this table.")
             return
         }
