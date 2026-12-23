@@ -1,55 +1,29 @@
 import AppKit
 
-/// Native glass behind two independent buttons so content previews and text
-/// editors share the same control (and the same keyboard shortcut).
-final class ModePicker: Panel {
-    let glass = Glass(radius: 18)
-    private let lens = Crystal(fill: nil, radius: 15)
-    let live = ActionButton(title: "Live", tip: "Live (⇧⌘E)", size: 12)
-    let raw = ActionButton(title: "Raw", tip: "Raw (⇧⌘E)", size: 12)
+final class ModePicker: NSSegmentedControl {
     var onChange: ((Bool) -> Void)?
-    var selectedSegment = 0 {
-        didSet { if selectedSegment != oldValue { refresh() } }
-    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
-        glass.style = .clear
-        glass.addRim()
-        glass.content.radius = 18
-        glass.content.fill = NSColor.mutedInk.withAlphaComponent(0.10)
-        glass.content.stroke = NSColor.labelColor.withAlphaComponent(0.06)
-        glass.pin(to: self)
-        glass.content.add(lens, live, raw)
+        segmentCount = 2
+        trackingMode = .selectOne
+        segmentDistribution = .fillEqually
+        segmentStyle = .automatic
+        controlSize = .large
+        setLabel("Live", forSegment: 0)
+        setLabel("Raw", forSegment: 1)
+        selectedSegment = 0
         setAccessibilityLabel("Editor mode")
-        for (index, button) in [live, raw].enumerated() {
-            button.setAccessibilityRole(.radioButton)
-            button.alignment = .center
-            button.layer?.cornerRadius = 15
-            button.run = { [weak self] in self?.onChange?(index == 0) }
-        }
-        refresh()
+        toolTip = "Toggle Live/Raw (⇧⌘E)"
+        target = self
+        action = #selector(selectMode)
     }
     required init?(coder: NSCoder) { fatalError() }
-    private func refresh() {
-        for (index, button) in [live, raw].enumerated() {
-            let active = index == selectedSegment
-            button.setAccessibilityValue(active ? 1 : 0)
-            button.font = .systemFont(ofSize: 12, weight: active ? .semibold : .medium)
-            button.contentTintColor = active ? .ink : .mutedInk
-        }
-        needsLayout = true
-    }
-    override func layout() {
-        super.layout()
-        let w = (bounds.width - 6) / 2
-        live.place(3, 3, w, bounds.height - 6)
-        raw.place(3 + w, 3, w, bounds.height - 6)
-        lens.frame = selectedSegment == 0 ? live.frame : raw.frame
-    }
+    @objc private func selectMode() { onChange?(selectedSegment == 0) }
 }
 
 final class FormattingBar: Panel {
-    private let glass = Glass(radius: 20)
+    private let glass = Glass(radius: 20, interactive: true)
     private var buttons = [(NSView, CGFloat)]()
     private let style = ActionButton("chevron.down", title: "Text ", tip: "Paragraph style", size: 12, weight: .medium)
     let highlight = ActionButton("highlighter", tip: "Highlight yellow (⇧⌘H). Right-click for colors.", size: 14)
@@ -67,7 +41,6 @@ final class FormattingBar: Panel {
     override init(frame: NSRect) {
         super.init(frame: frame)
         addSubview(glass)
-        glass.addRim()
         func item(_ b: NSView, _ width: CGFloat = 32) {
             buttons.append((b, width))
             glass.content.addSubview(b)
@@ -236,7 +209,7 @@ final class WorkspaceView: Panel {
     let toolbar = FormattingBar()
     let find = FindBar()
     let page = Panel(fill: .page)
-    private let sidebarGlass = Glass(radius: 23, tint: NSColor.white.withAlphaComponent(0.035))
+    private let sidebarGlass = Glass(radius: 23)
     private let resizeBar = SidebarGrip()
     let back = ActionButton("chevron.left", tip: "Go back (⌘[)", size: 14, weight: .medium, color: .mutedInk)
     let forward = ActionButton("chevron.right", tip: "Go forward (⌘])", size: 14, weight: .medium, color: .mutedInk)
@@ -266,7 +239,6 @@ final class WorkspaceView: Panel {
         super.init(frame: frame)
         fill = .page
         editor.pin(to: page)
-        sidebarGlass.addRim()
         sidebar.pin(to: sidebarGlass.content)
         toolbar.editor = editor
         find.editor = editor

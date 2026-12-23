@@ -166,7 +166,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         column.minWidth = 80
         tree.addTableColumn(column)
         tree.outlineTableColumn = column
-        tree.style = .plain
+        tree.style = .sourceList
         tree.headerView = nil
         tree.backgroundColor = .clear
         tree.focusRingType = .none
@@ -246,8 +246,8 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         collapse.isHidden = active
         newFolder.isHidden = active
         let y = top + 25
-        scroll.place(8, y, w - 16, h - y - 51)
-        tree.tableColumns[0].width = max(40, scroll.contentSize.width)
+        scroll.place(0, y, w, h - y - 51)
+        tree.sizeLastColumnToFit()
         scroll.isHidden = active
         empty.place(12, y + 18, w - 24, 20)
         empty.isHidden = active || empty.stringValue.isEmpty
@@ -709,7 +709,6 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
         (item as? TreeNode)?.entry.directory == true
     }
-    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { SelectionRow() }
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? TreeNode else { return nil }
         let id = NSUserInterfaceItemIdentifier("file")

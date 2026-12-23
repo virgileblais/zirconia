@@ -198,8 +198,9 @@ final class Verification {
         check(performCommand("View", "Toggle Live/Raw"), "Route a menu command through the window responder chain")
         check(!editor.live && editor.text.string == initial, "Raw Markdown round trip")
         snapshot("raw")
-        app.view.mode.live.performClick(nil)
-        check(editor.live && app.view.mode.selectedSegment == 0, "Switch back to Live with the glass control")
+        app.view.mode.selectedSegment = 0
+        check(app.view.mode.sendAction(app.view.mode.action, to: app.view.mode.target), "Send the native mode action")
+        check(editor.live && app.view.mode.selectedSegment == 0, "Switch back to Live with the segmented control")
         let start = initial.ns.range(of: "A glass prism").location
         guard start != NSNotFound else {
             check(false, "Missing paragraph")
@@ -391,7 +392,8 @@ final class Verification {
                 }
                 canvas.home()
                 self.check(
-                    self.app.view.mode.live.title == "Live" && self.app.view.mode.raw.title == "Raw"
+                    self.app.view.mode.label(forSegment: 0) == "Live"
+                        && self.app.view.mode.label(forSegment: 1) == "Raw"
                         && !self.app.view.mode.isHidden, "Use Live and Raw in the model viewer")
             } else {
                 self.check(false, "Load Metal model")
@@ -1089,8 +1091,9 @@ final class Verification {
         check(
             !view.toolbar.isHidden && view.toolbar.frame.midY == view.mode.frame.midY
                 && view.toolbar.frame.maxX <= view.mode.frame.minX && view.toolbar.frame.minX >= view.forward.frame.maxX
-                && view.mode.glass.style == .clear && view.mode.live.title == "Live" && view.mode.raw.title == "Raw",
-            "Keep formatting and the glass Live/Raw control on one row")
+                && view.mode.trackingMode == .selectOne && view.mode.segmentStyle == .automatic
+                && view.mode.label(forSegment: 0) == "Live" && view.mode.label(forSegment: 1) == "Raw",
+            "Keep formatting and the system Live/Raw control on one row")
     }
     private func testTabs() {
         let old = editor.source
