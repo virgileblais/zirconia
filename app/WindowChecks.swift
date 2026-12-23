@@ -25,8 +25,8 @@ extension Verification {
         check(
             command.isEnabled && command.keyEquivalent == "n"
                 && command.keyEquivalentModifierMask == [.command, .option]
-                && fileMenu.item(withTitle: "New Note…")?.keyEquivalentModifierMask == .command
-                && fileMenu.item(withTitle: "New Folder…")?.keyEquivalentModifierMask == [.command, .shift],
+                && fileMenu.item(withTitle: "New Note")?.keyEquivalentModifierMask == .command
+                && fileMenu.item(withTitle: "New Folder")?.keyEquivalentModifierMask == [.command, .shift],
             "New Window has a distinct keyboard shortcut")
         guard NSApp.sendAction(action, to: command.target, from: command),
             app.manager.workspaces.count == 2, let second = app.manager.workspaces.last, second !== app

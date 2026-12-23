@@ -41,8 +41,8 @@ extension Workspace {
     func fileMenu(_ item: Entry?) -> NSMenu {
         let menu = NSMenu()
         let parent = item?.directory == true ? item!.path : item?.path.parentPath ?? ""
-        menu.entry("New Note…", "square.and.pencil") { [weak self] in self?.create(in: parent) }
-        menu.entry("New Folder…", "folder.badge.plus") { [weak self] in self?.create(folder: true, in: parent) }
+        menu.entry("New Note", "square.and.pencil") { [weak self] in self?.create(in: parent) }
+        menu.entry("New Folder", "folder.badge.plus") { [weak self] in self?.create(folder: true, in: parent) }
         guard let item, !item.path.isEmpty else { return menu }
         menu.separator()
         if !item.directory {
@@ -67,7 +67,7 @@ extension Workspace {
             }
         }
         menu.entry("Change Icon…", "paintpalette") { [weak self] in self?.customIcon(item) }
-        menu.entry("Rename…", "pencil") { [weak self] in self?.rename(item) }
+        menu.entry("Rename", "pencil") { [weak self] in self?.beginRename(item) }
         menu.entry("Move…", "folder") { [weak self] in self?.move(item) }
         menu.entry("Show in Finder", "arrow.up.right.square") { [weak self] in
             if let url = self?.vault?.url(item.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
@@ -127,7 +127,9 @@ extension Workspace {
     }
 
     private func valid(_ name: String) -> Bool {
-        if name.isEmpty || name.hasPrefix(".") || name.contains("/") || name.contains(":") || name.utf8.contains(0) {
+        if name.isEmpty || name.hasPrefix(".") || name.contains("/") || name.contains(":")
+            || name.rangeOfCharacter(from: .controlCharacters) != nil
+        {
             view.notice("Choose a visible file name without slashes or colons.")
             return false
         }
@@ -137,41 +139,50 @@ extension Workspace {
         guard let vault, flush() else { return }
         let directory = parent ?? nav.selectedFolder
         let parentURL = vault.url(directory)
-        var fileName = proposed ?? ""
-        if proposed == nil {
-            guard
-                let result = prompt(
-                    folder ? "New folder" : "New note",
-                    message: "Create in \(directory.isEmpty ? vault.root.lastPathComponent : directory)",
-                    fields: [PromptField("Name", hint: folder ? "Folder name" : "Untitled")], accept: "Create")
-            else { return }
-            fileName = result[0].trimmed
-        }
-        if fileName.isEmpty { fileName = folder ? "New folder" : "Untitled" }
-        guard valid(fileName) else { return }
-        if !folder && fileName.ext.isEmpty { fileName += ".md" }
-        let url = parentURL.appendingPathComponent(fileName)
-        guard let relative = vault.relative(url) else { return }
-        do {
-            if folder {
-                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
-            } else {
-                let content = FileKind(fileName) == .markdown ? "# \(fileName.ns.deletingPathExtension)\n\n" : ""
-                try Data(content.utf8).write(to: url, options: .withoutOverwriting)
+        let title = proposed?.trimmed
+        if let title, !valid(title) { return }
+        // Without-overwriting creation also covers another tab or a sync
+        // provider claiming the next untitled name between two attempts.
+        var number = 1
+        while true {
+            var name = title ?? "untitled-\(number)"
+            if !folder && name.ext.isEmpty { name += ".md" }
+            let url = parentURL.appendingPathComponent(name)
+            guard let path = vault.relative(url), path.parentPath == directory else { return }
+            do {
+                if folder {
+                    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+                } else {
+                    let content =
+                        title != nil && FileKind(name) == .markdown ? "# \(name.ns.deletingPathExtension)\n\n" : ""
+                    try Data(content.utf8).write(to: url, options: .withoutOverwriting)
+                }
+                session?.events([path])
+                if !folder { open(path, placeCaretAtEnd: title != nil) }
+                if title == nil { beginRename(Entry(path: path, directory: folder)) }
+                return
+            } catch CocoaError.fileWriteFileExists where title == nil {
+                number += 1
+            } catch {
+                show(error)
+                return
             }
-            session?.events([relative])
-            if !folder { open(relative, placeCaretAtEnd: true) } else { view.notice("Folder created") }
-        } catch { show(error) }
+        }
     }
 
-    private func rename(_ item: Entry) {
-        guard
-            let result = prompt(
-                "Rename", message: "Existing links keep their original targets.",
-                fields: [PromptField("Name", item.name)], accept: "Rename"),
-            valid(result[0].trimmed)
-        else { return }
-        let path = item.path.parentPath.ns.appendingPathComponent(result[0].trimmed)
+    func beginRename(_ item: Entry) {
+        if !view.sidebarVisible { toggleSidebar() }
+        view.layoutSubtreeIfNeeded()
+        nav.beginRename(item)
+    }
+
+    func rename(_ item: Entry, to name: String) {
+        var name = name.trimmed
+        guard valid(name) else { return }
+        if !item.directory && name.ext.isEmpty && !item.name.ext.isEmpty {
+            name += "." + item.name.ns.pathExtension
+        }
+        let path = item.path.parentPath.ns.appendingPathComponent(name)
         relocate(item, to: path)
     }
 

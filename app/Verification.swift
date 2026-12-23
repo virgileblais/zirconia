@@ -67,7 +67,13 @@ final class Verification {
         app.didLoad = { [weak self] in
             guard let self else { return }
             self.app.didLoad = nil
-            self.after(0.9) { self.initial() }
+            self.after(0.9) {
+                if CommandLine.arguments.contains("--tree") {
+                    self.testTreeEdits { self.finish() }
+                } else {
+                    self.initial()
+                }
+            }
         }
         app.start()
         check(
@@ -90,7 +96,7 @@ final class Verification {
             finish()
         }
     }
-    private func snapshot(_ name: String) {
+    func snapshot(_ name: String) {
         app.view.layoutSubtreeIfNeeded()
         app.window.displayIfNeeded()
         let area = app.view.bounds
@@ -741,7 +747,7 @@ final class Verification {
                     self.check(
                         self.editor.source == content && !self.app.edited,
                         "Resolving an embed leaves the note unchanged")
-                    self.testNewNote()
+                    self.testTreeEdits { self.testNewNote() }
                 }
             }
         }

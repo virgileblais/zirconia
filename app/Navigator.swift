@@ -65,6 +65,13 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private var current = ""
     private var expand = Set<String>()
     private var revealing = false
+    private var renameTarget: Entry?
+    private var renameRequests = Set<String>()
+    private(set) var nameField: NSTextField?
+    private var deferredReloads = Set<String>()
+    private var cancelled = false
+    var isRenaming: Bool { renameTarget != nil }
+    var onRename: ((Entry, String) -> Void)?
     var openItem: ((String) -> Void)?
     var openTab: ((String) -> Void)?
     var context: ((Entry?) -> NSMenu?)?
@@ -140,8 +147,13 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         tree.openTab = { [weak self] in self?.openTab?($0) }
         tree.setAccessibilityLabel("Files")
         tree.onKey = { [weak self] code in
+            guard let self else { return false }
+            if code == 120, let item = self.tree.item(atRow: self.tree.selectedRow) as? TreeNode {
+                self.beginRename(item.entry)
+                return true
+            }
             guard code == 36 || code == 76 else { return false }
-            self?.pick()
+            self.pick()
             return true
         }
         scroll.documentView = tree
@@ -222,6 +234,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     }
 
     func use(_ vault: Vault, expanded: [String]) {
+        cancelRename()
         self.vault = vault
         results.discard()
         folder.stringValue = vault.root.lastPathComponent
@@ -291,6 +304,10 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     }
     private func request(_ node: TreeNode) {
         guard let vault else { return }
+        if nameField != nil {
+            deferredReloads.insert(node.entry.path)
+            return
+        }
         if node.loading {
             node.invalidated = true
             return
@@ -315,6 +332,10 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
             DispatchQueue.main.async {
                 guard let self, let node, self.vault === vault else { return }
                 node.loading = false
+                if self.nameField != nil {
+                    self.deferredReloads.insert(path)
+                    return
+                }
                 switch loaded {
                 case .success((let items, let index, let folders)):
                     let timing = PerformanceTrace()
@@ -330,9 +351,15 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                     for child in folders where self.expand.contains(child.entry.path) {
                         self.tree.expandItem(child)
                     }
-                    if !self.current.isEmpty { self.selectCurrent(scroll: self.revealing) }
+                    if self.isRenaming {
+                        self.revealNameField()
+                    } else if !self.current.isEmpty {
+                        self.selectCurrent(scroll: self.revealing)
+                    }
                     timing.mark("Reveal current file")
-                case .failure(let e): self.empty.stringValue = e.localizedDescription
+                case .failure(let e):
+                    self.empty.stringValue = e.localizedDescription
+                    if self.renameTarget?.path.parentPath == path { self.cancelRename() }
                 }
                 self.needsLayout = true
                 if node.invalidated {
@@ -344,6 +371,10 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     }
 
     func select(_ path: String, reveal: Bool = true) {
+        if reveal && isRenaming && path != renameTarget?.path {
+            if nameField != nil { window?.makeFirstResponder(tree) }
+            renameTarget = nil
+        }
         let old = current
         current = path
         if old != path {
@@ -363,6 +394,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         selectCurrent(scroll: reveal)
     }
     private func selectCurrent(scroll: Bool) {
+        guard !isRenaming else { return }
         var node = root
         var component = ""
         for name in current.split(separator: "/") {
@@ -380,6 +412,94 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
             tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             if scroll { tree.scrollRowToVisible(row) }
             revealing = false
+        }
+    }
+
+    // Request only the missing ancestors. A just-created item may still be
+    // absent from the listing, or inside a folder that has never been opened.
+    func beginRename(_ item: Entry) {
+        guard !item.path.isEmpty else { return }
+        if nameField != nil { window?.makeFirstResponder(tree) }
+        endSearch(restoreFocus: false)
+        layoutSubtreeIfNeeded()
+        renameTarget = item
+        renameRequests.removeAll()
+        revealNameField()
+    }
+
+    private func revealNameField() {
+        guard let item = renameTarget, nameField == nil else { return }
+        var parent = root
+        var path = ""
+        for part in item.path.split(separator: "/") {
+            path = path.isEmpty ? String(part) : path + "/" + part
+            guard let node = parent.lookup[path] else {
+                if let vault, FileManager.default.fileExists(atPath: vault.url(item.path).path) {
+                    if parent.loading { return }
+                    // The index intentionally omits hidden and dependency folders.
+                    // Never keep listing the same parent for an invisible item.
+                    if renameRequests.insert(parent.entry.path).inserted {
+                        request(parent)
+                    } else {
+                        renameTarget = nil
+                    }
+                } else {
+                    renameTarget = nil
+                }
+                return
+            }
+            if node.entry.directory && path != item.path { tree.expandItem(node) }
+            parent = node
+        }
+        let row = tree.row(forItem: parent)
+        guard row >= 0 else {
+            renameTarget = nil
+            return
+        }
+        tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        tree.scrollRowToVisible(row)
+        tree.layoutSubtreeIfNeeded()
+        guard let cell = tree.view(atColumn: 0, row: row, makeIfNecessary: true) as? FileRow else {
+            renameTarget = nil
+            return
+        }
+        cell.layoutSubtreeIfNeeded()
+        let field = NSTextField(string: item.name)
+        field.setAccessibilityLabel(item.directory ? "Folder name" : "File name")
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.font = .systemFont(ofSize: 13)
+        field.delegate = self
+        field.autoresizingMask = [.width]
+        cell.name.isHidden = true
+        cell.addSubview(field)
+        let x = cell.name.frame.minX - 3
+        field.place(x, 3, cell.bounds.width - x - 2, 24)
+        nameField = field
+        cancelled = false
+        field.selectText(nil)
+        let stem = item.directory ? item.name : item.name.ns.deletingPathExtension
+        field.currentEditor()?.selectedRange = NSRange(location: 0, length: stem.units)
+    }
+
+    func cancelRename() {
+        cancelled = true
+        if nameField != nil { window?.makeFirstResponder(tree) }
+        renameTarget = nil
+    }
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard let field = nameField, notification.object as? NSTextField === field, let item = renameTarget else {
+            return
+        }
+        nameField = nil
+        renameTarget = nil
+        (field.superview as? FileRow)?.name.isHidden = false
+        field.removeFromSuperview()
+        let pending = deferredReloads
+        deferredReloads.removeAll()
+        if !cancelled && field.stringValue != item.name { onRename?(item, field.stringValue) }
+        for path in pending {
+            if let node = find(path) { request(node) }
         }
     }
 
@@ -443,10 +563,20 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         if !q.isEmpty, let vault { results.search(q, vault: vault, names: false) } else { results.discard() }
     }
     func controlTextDidChange(_ obj: Notification) {
+        guard obj.object as? NSTextField === search else { return }
         refreshSearch()
         needsLayout = true
     }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        if control === nameField {
+            let cancel = command == #selector(NSResponder.cancelOperation(_:))
+            guard cancel || command == #selector(NSResponder.insertNewline(_:)) else { return false }
+            let returnToNote = renameTarget?.path == current
+            cancelled = cancel
+            window?.makeFirstResponder(tree)
+            if returnToNote { onSearchEnd?() }
+            return true
+        }
         switch command {
         case #selector(NSResponder.cancelOperation(_:)): endSearch(restoreFocus: true)
         case #selector(NSResponder.moveDown(_:)): results.select(1)

@@ -51,8 +51,8 @@ extension Workspace {
         let hasSelection = { (w: Workspace) in !w.current.isEmpty }
         let file = root.branch("File")
         file.command("New Tab", "plus", key: "t", when: hasVault) { $0.window.newWindowForTab(nil) }
-        file.command("New Note…", "square.and.pencil", key: "n", when: hasVault) { $0.create() }
-        file.command("New Folder…", "folder.badge.plus", key: "n", flags: [.command, .shift], when: hasVault) {
+        file.command("New Note", "square.and.pencil", key: "n", when: hasVault) { $0.create() }
+        file.command("New Folder", "folder.badge.plus", key: "n", flags: [.command, .shift], when: hasVault) {
             $0.create(folder: true)
         }
         let newWindow = file.addItem(
@@ -64,6 +64,7 @@ extension Workspace {
         file.command("Open File…", "doc", key: "o", flags: [.command, .shift]) { $0.chooseFile() }
         file.command("Quick Open…", "magnifyingglass", key: "p", when: hasVault) { $0.quickOpen() }
         file.separator()
+        file.command("Rename", "pencil", key: "r", when: hasSelection) { $0.beginRename(Entry(path: $0.current)) }
         file.command("Toggle Favorite", "star", key: "d", when: hasSelection) { $0.favorite($0.current) }
         file.separator()
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")

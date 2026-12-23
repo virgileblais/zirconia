@@ -142,6 +142,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         nav.openTab = { [weak self] path in
             if let self { self.manager.newTab(from: self, path: path) }
         }
+        nav.onRename = { [weak self] item, name in self?.rename(item, to: name) }
         nav.onSearchEnd = { [weak self] in if let self { self.window.makeFirstResponder(self.editor.text) } }
         nav.newNote.run = { [weak self] in self?.create() }
         nav.newFolder.run = { [weak self] in self?.create(folder: true) }
@@ -393,7 +394,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                     if let range = selection ?? savedOffsets[path].map({ NSRange(location: $0, length: 0) }) {
                         editor.focus(range, edit: false)
                     }
-                    window.makeFirstResponder(editor.text)
+                    if !nav.isRenaming { window.makeFirstResponder(editor.text) }
                 }
             } else {
                 // Release the previous note's players, delegates and undo stack.
