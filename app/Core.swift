@@ -223,6 +223,14 @@ final class Vault: @unchecked Sendable {
         guard path.hasPrefix(prefix) else { return nil }
         return String(path.dropFirst(prefix.count))
     }
+    /// For a case-only rename on APFS the destination still resolves to
+    /// the existing spelling. Allow only that same file in its original parent.
+    func validDestination(_ path: String, from source: String) -> Bool {
+        guard let resolved = relative(url(path)) else { return false }
+        return resolved == path
+            || (resolved == source && source.parentPath == path.parentPath
+                && source.caseInsensitiveCompare(path) == .orderedSame)
+    }
     func entries(in directory: String, order: FileOrder = FileOrder()) throws -> [Entry] {
         let options = String(decoding: try JSONEncoder().encode(order), as: UTF8.self)
         return try core("list", directory, options, vault: handle)

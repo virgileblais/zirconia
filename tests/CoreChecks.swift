@@ -137,6 +137,21 @@ import Foundation
             try executable.save("revision")
             throw AppError("Recreated a deleted file without consent")
         } catch StorageIssue.missing {}
+        let lowercase = v.url("naming test.md")
+        let uppercase = v.url("Naming Test.md")
+        try Data("hello".utf8).write(to: lowercase)
+        try v.refresh(["naming test.md"])
+        guard v.validDestination("Naming Test.md", from: "naming test.md") else {
+            throw AppError("Case-only move rejected before coordination")
+        }
+        try coordinatedMove(from: lowercase, to: uppercase, matching: try OpenFile(url: lowercase))
+        let items = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        guard items.contains("Naming Test.md"), !items.contains("naming test.md") else {
+            throw AppError("Case-only move left the old name on disk")
+        }
+        try v.refresh(["naming test.md", "Naming Test.md"])
+        let foundNames = try v.search("naming", names: true).map(\.path)
+        guard foundNames == ["Naming Test.md"] else { throw AppError("Quick Open after changing case: \(foundNames)") }
         try testFolderReplacement(v)
         print("Core checks passed: Rust bridge, live offsets, links, folds, tables, saves and conflicts")
     }

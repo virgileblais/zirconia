@@ -757,8 +757,14 @@ impl Vault {
             if self.cancel.load(Ordering::Acquire) {
                 break;
             }
-            match self.absolute(path) {
-                Ok(p) if p.is_file() && self.root.join(path) == p => {
+            // A case-insensitive volume may still open the old spelling
+            // after a move. Keep only the canonical directory entry, just
+            // as a full walk does. Never index a symlink via an alias.
+            let requested = self.root.join(path);
+            let resolved = self.absolute(path);
+            let alias = resolved.as_ref().is_ok_and(|p| p != &requested);
+            match resolved {
+                Ok(p) if p.is_file() && !alias => {
                     let info = stamp(&p.metadata()?);
                     let unchanged = c.query_row("SELECT 1 FROM files WHERE path=? AND changed=? AND size=? AND offline=?",
                         params![path,info.changed,info.size,info.offline], |_|Ok(())).optional()?.is_some();
@@ -774,7 +780,7 @@ impl Vault {
                     }
                 }
                 Ok(p) if p.is_dir() => full_scan = true,
-                Err(_) if !self.root.join(path).try_exists()? => {
+                _ if alias || !requested.try_exists()? => {
                     let tx = c.transaction()?;
                     let id: Option<i64> = tx
                         .query_row("SELECT id FROM files WHERE path=?", [path], |r| r.get(0))

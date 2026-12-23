@@ -166,6 +166,13 @@ extension Verification {
                 "Finish a pending title move before leaving a note")
             editor.undo.undo()
             self.check(self.app.flush() && self.app.current == name, "Undo the heading and filename together")
+            editor.replace(editor.source.ns.range(of: "Prism"), with: "PRISM")
+            self.check(
+                self.app.flush() && self.app.current == "PRISM - fire.md"
+                    && self.app.file?.url.lastPathComponent == "PRISM - fire.md",
+                "Retarget the active editor after a capitalization-only H1 edit")
+            editor.undo.undo()
+            self.check(self.app.flush() && self.app.current == name, "Undo a case-only file move")
             let long = String(repeating: "💎", count: 200)
             self.check(
                 (Markdown.filename(for: long, extension: "md")?.utf8.count ?? 0) == 255

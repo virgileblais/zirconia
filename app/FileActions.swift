@@ -230,7 +230,7 @@ extension Workspace {
     @discardableResult func relocate(_ item: Entry, to path: String, matching expected: OpenFile? = nil) -> Bool {
         guard let vault, !item.path.isEmpty, path != item.path else { return false }
         guard !item.contains(path.parentPath), vault.relative(vault.url(item.path)) == item.path,
-            vault.relative(vault.url(path)) == path
+            vault.validDestination(path, from: item.path)
         else {
             view.notice("Invalid destination")
             return false
