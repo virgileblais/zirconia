@@ -1,6 +1,8 @@
 //! Pipe tables stay readable in any Markdown editor. Rules live in adjacent
 //! HTML comments so they travel with the file even without a Zirconia index.
-use crate::formula::{Axis, Change, adjusted, column_name, column_number, evaluate, shifted};
+use crate::formula::{
+    Axis, Change, Movement, adjusted, column_name, column_number, evaluate, shifted,
+};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
@@ -10,6 +12,7 @@ pub struct Edit {
     pub action: String,
     pub row: usize,
     pub col: usize,
+    pub target: Option<usize>,
     pub value: String,
     pub op: String,
     pub color: String,
@@ -125,6 +128,11 @@ fn adjust_formulas(rows: &mut [Vec<String>], axis: Axis, change: Change) {
     }
 }
 
+fn move_item<T>(items: &mut Vec<T>, movement: Movement) {
+    let item = items.remove(movement.from);
+    items.insert(movement.to, item);
+}
+
 fn fill_value(previous: Option<&String>, source: &str) -> impl Fn(usize, Axis) -> String + use<> {
     let series = previous.and_then(|cell| {
         let first = cell.parse::<f64>().ok()?;
@@ -189,6 +197,7 @@ pub fn run(raw: &str, edit: Edit) -> Result<Sheet, String> {
         action,
         row,
         col,
+        target,
         value,
         op,
         color,
@@ -203,6 +212,30 @@ pub fn run(raw: &str, edit: Edit) -> Result<Sheet, String> {
         "" | "view" => (),
         "set" => rows.get_mut(row).ok_or("Invalid cell")?[col] = value,
         "header" => headers[col] = value,
+        "moveRow" => {
+            let to = target.ok_or("Missing destination row")?;
+            if row >= rows.len() || to >= rows.len() {
+                return Err("Row is out of bounds".into());
+            }
+            let movement = Movement { from: row, to };
+            move_item(&mut rows, movement);
+            adjust_formulas(&mut rows, Axis::Row, Change::Move(movement));
+        }
+        "moveColumn" => {
+            let to = target
+                .filter(|i| *i < width)
+                .ok_or("Invalid destination column")?;
+            let movement = Movement { from: col, to };
+            move_item(&mut headers, movement);
+            move_item(&mut alignment, movement);
+            for cells in &mut rows {
+                move_item(cells, movement);
+            }
+            for rule in &mut rules {
+                rule.col = movement.index(rule.col);
+            }
+            adjust_formulas(&mut rows, Axis::Column, Change::Move(movement));
+        }
         "sort" => {
             let values = evaluate(&rows);
             let mut indices = (0..rows.len()).collect::<Vec<_>>();
@@ -388,6 +421,44 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn reordering_tracks_cells_and_column_attributes() {
+        let raw = "| Name | Price | Twice | Total |\n| :--- | ---: | --- | :---: |\n| a | 5 | =B1*2 | =SUM(B1:B2) |\n| b | 9 | =$B$2*2 | =SUM(B1:B3) |\n| c | 7 | =B3*2 | =C1+C2 |\n<!-- zirconia:format B > 6 teal -->";
+        let reorder = |text: &str, action: &str, from, to| {
+            run(
+                text,
+                Edit {
+                    action: action.into(),
+                    row: from,
+                    col: if action == "moveColumn" { from } else { 0 },
+                    target: Some(to),
+                    ..Default::default()
+                },
+            )
+        };
+        let moved = reorder(raw, "moveRow", 0, 2).unwrap();
+        assert_eq!(moved.values[0], ["b", "9", "18", "21"]);
+        assert_eq!(moved.rows[0][2], "=$B$1*2");
+        assert_eq!(moved.rows[1][3], "=C3+C1");
+        assert_eq!(moved.values[2][3], "14");
+        assert_eq!(moved.rows[2][3], "=SUM(B1:B1,B3:B3)");
+        let moved = reorder(&moved.source, "moveColumn", 1, 3).unwrap();
+        assert_eq!(moved.headers, ["Name", "Twice", "Total", "Price"]);
+        assert_eq!(moved.alignment, [":---", "---", ":---:", "---:"]);
+        assert_eq!(moved.rows[0][1], "=$D$1*2");
+        assert_eq!(moved.values[1], ["c", "14", "28", "7"]);
+        assert_eq!(moved.colors[1][3], "teal");
+        assert!(moved.source.contains("format D > 6 teal"));
+        let back = reorder(&moved.source, "moveColumn", 3, 1).unwrap();
+        assert_eq!(back.values[0], ["b", "9", "18", "21"]);
+        assert_eq!(
+            reorder(&back.source, "moveRow", 2, 0).unwrap().values,
+            run(raw, Edit::default()).unwrap().values
+        );
+        assert!(reorder(raw, "moveRow", 3, 0).is_err());
+        assert!(reorder(raw, "moveColumn", 0, 4).is_err());
     }
 
     #[test]
