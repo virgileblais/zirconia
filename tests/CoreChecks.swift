@@ -115,6 +115,15 @@ import Foundation
         precondition(NoteAnchor("text=one").locate(in: original, model: d) == original.ns.range(of: "One"))
         let sheet = try Sheet.read("| Rate | Days | Cost |\n|---|---|---|\n| 50 | 2 | =A1*B1 |")
         precondition(sheet.values[0][2] == "100")
+        for source in 1...3 {
+            precondition(sheet.allowsColumnDrag(from: source, to: -1))
+            for target in 1...3 { precondition(sheet.allowsColumnDrag(from: source, to: target)) }
+            for target in [-2, 0, 4] { precondition(!sheet.allowsColumnDrag(from: source, to: target)) }
+        }
+        for source in [-1, 0, 4] {
+            precondition(!sheet.allowsColumnDrag(from: source, to: -1))
+            precondition(!sheet.allowsColumnDrag(from: source, to: 2))
+        }
         let appended = try sheet.advance(.tab, row: 0, col: 2)
         precondition(appended.row == 1 && appended.col == 0 && appended.sheet.rows.count == 2)
         let previous = try appended.sheet.advance(.backtab, row: 1, col: 0, value: "8")

@@ -281,7 +281,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
 
     func tableView(_ tableView: NSTableView, shouldReorderColumn columnIndex: Int, toColumn newColumnIndex: Int) -> Bool
     {
-        columnIndex > 0 && newColumnIndex > 0
+        sheet.allowsColumnDrag(from: columnIndex, to: newColumnIndex)
     }
 
     func tableView(_ tableView: NSTableView, didDrag tableColumn: NSTableColumn) {

@@ -5,6 +5,13 @@ enum TableAdvance {
 }
 
 extension Sheet {
+    // AppKit asks about -1 before it starts a drag. The first real column
+    // is 1 because column 0 is the fixed row-number gutter.
+    func allowsColumnDrag(from source: Int, to destination: Int) -> Bool {
+        let dataColumns = 1..<(headers.count + 1)
+        return dataColumns.contains(source) && (destination == -1 || dataColumns.contains(destination))
+    }
+
     // NSTableView proposes a gap before removal. The sheet expects the
     // moved row's index in the final Markdown order.
     func rowDestination(from source: Int, above gap: Int) -> Int? {
