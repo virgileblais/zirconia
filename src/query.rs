@@ -2,7 +2,7 @@
 //! taken from a note. Every user value crosses SQLite as a bound parameter.
 use crate::vault::{Entry, Result};
 use rusqlite::{Connection, params_from_iter};
-use std::{collections::VecDeque, fmt::Write};
+use std::collections::VecDeque;
 
 pub fn has_operators(q: &str) -> bool {
     q.contains(['"', '“', '”'])
@@ -116,6 +116,57 @@ fn date(s: &str) -> Result<String> {
     Ok(format!("{year:04}-{month:02}-{day:02}"))
 }
 
+// Keep expressions in FTS5 whenever possible. A single MATCH can handle
+// conjunction, prefix matching, disjunction, phrases, and binary NOT. Only
+// mixed disjunctions and stand-alone negatives need row-id set operations.
+#[derive(Default)]
+struct Condition {
+    required: Vec<String>,
+    excluded: Vec<String>,
+    checks: Vec<String>,
+    filters: Vec<String>,
+}
+impl Condition {
+    fn filter(sql: String) -> Self {
+        Self {
+            filters: vec![sql],
+            ..Self::default()
+        }
+    }
+    fn matches(pattern: String) -> Self {
+        Self {
+            required: vec![pattern],
+            ..Self::default()
+        }
+    }
+    fn and(&mut self, other: Self) {
+        self.required.extend(other.required);
+        self.excluded.extend(other.excluded);
+        self.checks.extend(other.checks);
+        self.filters.extend(other.filters);
+    }
+    fn pattern(&self) -> Option<String> {
+        if self.required.is_empty() {
+            return None;
+        }
+        let include = self.required.join(" AND ");
+        if self.excluded.is_empty() {
+            return Some(format!("({include})"));
+        }
+        Some(format!(
+            "(({include}) NOT ({}))",
+            self.excluded.join(" OR ")
+        ))
+    }
+    fn bare(&self) -> Option<String> {
+        if self.checks.is_empty() && self.filters.is_empty() {
+            self.pattern()
+        } else {
+            None
+        }
+    }
+}
+
 struct Query {
     tokens: VecDeque<Token>,
     values: Vec<String>,
@@ -126,50 +177,82 @@ impl Query {
         self.values.push(s);
         format!("?{}", self.values.len())
     }
-    fn expression(&mut self, negated: bool) -> Result<String> {
-        let mut sql = self.conjunction(negated)?;
+    fn membership(&mut self, mut parts: Condition) -> String {
+        if let Some(pattern) = parts.pattern() {
+            let pattern = self.bind(pattern);
+            let checks = parts.checks.concat();
+            parts.filters.push(format!(
+                "f.id IN (SELECT rowid FROM search WHERE search MATCH {pattern}{checks})"
+            ));
+        } else if !parts.excluded.is_empty() {
+            let pattern = self.bind(parts.excluded.join(" OR "));
+            parts.filters.push(format!(
+                "f.id NOT IN (SELECT rowid FROM search WHERE search MATCH {pattern})"
+            ));
+        }
+        format!("({})", parts.filters.join(" AND "))
+    }
+    fn expression(&mut self, negated: bool) -> Result<Condition> {
+        let mut result = self.conjunction(negated)?;
         while self.tokens.front() == Some(&Token::Or) {
             self.tokens.pop_front();
             let rhs = self.conjunction(negated)?;
-            write!(sql, " OR {rhs}")?;
+            result = match (result.bare(), rhs.bare()) {
+                (Some(a), Some(b)) => Condition::matches(format!("({a} OR {b})")),
+                _ => Condition::filter(format!(
+                    "({} OR {})",
+                    self.membership(result),
+                    self.membership(rhs)
+                )),
+            }
         }
-        Ok(format!("({sql})"))
+        Ok(result)
     }
-    fn conjunction(&mut self, negated: bool) -> Result<String> {
-        let mut sql = self.unary(negated)?;
+    fn conjunction(&mut self, negated: bool) -> Result<Condition> {
+        let mut result = self.unary(negated)?;
         while !matches!(self.tokens.front(), None | Some(Token::Or | Token::Close)) {
             if self.tokens.front() == Some(&Token::And) {
                 self.tokens.pop_front();
             }
-            let rhs = self.unary(negated)?;
-            write!(sql, " AND {rhs}")?;
+            result.and(self.unary(negated)?);
         }
-        Ok(sql)
+        Ok(result)
     }
-    fn unary(&mut self, negated: bool) -> Result<String> {
+    fn unary(&mut self, negated: bool) -> Result<Condition> {
         match self.tokens.pop_front() {
-            Some(Token::Not) => Ok(format!("NOT ({})", self.unary(!negated)?)),
+            Some(Token::Not) => {
+                let inner = self.unary(!negated)?;
+                if let Some(pattern) = inner.bare() {
+                    return Ok(Condition {
+                        excluded: vec![pattern],
+                        ..Condition::default()
+                    });
+                }
+                Ok(Condition::filter(format!("NOT {}", self.membership(inner))))
+            }
             Some(Token::Open) => {
-                let sql = self.expression(negated)?;
+                let result = self.expression(negated)?;
                 if self.tokens.pop_front() != Some(Token::Close) {
                     return Err("Close the search group.".into());
                 }
-                Ok(sql)
+                Ok(result)
             }
             Some(Token::Phrase(s)) => self.text(s, true, negated),
             Some(Token::Word(s)) => {
                 let lower = s.to_lowercase();
                 if let Some(d) = lower.strip_prefix("before:") {
                     let dt = self.bind(date(d)?);
-                    return Ok(format!("f.changed < unixepoch({dt}, 'utc') * 1000000000"));
+                    return Ok(Condition::filter(format!(
+                        "f.changed < unixepoch({dt}, 'utc') * 1000000000"
+                    )));
                 }
                 if let Some(d) = lower.strip_prefix("after:") {
                     // Add a calendar day before converting local midnight to
                     // UTC. A day with a time change is not always 24 hours.
                     let dt = self.bind(date(d)?);
-                    return Ok(format!(
+                    return Ok(Condition::filter(format!(
                         "f.changed >= unixepoch({dt}, '+1 day', 'utc') * 1000000000"
-                    ));
+                    )));
                 }
                 if let Some(tag) = lower
                     .strip_prefix("tag:")
@@ -177,16 +260,16 @@ impl Query {
                     && !tag.is_empty()
                 {
                     let value = self.bind(tag.trim_start_matches('#').to_owned());
-                    return Ok(format!(
+                    return Ok(Condition::filter(format!(
                         "f.id IN (SELECT source FROM properties WHERE key='' AND value={value})"
-                    ));
+                    )));
                 }
                 self.text(s, false, negated)
             }
             _ => Err("Expected a word, phrase or filter.".into()),
         }
     }
-    fn text(&mut self, value: String, exact: bool, negated: bool) -> Result<String> {
+    fn text(&mut self, value: String, exact: bool, negated: bool) -> Result<Condition> {
         let terms: Vec<_> = value
             .split(|c: char| !c.is_alphanumeric())
             .filter(|t| !t.is_empty())
@@ -196,9 +279,9 @@ impl Query {
         }
         if terms.is_empty() {
             let literal = self.bind(value);
-            return Ok(format!(
+            return Ok(Condition::filter(format!(
                 "(instr(f.path,{literal})>0 OR f.id IN (SELECT rowid FROM search WHERE instr(body,{literal})>0))"
-            ));
+            )));
         }
         let pattern = if exact {
             format!("\"{}\"", value.replace('"', "\"\""))
@@ -210,20 +293,14 @@ impl Query {
                 .join(" AND ")
         };
         if !negated {
-            self.highlights.push(format!("({pattern})"));
+            self.highlights.push(value.clone());
         }
-        let fts = self.bind(pattern);
-        // Quoted ASCII punctuation and whitespace are significant even where
-        // unicode61 splits two different strings into the same token sequence.
-        let literal_check = if exact && value.is_ascii() {
+        let mut condition = Condition::matches(format!("({pattern})"));
+        if exact && value.is_ascii() {
             let literal = self.bind(value.to_lowercase());
-            format!(" AND (instr(lower(path),{literal})>0 OR instr(lower(body),{literal})>0)")
-        } else {
-            String::new()
-        };
-        Ok(format!(
-            "f.id IN (SELECT rowid FROM search WHERE search MATCH {fts}{literal_check})"
-        ))
+            condition.checks.push(format!(" AND (instr(lower(search.path),{literal})>0 OR instr(lower(search.body),{literal})>0)"));
+        }
+        Ok(condition)
     }
 }
 
@@ -237,19 +314,31 @@ pub fn search(c: &Connection, input: &str, limit: usize) -> Result<Vec<Entry>> {
     if !query.tokens.is_empty() {
         return Err("Unexpected closing parenthesis.".into());
     }
-    let preview = if query.highlights.is_empty() {
-        "''".to_owned()
-    } else {
-        let pattern = query.bind(query.highlights.join(" OR "));
+    let sql = if let Some(pattern) = filter.pattern() {
+        let argument = query.bind(pattern);
+        let mut checks = filter.checks.concat();
+        for item in filter.filters {
+            checks.push_str(" AND ");
+            checks.push_str(&item);
+        }
+        // CROSS JOIN fixes the loop order. Read hits from one FTS cursor,
+        // testing each hit's metadata until the requested page is full.
         format!(
-            "coalesce((SELECT snippet(search,1,char(1),char(2),' … ',18) FROM search
-                WHERE rowid=f.id AND search MATCH {pattern}), '')"
+            "SELECT f.path,snippet(search,1,char(1),char(2),' … ',18)
+            FROM search CROSS JOIN files f ON f.id=search.rowid
+            WHERE search MATCH {argument}{checks} LIMIT {limit}"
+        )
+    } else {
+        let predicate = query.membership(filter);
+        let body = if query.highlights.is_empty() {
+            "''"
+        } else {
+            "coalesce((SELECT substr(body,1,256) FROM search WHERE rowid=f.id),'')"
+        };
+        format!(
+            "SELECT f.path,{body} FROM files f WHERE {predicate} ORDER BY f.changed DESC,f.path LIMIT {limit}"
         )
     };
-    let sql = format!(
-        "SELECT f.path, {preview} FROM files f WHERE {filter}
-        ORDER BY f.changed DESC, f.path LIMIT {limit}"
-    );
     let mut stmt = c.prepare(&sql)?;
     let entries = stmt.query_map(params_from_iter(&query.values), |row| {
         let marked: String = row.get(1)?;
@@ -257,6 +346,13 @@ pub fn search(c: &Connection, input: &str, limit: usize) -> Result<Vec<Entry>> {
             .split_once('\u{1}')
             .and_then(|(_, s)| s.split_once('\u{2}'))
             .map(|(s, _)| s.to_owned())
+            .or_else(|| {
+                query
+                    .highlights
+                    .iter()
+                    .find(|word| marked.to_lowercase().contains(&word.to_lowercase()))
+                    .cloned()
+            })
             .unwrap_or_default();
         Ok(Entry {
             path: row.get(0)?,
