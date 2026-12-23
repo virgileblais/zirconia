@@ -70,6 +70,7 @@ struct Property: Decodable, SourceInterval {
 }
 
 struct Markdown: Decodable {
+    var title: String?
     var spans: [Span] = []
     var blocks: [Block] = []
     var headings: [Heading] = []
@@ -78,6 +79,22 @@ struct Markdown: Decodable {
     var words = 0
 
     static func parse(_ text: String) throws -> Markdown { try core("parse", text) }
+    static func firstTitle(_ text: String) -> String? { try? core("title", text) as String? }
+
+    static func filename(for title: String, extension suffix: String) -> String? {
+        let blocked = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: ":/"))
+        var name = title.components(separatedBy: blocked).joined(separator: " - ")
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if name.lowercased().hasSuffix("." + suffix.lowercased()) { name.removeLast(suffix.count + 1) }
+        name = name.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        var result = ""
+        let limit = 255 - suffix.utf8.count - 1
+        for character in name {
+            if result.utf8.count + character.utf8.count > limit { break }
+            result.append(character)
+        }
+        return result.isEmpty ? nil : result.trimmed + "." + suffix
+    }
 }
 
 struct Sheet: Decodable {
@@ -94,8 +111,32 @@ struct Entry: Decodable {
     var directory = false
     var snippet = ""
     var target = ""
+    var time: Int64?
     var name: String { (path as NSString).lastPathComponent }
     var title: String { FileKind(path) == .markdown && !directory ? (name as NSString).deletingPathExtension : name }
+}
+
+struct FileOrder: Codable, Equatable {
+    enum Key: String, Codable, CaseIterable {
+        case name, type, modified, created
+        var title: String {
+            switch self {
+            case .name: return "Name"
+            case .type: return "File Type"
+            case .modified: return "Date Modified"
+            case .created: return "Date Created"
+            }
+        }
+        var isDate: Bool { self == .modified || self == .created }
+    }
+    var key: Key = .name
+    var descending = false
+}
+
+struct FileCandidates: Decodable {
+    let paths: [String]
+    let next: String?
+    let deferred, oversized: Int
 }
 
 struct IndexState: Decodable {
@@ -183,7 +224,18 @@ final class Vault: @unchecked Sendable {
         guard path.hasPrefix(prefix) else { return nil }
         return String(path.dropFirst(prefix.count))
     }
-    func entries(in directory: String) throws -> [Entry] { try core("list", directory, vault: handle) }
+    /// For a case-only rename on APFS the destination still resolves to
+    /// the existing spelling. Allow only that same file in its original parent.
+    func validDestination(_ path: String, from source: String) -> Bool {
+        guard let resolved = relative(url(path)) else { return false }
+        return resolved == path
+            || (resolved == source && source.parentPath == path.parentPath
+                && source.caseInsensitiveCompare(path) == .orderedSame)
+    }
+    func entries(in directory: String, order: FileOrder = FileOrder()) throws -> [Entry] {
+        let options = String(decoding: try JSONEncoder().encode(order), as: UTF8.self)
+        return try core("list", directory, options, vault: handle)
+    }
     func status() throws -> IndexState { try core("progress", vault: handle) }
     @discardableResult func scan() throws -> IndexState { try core("scan", vault: handle) }
     func refresh(_ paths: [String]) throws {
@@ -192,6 +244,9 @@ final class Vault: @unchecked Sendable {
     }
     func search(_ query: String, names: Bool = false, limit: Int = 100) throws -> [Entry] {
         try core(names ? "names" : "search", query, String(limit), vault: handle)
+    }
+    func candidates(_ options: [String: Any]) throws -> FileCandidates {
+        try core("candidates", "", encodeJSON(options), vault: handle)
     }
     func resolve(_ target: String, from source: String) -> String? {
         try? core("resolve", source, target, vault: handle) as String?

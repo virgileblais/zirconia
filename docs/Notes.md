@@ -1,67 +1,111 @@
 # Writing in Zirconia
 
-Open any folder with **⌘O**. Files stay where they are. The Fieldbook that opens on first launch is a writable copy under `~/Library/Application Support/Zirconia/Fieldbook`. You can return to it from the folder menu.
+Choose **Open Folder** (⌘O) or **Open File** (⇧⌘O). You can use a local folder or one managed by iCloud Drive, Dropbox or another storage provider. Zirconia writes changes back to the original files automatically. Sync, recovery and version history belong to your provider.
 
-## Working in several windows
+## Names, folders and tabs
 
-Choose **File → New Window** (**⌥⌘N**) to open the current folder and file in a second window. It starts at your selection with its own navigation history, undo stack and layout. To compare two files, right-click the other file in the sidebar and choose **Open in New Window**.
+**⌘N** creates `untitled-1.md` or the next unused number. **⇧⌘N** creates a folder the same way. The name is selected in the file tree, leaving the extension in place. Press Return to accept a name or Escape to keep the current one. The item already exists on disk. Use **Rename** in the context menu, **⌘R** for the current file, or **F2** on a selected row.
 
-Press **⌘O** to switch folders in just the active window. Windows on the same folder share favorites and icons. When you save a note, other windows showing it reload the saved text. If you have unsaved edits in another window, Zirconia keeps them and shows **Disk changed**. Press **⌘S** there to review the conflict or save a separate copy.
+Adding or changing the first top-level H1 in a Markdown or MDX file updates the filename after a short pause. For example, `# **Prism** / fire` becomes `Prism - fire.md`. Formatting is removed from the title and the extension is preserved. Headings inside quotes, lists and code blocks do not name the file. An empty first heading or an existing destination leaves the name unchanged. Opening a note, editing only its body or running folder replacement does not rename it.
 
-Use the **Window** menu to switch windows. **⌘W** closes the active window. Closing the last window quits Zirconia.
+Drag a file or directory onto a folder to move it. Drop it on the background of the tree to return it to the root. Icons, favorites and navigation history follow the move. Links inside other files keep their original text. Right-click the item and choose **Change Icon** to pick a symbol, emoji, swatch or custom color. **Reset** restores the default. The sort button beside **Files** orders each directory by name, file type, date created or date modified. Choose the direction from the same menu.
+
+Command-click or middle-click a file in the tree to open it in a new tab. **⌘T** creates a blank tab in the same folder. Use **Window → Move Tab to New Window** to split a tab out. **⌥⌘N** duplicates the current view in a second window. Each tab keeps its own selection, navigation and undo history. Use **⌘O** to change folders in the active tab.
+
+When two tabs show the same note, changes automatically appear in a clean tab. If there are competing changes, choose **Keep Editing**, **Reload from Disk** or **Replace on Disk**. Keep Editing preserves the version in your editor while you review it. Copy any material you want to keep before choosing which version to use.
 
 ## Editing
 
-Use **Live** to read a note and reveal Markdown on the current line. Click a link to follow it or hold Option while clicking to edit the source. **Raw** shows the entire file with syntax colors. Switching modes never converts the file. Open Markdown and MDX files with the same editor. MDX components remain source text and never execute.
+**Live** shows formatted Markdown and reveals the source on the active line. **Raw** shows all the source, including YAML front matter. SVG, text OBJ, text STL and RTF files use the same switch between the rendered view and source. Binary files stay in Live. MDX components remain text. Documents above 1 MiB use Raw with visible-range coloring.
 
-Use your mouse’s Back and Forward buttons, the toolbar arrows, or the **Go** menu to revisit files. Zirconia restores your selection when you return to a note. Opening another file after going back clears the forward history. Switching folders starts a new history.
+- Copy or cut a complete formatted span in Live to include its delimiters. Selecting just part of a word copies that part. Select the `###` on an active line to copy the literal markers. Raw always copies the selected source.
+- Select text, then type `**`, `_`, `~~`, `==`, `^`, `~` or a backtick to wrap it. Write `H~2~O` for a subscript and `x^2^` for a superscript.
+- Click the highlighter for yellow. Right-click for a different color or **Remove Highlight**. The same highlight can cross line breaks. Syntax includes `==yellow text==`, `==blue:words==` and `==#A3CEFF:words==`. Other colors include green, orange, pink and purple.
+- Return continues a list. Tab and Shift-Tab change the nesting level. Click a task box to toggle it. Use the width button in the top row to expand the writing area.
+- Use the toolbar arrows, the **Go** menu or your mouse’s Back and Forward buttons to revisit notes. Opening a different file after going back clears the forward history.
 
 | Action | Shortcut |
 | --- | --- |
 | New note / folder | ⌘N / ⇧⌘N |
-| New window / close window | ⌥⌘N / ⌘W |
 | Open folder / file | ⌘O / ⇧⌘O |
-| Quick Open | ⌘P |
-| Search vault / current file | ⇧⌘F / ⌘F |
+| New tab / window | ⌘T / ⌥⌘N |
+| Previous / next tab | ⇧⌘[ / ⇧⌘] |
+| Close active tab or window | ⌘W |
+| Quick Open / rename current file | ⌘P / ⌘R |
+| Search folder / current file | ⇧⌘F / ⌘F |
+| Find and replace in file / folder | ⌥⌘F / ⇧⌥⌘F |
 | Next / previous match | ⌘G / ⇧⌘G |
 | Switch Live / Raw | ⇧⌘E |
+| Toggle full page width | ⌃⌘W |
 | Insert link / embed | ⌘K / ⇧⌘K |
 | Copy link to selection | ⌥⌘C |
 | Follow link at cursor | ⌘Return |
 | Navigate back / forward | ⌘[ / ⌘] |
 | Toggle the current section | ⌥⌘← |
 | Fold / unfold all | ⇧⌥⌘← / ⇧⌥⌘→ |
-| Toggle sidebar / inspector | ⌥⌘S / ⌥⌘I |
-| Toggle formatting bar | ⇧⌘T |
+| Toggle sidebar / formatting bar | ⌥⌘S / ⇧⌘T |
 | Bold / italic / inline code | ⌘B / ⌘I / ⌘E |
 | Strikethrough / highlight | ⇧⌘X / ⇧⌘H |
 | Heading levels 1–6 | ⌘1 through ⌘6 |
 | Task list / table | ⇧⌘L / ⌥⌘T |
-| Save / save a copy | ⌘S / ⇧⌘S |
 | Undo / redo | ⌘Z / ⇧⌘Z |
 
-Write `H~2~O` for a subscript and `x^2^` for a superscript. The default highlight is `==yellow text==`. Specify a color using `==blue:words==`. Yellow, blue, green, orange, pink, purple, and six-digit hex colors such as `==#A3CEFF:words==` work.
+## Searching a folder
 
-Right-click an item in the sidebar to change its icon to an emoji or an SF Symbol. SVG, OBJ, STL and RTF files have a **Preview** and **Source** switch. Binary files stay in the preview when you try to edit them. The same **⇧⌘E** shortcut works in these files.
-
-## Properties and search
-
-Use the **Properties** section of the inspector to add or edit a top-level YAML key. Enter a single line of YAML as its value. Click a multiline property to reveal the original front matter and edit it in place. Right-click a property to find related notes. Command-click an inline hashtag to search that tag.
-
-Press **⇧⌘F** and try the following queries. Property names, values and tags are case insensitive. An ordinary text search matches word prefixes. Quick Open searches filenames and paths.
+**⌘P** searches names and paths. **⇧⌘F** searches the index of names and content. Use uppercase operators. `NOT` binds first, then `AND`, then `OR`. A space between terms implies `AND`. Add parentheses to group alternatives. Quoted phrases keep punctuation and accents and ignore case.
 
 | Query | Finds |
 | --- | --- |
-| `optics prism` | Text with both word prefixes |
-| `#optics` or `tag:optics` | The inline hashtag or a matching item in `tags` or `tag` front matter |
-| `property:status` | Notes with a top-level status property |
-| `property:status=In progress` | Notes with that exact property value |
+| `optics prism` | Both word prefixes |
+| `"red glass"` | Those two words together, with a space |
+| `(quartz OR prism) AND light NOT draft` | Quartz or prism, plus light, excluding draft |
+| `after:01-01-2026 before:02-01-2026` | Files modified on January 2 through 31, local time |
+| `"light changes" AND #optics` | That phrase in files tagged optics |
+| `#optics` or `tag:optics` | An inline hashtag or an item in `tags` or `tag` front matter |
+| `property:status` | Notes with a top-level YAML status key |
+| `property:status=In progress` | Notes with that exact value |
 
-Search reads the local index. New files appear as the background scan progresses. Use **Refresh Index** in the folder menu if a storage provider has delayed its change notifications.
+The date format is `MM-DD-YYYY`. Both boundaries exclude the named day. The index reads the first 4 MiB of eligible text files. Search results appear during indexing, up to 150 at a time. Use **Refresh Index** under **Folder options** if a provider delays file change notifications.
+
+## Find and replace
+
+Use **⌥⌘F** for the current file. **Aa** matches case and **Word** restricts matches to whole words. Use Return or Shift-Return in the search field to move. In the replacement field, Return replaces the current match and advances. **Replace All** makes a single undoable edit. Escape returns to the note.
+
+| Mode | Find | Replace with | Example result |
+| --- | --- | --- | --- |
+| Text | `draft` | `review` | `draft` becomes `review` |
+| Regex | `item-(\d+)` | `part-$1` | `item-07` becomes `part-07` |
+| Glob | `item-??` | `part-$1$2` | `item-AB` becomes `part-AB` |
+
+Regex uses Rust regular expressions with multiline anchors. Lookaround and pattern backreferences are unsupported. In content globs, `*` spans zero or more characters on one line, `?` spans one and `[a-z]` selects a range. Backslash escapes a wildcard. Each wildcard or class captures its match. In Regex and Glob replacements, `$0` refers to the full match, `$1` to the first capture, `${name}` to a named capture, `$$` to a dollar sign, `\n` to a line break and `\t` to a tab.
+
+For multiple files, press **⇧⌥⌘F** or right-click a directory and choose **Find and Replace in Folder**.
+
+1. Choose a content mode. Use comma-separated file globs in **Include** and **Exclude**. A bare `*.md` matches any depth. A slash anchors the mask at the open folder, as in `Research/**/*.md`. Use `Archive/` to omit a root directory or `**/draft*` for drafts anywhere.
+2. Choose **Preview**. Check and uncheck files, then use the arrows beside the path to review individual matches. The open button jumps to the match. An empty replacement removes matched text.
+3. Apply the checked files on this page. A page holds up to 500 candidates and aims to keep staged text and original bytes within 64 MiB. The arrows above the file list move between pages. **Undo Changes** is available until you change pages or close the sheet.
+
+![A regex replacement preview with individually selectable files and before and after text](FolderSearch.png)
+
+Each write rechecks the on-disk bytes. This also applies to Undo. Conflicting files, mixed line endings, cloud-only files and files above 16 MiB are skipped. Click **Details** to review issues. Edits apply to each file independently.
+
+## Mermaid diagrams
+
+Use **Format → Insert Mermaid Diagram** or the paperclip menu in Markdown and MDX. You can also write a fenced `mermaid` block.
+
+```mermaid
+flowchart LR
+    A[Capture] --> B{Review}
+    B --> C[Publish]
+```
+
+Open **Edit** on the diagram to change its source with a live preview. Syntax errors appear in the sheet. **⌘Return** applies the edit in one undo step. **Cancel** leaves the source unchanged. If another tab or a sync provider changed the note during editing, **Copy Draft** keeps the diagram source available to paste into the latest version. The local renderer limits source to 100 KB and 1,500 edges. Use Raw for larger blocks.
+
+![Mermaid source beside the rendered sequence diagram](DiagramEditor.png)
 
 ## Links that travel with your files
 
-Start typing `[[` or press **⌘K** to search. Select a file with Return. Use **⌘Return** to enter a custom target. The picker also accepts HTTP and HTTPS addresses. A leading slash in a wiki link anchors it at the vault root. Ordinary paths resolve relative to the referring note, then at the root. A bare name also searches the index for the shortest matching path. Use explicit paths when names repeat.
+Start typing `[[` or press **⌘K** to search. Select a file with Return. Use **⌘Return** to enter a custom target. The picker also accepts HTTP and HTTPS addresses. A leading slash in a wiki link anchors it at the root of the open folder. Ordinary paths resolve relative to the referring note, then at the root. A bare name also searches the index for the shortest matching path. Use explicit paths when names repeat.
 
 | Destination | Markdown |
 | --- | --- |
@@ -83,7 +127,7 @@ Choose **Copy Block Link** in the editor’s context menu to add an ID and copy 
 
 Put an embed on its own line. Use a corner handle to resize it. The hover controls open it separately, edit the source, or set dimensions and clip times. A web embed loads only after you click **Load Website**.
 
-Drag in a file or paste a screenshot with **⌘V**. Zirconia saves pasted images and external files in the vault’s **Attachments** folder. Files already in the vault are linked in place. Undo removes the inserted Markdown and leaves the attachment available for other notes.
+Drag in a file or paste a screenshot with **⌘V**. Zirconia saves pasted images and external files in **Attachments** inside the open folder. Files already in the open folder are linked in place. Undo removes the inserted Markdown and leaves the attachment available for other notes.
 
 ```markdown
 ![[/Attachments/Dispersion.svg|640]]
@@ -95,10 +139,21 @@ Drag in a file or paste a screenshot with **⌘V**. Zirconia saves pasted images
 ![Alt text|560](images/photo.webp)
 ```
 
-Drag an OBJ or STL model to rotate. Pinch or Option-scroll to zoom. Double-click to reset the camera. Playback bounds are local to the embed and leave the underlying audio or video unchanged.
+Playback bounds are local to the embed and leave the underlying audio or video unchanged.
+
+For OBJ and STL, click inside an embedded model to focus it before using the scroll wheel. The controls follow [Fusion’s mouse navigation](https://help.autodesk.com/cloudhelp/ENU/Fusion-GetStarted/files/GUID-878489CD-3A23-4303-8450-C2F4F8E410B1.htm).
+
+| Action | Mouse or keyboard | Trackpad |
+| --- | --- | --- |
+| Pan | Drag the middle button | Two-finger scroll |
+| Orbit | Shift and drag the middle button | Shift and two-finger scroll |
+| Zoom around the pointer | Scroll the wheel or Control-Shift and drag the middle button | Pinch or Option-scroll |
+| Fit the model | Double-click the middle button or press F6 | Click Fit |
+
+Drag the orientation cube to orbit, click a face for a standard view or use Home to reset the camera.
 
 ```markdown
-> [!tip|lightbulb.fill|#5653C9] Keep the angle fixed
+> [!tip|lightbulb.fill|#42718A] Keep the angle fixed
 > Measure **both** angles from the same normal.
 ```
 

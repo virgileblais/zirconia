@@ -2,7 +2,7 @@
 //! placed inside the folder being indexed. Read connections don't wait for scans.
 use crate::markdown;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -55,6 +55,25 @@ pub struct Entry {
     pub directory: bool,
     pub snippet: String,
     pub target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SortKey {
+    #[default]
+    Name,
+    Type,
+    Modified,
+    Created,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct TreeOrder {
+    pub key: SortKey,
+    pub descending: bool,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
@@ -62,6 +81,14 @@ struct Stamp {
     changed: i64,
     size: u64,
     offline: bool,
+}
+
+#[derive(Default, Serialize)]
+pub struct Candidates {
+    paths: Vec<String>,
+    next: Option<String>,
+    deferred: usize,
+    oversized: usize,
 }
 
 struct ReadJob {
@@ -320,6 +347,7 @@ impl Vault {
             );
             CREATE INDEX IF NOT EXISTS files_by_stem ON files(stem);
             CREATE INDEX IF NOT EXISTS files_by_name ON files(folded);
+            CREATE INDEX IF NOT EXISTS files_by_date ON files(changed DESC, path);
             CREATE TABLE IF NOT EXISTS links (
                 source INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
                 name TEXT NOT NULL, target TEXT NOT NULL
@@ -384,6 +412,10 @@ impl Vault {
     }
 
     pub fn list(&self, path: &str) -> Result<Vec<Entry>> {
+        self.list_sorted(path, TreeOrder::default())
+    }
+
+    pub fn list_sorted(&self, path: &str, order: TreeOrder) -> Result<Vec<Entry>> {
         let mut entries = Vec::new();
         for item in fs::read_dir(self.absolute(path)?)? {
             let Ok(item) = item else {
@@ -409,10 +441,49 @@ impl Vault {
             entries.push(Entry {
                 path: rel,
                 directory: t.is_dir(),
+                // Name/type listings use directory entries alone. Never open
+                // file data (including provider placeholders) for sorting.
+                time: match order.key {
+                    SortKey::Modified => item.metadata().ok().map(|m| stamp(&m).changed),
+                    SortKey::Created => item
+                        .metadata()
+                        .and_then(|m| m.created())
+                        .ok()
+                        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                        .map(|d| d.as_nanos() as i64),
+                    _ => None,
+                },
                 ..Default::default()
             });
         }
-        entries.sort_by_cached_key(|item| (!item.directory, item.path.to_lowercase()));
+        match order.key {
+            SortKey::Name => {
+                entries.sort_by_cached_key(|item| (!item.directory, item.path.to_lowercase()))
+            }
+            SortKey::Type => entries.sort_by_cached_key(|item| {
+                let extension = if item.directory {
+                    String::new()
+                } else {
+                    Path::new(&item.path)
+                        .extension()
+                        .and_then(|v| v.to_str())
+                        .unwrap_or("")
+                        .to_lowercase()
+                };
+                (!item.directory, extension, item.path.to_lowercase())
+            }),
+            SortKey::Modified | SortKey::Created => entries.sort_by(|a, b| {
+                b.directory
+                    .cmp(&a.directory)
+                    .then_with(|| a.time.cmp(&b.time))
+                    .then_with(|| a.path.cmp(&b.path))
+            }),
+        }
+        if order.descending {
+            let folders = entries.partition_point(|item| item.directory);
+            entries[..folders].reverse();
+            entries[folders..].reverse();
+        }
         Ok(entries)
     }
 
@@ -687,8 +758,14 @@ impl Vault {
             if self.cancel.load(Ordering::Acquire) {
                 break;
             }
-            match self.absolute(path) {
-                Ok(p) if p.is_file() && self.root.join(path) == p => {
+            // A case-insensitive volume may still open the old spelling
+            // after a move. Keep only the canonical directory entry, just
+            // as a full walk does. Never index a symlink via an alias.
+            let requested = self.root.join(path);
+            let resolved = self.absolute(path);
+            let alias = resolved.as_ref().is_ok_and(|p| p != &requested);
+            match resolved {
+                Ok(p) if p.is_file() && !alias => {
                     let info = stamp(&p.metadata()?);
                     let unchanged = c.query_row("SELECT 1 FROM files WHERE path=? AND changed=? AND size=? AND offline=?",
                         params![path,info.changed,info.size,info.offline], |_|Ok(())).optional()?.is_some();
@@ -704,7 +781,7 @@ impl Vault {
                     }
                 }
                 Ok(p) if p.is_dir() => full_scan = true,
-                Err(_) if !self.root.join(path).try_exists()? => {
+                _ if alias || !requested.try_exists()? => {
                     let tx = c.transaction()?;
                     let id: Option<i64> = tx
                         .query_row("SELECT id FROM files WHERE path=?", [path], |r| r.get(0))
@@ -761,10 +838,64 @@ impl Vault {
         Ok(entries.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Use the reconciled cache to filter paths and content off the main
+    /// thread. The editor rereads every candidate under file coordination
+    /// before presenting changes. Never use a cached body to overwrite a file.
+    pub fn candidates(&self, options: crate::find::Options) -> Result<Candidates> {
+        const PAGE: usize = 500;
+        let after = options.after_path.clone();
+        let filter = crate::find::FolderPattern::new(options)?;
+        let c = connect(&self.db)?;
+        let mut q = c.prepare(
+            // Seek from the last reviewed path. OFFSET would skip entries
+            // when the preceding page's edits remove matches from the index.
+            "SELECT files.path,files.size,files.offline,search.body
+            FROM files CROSS JOIN search ON files.id=search.rowid
+            WHERE files.path > ?1 ORDER BY files.path",
+        )?;
+        let mut rows = q.query([after])?;
+        let mut result = Candidates::default();
+        while let Some(row) = rows.next()? {
+            if self.cancel.load(Ordering::Acquire) {
+                return Err("The folder was closed.".into());
+            }
+            let path = row.get_ref(0)?.as_str()?;
+            if !filter.accepts(path) || skip_body(Path::new(path)) {
+                continue;
+            }
+            if row.get::<_, bool>(2)? {
+                result.deferred += 1;
+                continue;
+            }
+            let size: u64 = row.get(1)?;
+            if size > 16 * 1024 * 1024 {
+                result.oversized += 1;
+                continue;
+            }
+            // Larger files have only a prefix in FTS. Recheck them from
+            // disk, including matches after the indexing boundary.
+            if size <= TEXT_LIMIT {
+                let body = row.get_ref(3)?.as_str()?;
+                if (body.is_empty() && size > 0) || !filter.matches(body) {
+                    continue;
+                }
+            }
+            if result.paths.len() == PAGE {
+                result.next = result.paths.last().cloned();
+                break;
+            }
+            result.paths.push(path.to_owned());
+        }
+        Ok(result)
+    }
+
     pub fn search(&self, query: &str, names_only: bool, limit: usize) -> Result<Vec<Entry>> {
         let c = connect(&self.db)?;
         let limit = limit.clamp(1, 500);
         let key = query.trim().to_lowercase();
+        if !names_only && crate::query::has_operators(query) {
+            return crate::query::search(&c, query, limit);
+        }
         if !names_only {
             if let Some(tag) = key.strip_prefix("tag:").or_else(|| key.strip_prefix('#')) {
                 let tag = tag.trim().trim_start_matches('#');
@@ -934,6 +1065,127 @@ impl Vault {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+    #[test]
+    fn sort_tree_without_reading_files() -> Result<()> {
+        let t = tempdir()?;
+        let folder = t.path().join("Files");
+        fs::create_dir_all(folder.join("Second"))?;
+        fs::create_dir(folder.join("First"))?;
+        for (i, name) in ["A.txt", "Z.md", "B.MD"].iter().enumerate() {
+            fs::File::create(folder.join(name))?
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(i as u64 + 100))?;
+        }
+        let v = Vault::new(&folder, &t.path().join("cache"))?;
+        let order = |key, descending| -> Result<Vec<String>> {
+            Ok(v.list_sorted("", TreeOrder { key, descending })?
+                .into_iter()
+                .map(|e| e.path)
+                .collect())
+        };
+        assert_eq!(
+            order(SortKey::Name, true)?,
+            ["Second", "First", "Z.md", "B.MD", "A.txt"]
+        );
+        assert_eq!(
+            order(SortKey::Type, false)?,
+            ["First", "Second", "B.MD", "Z.md", "A.txt"]
+        );
+        assert_eq!(
+            &order(SortKey::Modified, true)?[2..],
+            ["B.MD", "Z.md", "A.txt"]
+        );
+        assert!(v.list("")?.iter().all(|e| e.time.is_none()));
+        Ok(())
+    }
+    #[test]
+    fn page_past_changed_matches_without_skipping_files() -> Result<()> {
+        let t = tempdir()?;
+        let root = t.path().join("Notes");
+        fs::create_dir(&root)?;
+        for n in 0..1125 {
+            fs::write(root.join(format!("{n:04}.md")), "review")?;
+        }
+        let v = Vault::new(&root, &t.path().join("cache"))?;
+        v.scan()?;
+        let page = |after: &str| {
+            v.candidates(serde_json::from_value(serde_json::json!({
+                "pattern":"review","afterPath":after
+            }))?)
+        };
+        let first = page("")?;
+        assert_eq!(first.paths.len(), 500);
+        assert_eq!(first.next.as_deref(), Some("0499.md"));
+        fs::write(root.join("0001.md"), "edited")?;
+        fs::write(root.join("0499.md"), "edited")?;
+        v.refresh(&["0001.md".into(), "0499.md".into()])?;
+        let second = page(&first.next.unwrap())?;
+        assert_eq!(second.paths.first().unwrap(), "0500.md");
+        let third = page(&second.next.unwrap())?;
+        assert!(third.next.is_none());
+        let all: Vec<_> = first
+            .paths
+            .into_iter()
+            .chain(second.paths)
+            .chain(third.paths)
+            .collect();
+        assert_eq!(
+            all,
+            (0..1125).map(|n| format!("{n:04}.md")).collect::<Vec<_>>()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn folder_search_filters_and_checks_index_limits() -> Result<()> {
+        let t = tempdir()?;
+        let folder = t.path().join("Notes");
+        fs::create_dir_all(folder.join("Daily/old"))?;
+        for path in [
+            "Note.md",
+            "Daily/Note.mdx",
+            "Daily/old/01.md",
+            "Daily/old/02.MD",
+            "Ignore.png",
+            "Note.txt",
+            "A,B.md",
+        ] {
+            fs::write(folder.join(path), "🌍\r\nNote-04\r\n")?;
+        }
+        fs::write(folder.join("nontext"), [0, 42])?;
+        fs::write(
+            folder.join("late.txt"),
+            vec![b'a'; TEXT_LIMIT as usize + 10],
+        )?;
+        fs::File::create(folder.join("big.txt"))?.set_len(20_000_000)?;
+        let v = Vault::new(&folder, &t.path().join("cache"))?;
+        v.scan()?;
+        let matches = |include: &str, exclude: &str| -> Result<Candidates> {
+            v.candidates(serde_json::from_value(serde_json::json!({
+                "mode":"regex","pattern":r"^note-(\d+)$","replacement":"$1","include":include,"exclude":exclude
+            }))?)
+        };
+        let all = matches("", "")?;
+        assert_eq!(all.oversized, 1);
+        assert_eq!(all.paths.len(), 7);
+        assert!(all.paths.contains(&"late.txt".to_string()));
+        assert_eq!(
+            matches("*.md,**/*.mdx", "Daily/old/")?.paths,
+            ["A,B.md", "Daily/Note.mdx", "Note.md"]
+        );
+        assert_eq!(
+            matches("/Note.md, Daily/**/0[1-2].md", "**/*2.*")?.paths,
+            ["Daily/old/01.md", "Note.md"]
+        );
+        assert_eq!(matches(r"Daily/*.md, A\,B.md", "")?.paths, ["A,B.md"]);
+        assert_eq!(
+            matches("*.MD", "**/old/0[!2].md")?.paths,
+            ["A,B.md", "Daily/old/02.MD", "Note.md"]
+        );
+        assert_eq!(matches("./Note.t?t", "")?.paths, ["Note.txt"]);
+        assert!(matches("oops[", "").is_err());
+        Ok(())
+    }
+
     #[test]
     fn scan_reuse_query_links_delete() -> Result<()> {
         let t = tempdir()?;

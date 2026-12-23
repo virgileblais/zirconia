@@ -13,7 +13,7 @@ A glass prism can separate a beam of white light into the colors of the [[Visibl
 
 The refractive index of glass changes with wavelength. This effect is called ==yellow:dispersion==. In ordinary glass, violet light bends more than red light at the same angle of incidence.
 
-> [!tip|lightbulb.fill|purple] A second prism
+> [!tip|lightbulb.fill|crystal] A second prism
 > Turn a second prism upside down. With careful alignment, the colors overlap again and the beam looks white.
 
 ## At the workbench

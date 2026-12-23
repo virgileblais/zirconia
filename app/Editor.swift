@@ -22,6 +22,7 @@ class InlineContent: HoverPanel {
     var onHeightChange: (() -> Void)?
     func preferredSize(width: CGFloat) -> NSSize { NSSize(width: width, height: 80) }
     func jump(_ anchor: NoteAnchor) {}
+    func updateVisibility(nearby: NSRect, retained: NSRect) {}
 }
 
 final class NoteTextView: NSTextView {
@@ -48,15 +49,25 @@ final class NoteTextView: NSTextView {
             super.copy(sender)
             return
         }
-        copyString(editor.copySource())
+        editor.transferSelection(to: .general, cut: false)
     }
     override func cut(_ sender: Any?) {
         guard let editor, selectedRange().length > 0 else {
             super.cut(sender)
             return
         }
-        copy(sender)
-        editor.replace(editor.sourceSelection, with: "")
+        editor.transferSelection(to: .general, cut: true)
+    }
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let selected = selectedRange()
+        if selected.length > 0, !hasMarkedText(),
+            replacementRange.location == NSNotFound || replacementRange == selected,
+            let token = (string as? String) ?? (string as? NSAttributedString)?.string,
+            editor?.surroundSelection(with: token) == true
+        {
+            return
+        }
+        super.insertText(string, replacementRange: replacementRange)
     }
     private func attachments(from board: NSPasteboard) -> [IncomingAttachment] {
         guard editor?.markdown == true, let type = board.availableType(from: Self.attachmentTypes) else { return [] }
@@ -86,7 +97,7 @@ final class NoteTextView: NSTextView {
             return
         }
         if let string = NSPasteboard.general.string(forType: .string) {
-            insertText(
+            super.insertText(
                 string.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\0", with: ""),
                 replacementRange: selectedRange())
         } else {
@@ -123,13 +134,18 @@ final class NoteTextView: NSTextView {
 }
 
 struct PreparedSource {
+    static let liveLimit = 1_048_576
     let large: Bool
     let model: Markdown
     let lines: LineIndex
     init(_ source: String, markdown: Bool) {
-        large = source.utf8.count > 1_048_576
+        large = source.utf8.count > Self.liveLimit
         lines = LineIndex(source)
-        model = markdown && !large ? ((try? .parse(source)) ?? Markdown()) : Markdown()
+        if markdown && large {
+            model = Markdown(title: Markdown.firstTitle(source))
+        } else {
+            model = markdown ? ((try? .parse(source)) ?? Markdown()) : Markdown()
+        }
     }
 }
 
@@ -150,11 +166,13 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     private(set) var path = ""
     private(set) var markdown = false
     private(set) var live = true
+    private var requestedLive = true
     private(set) var model = Markdown()
     private(set) var projection = Projection(source: "", model: Markdown(), live: false, active: nil, folded: [])
     private(set) var folds = Set<Int>()
     private(set) var large = false
     var fontSize: CGFloat = 16.5
+    var fullWidth = false { didSet { if oldValue != fullWidth { needsLayout = true } } }
     var sourceSelection: NSRange {
         let range = text.selectedRange().clamped(to: projection.display.units)
         return projection.editingRange(range).clamped(to: source.units)
@@ -171,14 +189,14 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     private var editingLine: NSRange?
     private var updating = false
-    private var revision = 0
+    private(set) var revision = 0
     private var parsed = 0
     private var lastWidth: CGFloat = 0
     private var pendingChange: (NSRange, String)?
     private var scheduled: DispatchWorkItem?
     private var repaint: DispatchWorkItem?
     private var activeBlocks = [Int: InlineContent]()
-    private var embeds = [EmbedWidget]()
+    private var embeds = [InlineContent]()
     private var lastBlockSource = [Int: String]()
     private var selectionTick = 0
     private var visualHeight: CGFloat = 0
@@ -263,7 +281,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         let input = prepared ?? PreparedSource(content, markdown: markdown)
         positions = input.lines
         large = input.large
-        live = requested && markdown && !large
+        requestedLive = requested && markdown
+        live = requestedLive && !large
         revision += 1
         editingLine = nil
         folds.removeAll()
@@ -303,7 +322,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     @discardableResult private func setInsets() -> Bool {
         let w = max(100, scroll.contentSize.width)
-        let horizontal = max(w < 560 ? 22 : 42, (w - (live ? 760 : 980)) / 2)
+        let horizontal = fullWidth ? 22 : max(w < 560 ? 22 : 42, (w - (live ? 760 : 980)) / 2)
         let next = max(60, w - 2 * horizontal)
         text.textContainerInset = NSSize(width: floor(horizontal), height: live ? 23 : 19)
         let changed = abs(lastWidth - next) > 1
@@ -321,13 +340,30 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         let selection = sourceSelection
         syncModel()
+        requestedLive = value
         live = value
-        editingLine = nil
+        editingLine = live && selection.length > 0 ? source.ns.lineRange(for: selection) : nil
         folds.removeAll()
         setInsets()
         redraw(selection: selection)
         text.scrollRangeToVisible(text.selectedRange())
         onPosition?()
+    }
+
+    // A paste or regex replacement can take a small note past the limit
+    // in a single edit. Keep undo in source coordinates across that change.
+    @discardableResult private func reconsiderSize() -> Bool {
+        let oversized = source.utf8.count > PreparedSource.liveLimit
+        guard oversized != large, !text.hasMarkedText() else { return false }
+        large = oversized
+        live = requestedLive && !large
+        scheduled?.cancel()
+        localTyping = false
+        visibleStyled = nil
+        folds.removeAll()
+        model = Markdown()
+        setInsets()
+        return true
     }
 
     // Changing the active line rarely affects the rest of a note. Repaint
@@ -409,7 +445,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
                     table.select(old.row, old.col)
                 }
             }
-            if let embed = widget as? EmbedWidget { embeds.append(embed) }
+            if widget is EmbedWidget || widget is DiagramWidget { embeds.append(widget) }
             widget.onChange = { [weak self, weak widget] replacement in
                 guard let self, let widget, let raw = self.rangeFor(widget) else { return }
                 // The grid already holds the recalculated sheet. Keep the
@@ -479,8 +515,19 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
     }
 
+    var currentHeading: String? {
+        parsed == revision && !large ? model.title : Markdown.firstTitle(source)
+    }
+    func retargetNote(_ next: String) {
+        path = next
+        var index = 0
+        for block in model.blocks where block.kind == "table" {
+            index += 1
+            (activeBlocks[block.start] as? TableWidget)?.tableLink = "/\(path.wikiComponent)#table=\(index)"
+        }
+    }
     func refreshMissingEmbeds() {
-        for embed in embeds { embed.retryMissing() }
+        for case let embed as EmbedWidget in embeds { embed.retryMissing() }
         updateEmbeds()
     }
     private func updateEmbeds() {
@@ -571,8 +618,14 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             projection.apply(raw: raw, shown: shown, text: inserted)
         }
         revision += 1
-        let caret = sourceSelection.location
+        let selection = sourceSelection
+        let caret = selection.location
+        let sizeChanged = reconsiderSize()
         editingLine = live ? source.line(at: caret) : nil
+        if sizeChanged && large {
+            syncModel()
+            redraw(selection: selection)
+        }
         onChanged?(source)
         onPosition?()
         scheduleParse()
@@ -603,7 +656,10 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             window?.firstResponder === text
         else { return }
         let selection = sourceSelection
-        let line = selection.length == 0 ? source.line(at: selection.location) : nil
+        // Never collapse the line being selected. Hiding the delimiters here
+        // turns a selection such as "###" into a zero-length insertion point.
+        guard selection.length == 0 else { return }
+        let line = source.line(at: selection.location)
         guard line != editingLine else { return }
         // Avoid replacing the backing store while the user is dragging text.
         if NSEvent.pressedMouseButtons != 0 { return }
@@ -696,12 +752,13 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
 
     func replace(_ range: NSRange, with replacement: String, select: NSRange? = nil, reveal: Bool = true) {
-        guard range.end <= source.units, !replacement.utf8.contains(0) else { return }
+        guard text.isEditable, range.end <= source.units, !replacement.utf8.contains(0) else { return }
         registerEdit(range, text: replacement)
         shiftSourceMarkers(range, by: replacement.units - range.length)
         positions.replace(range, with: replacement)
         source = source.replacing(range, with: replacement)
         revision += 1
+        reconsiderSize()
         let selection = (select ?? NSRange(location: range.location + replacement.units, length: 0)).clamped(
             to: source.units)
         editingLine = reveal && live ? source.line(at: selection.location) : nil
@@ -752,8 +809,22 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
     }
 
+    private var transferRange: NSRange {
+        let selection = sourceSelection
+        guard live && selection.length > 0 else { return selection }
+        let current = parsed == revision ? model : (try? Markdown.parse(source)) ?? Markdown()
+        return current.includingFormatting(selection).clamped(to: source.units)
+    }
     func copySource() -> String {
-        return source.slice(sourceSelection)
+        source.slice(transferRange)
+    }
+    func transferSelection(to pasteboard: NSPasteboard, cut: Bool) {
+        let range = transferRange
+        guard range.length > 0 else { return }
+        pasteboard.clearContents()
+        if pasteboard.setString(source.slice(range), forType: .string) && cut {
+            replace(range, with: "")
+        }
     }
 
     func handleClick(_ event: NSEvent) -> Bool {
@@ -799,6 +870,10 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if markdown && !text.hasMarkedText() {
+            if commandSelector == #selector(NSResponder.insertBacktab(_:)) { return indentList(outdent: true) }
+            if commandSelector == #selector(NSResponder.insertTab(_:)) { return indentList(outdent: false) }
+        }
         guard commandSelector == #selector(NSResponder.insertNewline(_:)), !text.hasMarkedText() else { return false }
         let cursor = sourceSelection
         if cursor.length != 0 { return false }
@@ -833,6 +908,71 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     // MARK: Markdown operations
 
+    // Keep the original text selected, so two separate '*' keystrokes
+    // produce **bold** and a second '=' completes a highlight.
+    func surroundSelection(with token: String) -> Bool {
+        guard markdown, token.utf8.count <= 3 else { return false }
+        let closing: String
+        switch token {
+        case "*", "**", "***", "_", "__", "___", "~", "~~", "^", "=", "==", "`", "``", "```":
+            closing = token
+        case "[": closing = "]"
+        case "[[": closing = "]]"
+        default: return false
+        }
+        let range = projection.rawRange(text.selectedRange()).clamped(to: source.units)
+        guard range.length > 0 else { return false }
+        replace(
+            range, with: token + source.slice(range) + closing,
+            select: NSRange(location: range.location + token.units, length: range.length))
+        return true
+    }
+
+    private func indentList(outdent: Bool) -> Bool {
+        let selection = sourceSelection
+        let range = source.ns.lineRange(for: selection)
+        var lines = source.slice(range).components(separatedBy: "\n")
+        let pattern = #"^[ \t]*(?:[-+*]|\d+[.)])(?:[ \t]+|$)"#
+        guard let first = lines.first, first.range(of: pattern, options: .regularExpression) != nil else {
+            return false
+        }
+        let prefix = first.prefix { $0 == " " || $0 == "\t" }
+        if outdent && prefix.isEmpty { return true }
+        var step = "\t"
+        if prefix.last == " " {
+            // Follow the indentation of the closest shallower list item.
+            var width = min(prefix.count, 2)
+            var position = range.location
+            for _ in 0..<128 where position > 0 {
+                let previous = source.line(at: position - 1)
+                let line = source.slice(previous)
+                position = previous.location
+                let count = line.prefix { $0 == " " || $0 == "\t" }.count
+                if count < prefix.count && line.range(of: pattern, options: .regularExpression) != nil {
+                    width = min(4, prefix.count - count)
+                    break
+                }
+            }
+            step = String(repeating: " ", count: width)
+        }
+        var start = selection.location
+        var end = selection.end
+        var offset = range.location
+        for i in lines.indices {
+            let line = lines[i]
+            defer { offset += line.units + 1 }
+            guard !line.isEmpty else { continue }
+            let removed = outdent ? line.prefix(step.units).prefix { $0 == " " || $0 == "\t" }.count : 0
+            let insert = outdent ? "" : step
+            lines[i] = insert + line.dropFirst(removed)
+            if offset <= selection.location { start += insert.units - min(removed, selection.location - offset) }
+            if offset <= selection.end { end += insert.units - min(removed, selection.end - offset) }
+        }
+        replace(
+            range, with: lines.joined(separator: "\n"), select: NSRange(location: start, length: max(0, end - start)))
+        return true
+    }
+
     func toggle(_ heading: Heading) {
         let cursor = sourceSelection
         if folds.contains(heading.start) { folds.remove(heading.start) } else { folds.insert(heading.start) }
@@ -852,6 +992,24 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         editingLine = nil
         redraw()
         onParsed?()
+    }
+
+    func highlight(_ color: String? = "yellow") {
+        let selection = sourceSelection
+        let prefix = color.map { $0 == "yellow" ? "==" : "==\($0):" } ?? ""
+        let suffix = color == nil ? "" : "=="
+        let current = parsed == revision ? model : (try? Markdown.parse(source)) ?? Markdown()
+        if let mark = current.spans.first(where: {
+            $0.kind == "highlight" && $0.start <= selection.location && $0.end >= selection.end
+        }), let opening = current.spans.first(where: { $0.kind == "hide" && $0.start == mark.start }) {
+            let content = source.slice(NSRange(location: opening.end, length: mark.end - opening.end - 2))
+            let value = prefix + content + suffix
+            if value == source.slice(mark.range) { return }
+            replace(
+                mark.range, with: value, select: NSRange(location: mark.start + prefix.units, length: content.units))
+        } else if color != nil {
+            wrap(prefix, suffix)
+        }
     }
 
     func wrap(_ left: String, _ right: String? = nil, placeholder: String = "text") {
@@ -931,7 +1089,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             let input = prompt(
                 "Insert a callout", message: "Use an SF Symbol or emoji and a color name or hex value.",
                 fields: [
-                    PromptField("Title", "Note"), PromptField("Icon", "lightbulb.fill"), PromptField("Color", "purple"),
+                    PromptField("Title", "Note"), PromptField("Icon", "lightbulb.fill"),
+                    PromptField("Color", "crystal"),
                     PromptField("Message", chosen.isEmpty ? "A thought to remember." : chosen),
                 ], accept: "Insert")
         else { return }
@@ -983,59 +1142,6 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         copyString("[[/\(path.wikiComponent)#\(name!)]]")
         onNotice?("Block link copied")
     }
-    func changeProperty(_ requested: Property? = nil) {
-        syncModel()
-        var field: Property?
-        if let requested {
-            field =
-                model.fields.first { $0.key == requested.key && $0.start == requested.start }
-                ?? model.fields.first { $0.key == requested.key }
-            guard let field else {
-                onNotice?("This property was removed.")
-                return
-            }
-            if field.complex {
-                focus(NSRange(location: field.start, length: 0))
-                onNotice?("Edit this multiline value directly in the front matter.")
-                return
-            }
-        }
-        guard
-            let input = prompt(
-                field == nil ? "Add a property" : "Edit a property",
-                message: "Stored in the note’s YAML front matter. An empty name removes the property.",
-                fields: [
-                    PromptField("Name", field?.key ?? "", hint: "status"),
-                    PromptField("Value", field?.value ?? "", hint: "Draft"),
-                ])
-        else { return }
-        let name = input[0].trimmed
-        guard !name.contains(":"), !name.contains("\n") else {
-            onNotice?("Choose a single-line property name without a colon.")
-            return
-        }
-        if !name.isEmpty && model.fields.contains(where: { $0.key == name && $0.start != field?.start }) {
-            onNotice?("This note already has a property with that name.")
-            return
-        }
-        let property = name + ": " + input[1].trimmed
-        if let field {
-            if name.isEmpty {
-                let range = source.ns.lineRange(for: field.range)
-                replace(range, with: "", reveal: false)
-            } else {
-                replace(field.range, with: property, reveal: false)
-            }
-        } else if !name.isEmpty {
-            if model.blocks.first?.kind == "meta" {
-                let start = source.line(at: 0).end
-                replace(NSRange(location: start, length: 0), with: property + "\n", reveal: false)
-            } else {
-                replace(NSRange(location: 0, length: 0), with: "---\n" + property + "\n---\n", reveal: false)
-            }
-        }
-    }
-
     func zoom(_ delta: CGFloat) {
         fontSize = delta == 0 ? 16.5 : min(34, max(12, fontSize + delta))
         redraw()

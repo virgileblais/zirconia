@@ -11,6 +11,10 @@ final class WorkspaceWindow: NSWindow {
     @objc func goBackInVault(_ sender: Any?) { workspace?.navigate(back: true) }
     @objc func goForwardInVault(_ sender: Any?) { workspace?.navigate(back: false) }
 
+    @IBAction override func newWindowForTab(_ sender: Any?) {
+        if let workspace { workspace.manager.newTab(from: workspace) }
+    }
+
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if let command = item as? WorkspaceCommand {
             guard let workspace, attachedSheet == nil, NSApp.modalWindow == nil else { return false }

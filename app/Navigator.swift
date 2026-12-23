@@ -6,10 +6,30 @@ private final class TreeNode: NSObject {
     var lookup = [String: TreeNode]()
     var loading = false
     var invalidated = false
-    init(_ entry: Entry) { self.entry = entry }
+    var order: FileOrder?
+    var time: Int64
+    init(_ entry: Entry) {
+        self.entry = entry
+        time = entry.time ?? 0
+    }
 }
 
 private final class FileOutline: NSOutlineView {
+    var openTab: ((String) -> Void)?
+    private func tryOpenTab(_ event: NSEvent) -> Bool {
+        let i = row(at: convert(event.locationInWindow, from: nil))
+        guard i >= 0, let entry = (item(atRow: i) as? TreeNode)?.entry, !entry.directory else { return false }
+        openTab?(entry.path)
+        return true
+    }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command) && tryOpenTab(event) { return }
+        super.mouseDown(with: event)
+    }
+    override func otherMouseDown(with event: NSEvent) {
+        if event.buttonNumber == 2 && tryOpenTab(event) { return }
+        super.otherMouseDown(with: event)
+    }
     var context: ((Entry?) -> NSMenu?)?
     var onKey: ((UInt16) -> Bool)?
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -23,10 +43,7 @@ private final class FileOutline: NSOutlineView {
 
 final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate {
     private let brand = NSImageView()
-    private let folder = ActionButton(title: "Fieldbook", tip: "Switch or open a folder", size: 15, weight: .semibold)
-    private let chevron = ActionButton(
-        "chevron.up.chevron.down", tip: "Switch folder", size: 10, weight: .semibold, color: .secondaryLabelColor)
-    let toggle = ActionButton("sidebar.left", tip: "Hide sidebar (⌘⌥S)", size: 16, color: .mutedInk)
+    private let folder = label("Zirconia", 15, .semibold, .ink)
     let newNote = ActionButton("square.and.pencil", tip: "New note (⌘N)", size: 16, color: .ink)
     private let search = NSTextField()
     private let magnifier = iconView("magnifyingglass", .mutedInk, 12)
@@ -35,6 +52,9 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private let favoritesTitle = label("Favorites", 12, .semibold, .mutedInk)
     private let favoritesView = Panel()
     private let filesTitle = label("Files", 12, .semibold, .mutedInk)
+    let sort = ActionButton("arrow.up.arrow.down", tip: "Sort files", size: 12, color: .mutedInk)
+    private(set) var order = FileOrder()
+    var onSort: ((FileOrder) -> Void)?
     let newFolder = ActionButton("folder.badge.plus", tip: "New folder (⌘⇧N)", size: 13, color: .mutedInk)
     private let collapse = ActionButton(
         "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left", tip: "Collapse all folders", size: 12,
@@ -53,13 +73,32 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private var current = ""
     private var expand = Set<String>()
     private var revealing = false
+    private var renameTarget: Entry?
+    private var renameRequests = Set<String>()
+    private(set) var nameField: NSTextField?
+    private var deferredReloads = Set<String>()
+    private var cancelled = false
+    var isRenaming: Bool { renameTarget != nil }
+    var onRename: ((Entry, String) -> Void)?
+    var onMove: ((Entry, String) -> Bool)?
+    private let dragType = NSPasteboard.PasteboardType("com.virgileblais.Zirconia.tree-node")
     var openItem: ((String) -> Void)?
+    var openTab: ((String) -> Void)?
     var context: ((Entry?) -> NSMenu?)?
-    var onSwitcher: ((NSView) -> Void)?
     var onSearchEnd: (() -> Void)?
     var icons = [String: FileIcon]() {
         didSet {
-            tree.reloadData()
+            let visible = tree.rows(in: tree.visibleRect)
+            if visible.location != NSNotFound {
+                for row in visible.location..<visible.end {
+                    guard let item = (tree.item(atRow: row) as? TreeNode)?.entry,
+                        oldValue[item.path] != icons[item.path],
+                        let cell = tree.view(atColumn: 0, row: row, makeIfNecessary: false) as? FileRow
+                    else { continue }
+                    cell.icon.apply(icons[item.path] ?? .fallback(item))
+                }
+            }
+            if !results.isHidden { results.refreshIcons() }
             setupFavorites()
         }
     }
@@ -69,7 +108,9 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         return current.parentPath
     }
     var expandedPaths: [String] { Array(expand) }
+    private var selectedHit: String?
     var searchTerm: String {
+        if let selectedHit { return selectedHit }
         let term = search.stringValue.trimmed
         let lower = term.lowercased()
         if lower.hasPrefix("tag:") { return String(term.dropFirst(4)).trimmed }
@@ -82,6 +123,17 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     }
     var resultCount: Int { results.matches.count }
     var displayedFileCount: Int { tree.numberOfRows }
+    func row(for path: String) -> Int? {
+        guard let node = find(path) else { return nil }
+        let row = tree.row(forItem: node)
+        return row < 0 ? nil : row
+    }
+    func anchor(for path: String) -> NSRect? {
+        guard !scroll.isHidden, let row = row(for: path) else { return nil }
+        let rect = tree.frameOfCell(atColumn: 0, row: row)
+        guard tree.visibleRect.intersects(rect) else { return nil }
+        return convert(rect, from: tree)
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -90,15 +142,16 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
             ?? NSApp.applicationIconImage
         brand.imageScaling = .scaleProportionallyDown
         folder.alignment = .left
-        folder.run = { [weak self] in if let self { self.onSwitcher?(self.folder) } }
-        chevron.run = folder.run
         collapse.run = { [weak self] in self?.collapseAll() }
+        sort.run = { [weak self] in
+            if let self { self.sortMenu().show(below: self.sort) }
+        }
         search.isBezeled = false
         search.isBordered = false
         search.drawsBackground = false
         search.textColor = .ink
         search.placeholderAttributedString = NSAttributedString(
-            string: "Search vault", attributes: [.foregroundColor: NSColor.mutedInk])
+            string: "Search folder", attributes: [.foregroundColor: NSColor.mutedInk])
         search.delegate = self
         search.focusRingType = .none
         search.controlSize = .regular
@@ -106,8 +159,8 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         search.cell?.isScrollable = true
         search.font = .systemFont(ofSize: 13)
         clear.run = { [weak self] in self?.endSearch(restoreFocus: true) }
-        search.setAccessibilityLabel("Search vault")
-        search.toolTip = "Search words, #tags or properties such as property:status=Draft"
+        search.setAccessibilityLabel("Search folder")
+        search.toolTip = "Search with AND, OR, NOT, “exact phrases”, #tags, before:MM-DD-YYYY or after:MM-DD-YYYY"
         let column = NSTableColumn(identifier: .init("file"))
         column.resizingMask = .autoresizingMask
         column.minWidth = 80
@@ -124,13 +177,22 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         tree.autosaveExpandedItems = false
         tree.dataSource = self
         tree.delegate = self
+        tree.registerForDraggedTypes([dragType])
+        tree.setDraggingSourceOperationMask(.move, forLocal: true)
+        tree.setDraggingSourceOperationMask([], forLocal: false)
         tree.target = self
         tree.action = #selector(pick)
         tree.context = { [weak self] in self?.context?($0) }
+        tree.openTab = { [weak self] in self?.openTab?($0) }
         tree.setAccessibilityLabel("Files")
         tree.onKey = { [weak self] code in
+            guard let self else { return false }
+            if code == 120, let item = self.tree.item(atRow: self.tree.selectedRow) as? TreeNode {
+                self.beginRename(item.entry)
+                return true
+            }
             guard code == 36 || code == 76 else { return false }
-            self?.pick()
+            self.pick()
             return true
         }
         scroll.documentView = tree
@@ -141,11 +203,16 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         empty.alignment = .center
         results.isHidden = true
         results.icon = { [weak self] in self?.icons[$0] }
-        results.activated = { [weak self] entry in self?.openItem?(entry.path) }
+        results.activated = { [weak self] entry in
+            guard let self else { return }
+            self.selectedHit = entry.target.isEmpty ? nil : entry.target
+            self.openItem?(entry.path)
+            self.selectedHit = nil
+        }
         add(
-            brand, folder, chevron, toggle, newNote, searchWell, magnifier, search, clear, favoritesTitle,
+            brand, folder, newNote, searchWell, magnifier, search, clear, favoritesTitle,
             favoritesView, filesTitle,
-            collapse, newFolder, scroll, empty, results, line, open, status, settings)
+            sort, collapse, newFolder, scroll, empty, results, line, open, status, settings)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -153,28 +220,27 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         super.layout()
         let w = bounds.width
         let h = bounds.height
-        toggle.place(w - 43, 7, 31, 30)
-        brand.place(11, 46, 35, 35)
-        let nameWidth = min(max(10, w - 119), ceil(folder.intrinsicContentSize.width) + 4)
-        folder.place(50, 48, nameWidth, 30)
-        chevron.place(50 + nameWidth, 51, 20, 24)
-        newNote.place(w - 43, 48, 31, 30)
-        searchWell.place(15, 92, w - 30, 30)
-        magnifier.place(23, 97, 17, 19)
-        search.place(44, 99, w - 87, 19)
-        clear.place(w - 40, 96, 22, 22)
+        brand.place(11, 7, 35, 35)
+        folder.place(50, 14, w - 97, 21)
+        newNote.place(w - 43, 9, 31, 30)
+        searchWell.place(15, 53, w - 30, 30)
+        magnifier.place(23, 58, 17, 19)
+        search.place(44, 60, w - 87, 19)
+        clear.place(w - 40, 57, 22, 22)
         clear.isHidden = search.stringValue.isEmpty
         let active = !search.stringValue.trimmed.isEmpty
         let pinned = !favorites.isEmpty && !active
         favoritesTitle.isHidden = !pinned
         favoritesView.isHidden = !pinned
-        favoritesTitle.place(21, 141, w - 35, 18)
+        favoritesTitle.place(21, 102, w - 35, 18)
         let pinnedHeight = CGFloat(min(favorites.count, 5) * 30)
-        favoritesView.place(11, 165, w - 22, pinnedHeight)
+        favoritesView.place(11, 126, w - 22, pinnedHeight)
         for (i, row) in favoritesView.subviews.enumerated() { row.place(0, CGFloat(i) * 30, w - 22, 29) }
-        let top: CGFloat = pinned ? 182 + pinnedHeight : 140
+        let top: CGFloat = pinned ? 143 + pinnedHeight : 101
         filesTitle.stringValue = active ? "Search results" : "Files"
-        filesTitle.place(21, top, w - 94, 18)
+        filesTitle.place(21, top, w - (active ? 42 : 122), 18)
+        sort.place(w - 97, top - 5, 26, 26)
+        sort.isHidden = active
         newFolder.place(w - 68, top - 5, 26, 26)
         collapse.place(w - 39, top - 5, 26, 26)
         collapse.isHidden = active
@@ -213,10 +279,36 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         needsLayout = true
     }
 
-    func use(_ vault: Vault, expanded: [String]) {
+    func sortMenu() -> NSMenu {
+        let menu = NSMenu()
+        for key in FileOrder.Key.allCases {
+            menu.entry(key.title, checked: key == order.key) { [weak self] in
+                self?.setOrder(FileOrder(key: key, descending: key.isDate))
+            }
+        }
+        menu.separator()
+        for descending in [false, true] {
+            let name =
+                order.key.isDate ? (descending ? "Newest First" : "Oldest First") : (descending ? "Z to A" : "A to Z")
+            menu.entry(name, checked: order.descending == descending) { [weak self] in
+                if let self { self.setOrder(FileOrder(key: self.order.key, descending: descending)) }
+            }
+        }
+        return menu
+    }
+    func setOrder(_ next: FileOrder) {
+        guard order != next else { return }
+        order = next
+        onSort?(next)
+        refreshRoot()
+    }
+    func use(_ vault: Vault, expanded: [String], order: FileOrder) {
+        cancelRename()
+        self.order = order
         self.vault = vault
         results.discard()
-        folder.title = vault.root.lastPathComponent
+        folder.stringValue = vault.root.lastPathComponent
+        folder.toolTip = vault.root.path
         current = ""
         expand = Set(expanded)
         search.stringValue = ""
@@ -226,6 +318,16 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         refreshRoot()
         needsLayout = true
     }
+    func expandFolders(_ paths: [String]) {
+        expand.formUnion(paths)
+        for path in paths {
+            if let node = find(path) { tree.expandItem(node) }
+        }
+    }
+    func updateExpandedPaths(_ transform: (String) -> String?) {
+        expand = Set(expand.compactMap(transform))
+    }
+
     func showStatus(_ state: IndexState) {
         status.stringValue = state.busy ? "Indexing \(state.visited.formatted())…" : "\(state.total.formatted()) files"
         status.toolTip = "\(state.indexed) indexed · \(state.deferred) cloud-only · \(state.failed) unreadable"
@@ -245,22 +347,72 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         // Don't enumerate a 100k-file folder or rebuild the outline on every edit.
         guard let vault else { return }
         let loadedRoot = root
+        let sort = order
         queue.async { [weak self, weak loadedRoot] in
-            let existence = paths.map { ($0, FileManager.default.fileExists(atPath: vault.url($0).path)) }
+            let existence = paths.map { path -> (String, Bool, Int64) in
+                var info = stat()
+                let exists = lstat(vault.url(path).path, &info) == 0
+                let date = sort.key == .created ? info.st_birthtimespec : info.st_mtimespec
+                return (path, exists, Int64(date.tv_sec) &* 1_000_000_000 &+ Int64(date.tv_nsec))
+            }
             DispatchQueue.main.async {
                 guard let self, self.root === loadedRoot else { return }
                 var parents = Set<String>()
-                for (path, exists) in existence {
+                for (path, exists, date) in existence {
                     let parent = path.parentPath
                     guard !parents.contains(parent), let node = self.find(parent), node.children != nil else {
                         continue
                     }
-                    if (node.lookup[path] != nil) != exists { parents.insert(parent) }
+                    if (node.lookup[path] != nil) != exists {
+                        parents.insert(parent)
+                    } else if sort.key.isDate, self.order == sort, let child = node.lookup[path], child.time != date {
+                        if self.isRenaming || paths.count > 64 || node.loading {
+                            parents.insert(parent)
+                        } else {
+                            self.updateTime(date, of: child, in: node)
+                        }
+                    }
                 }
                 for path in parents {
                     if let node = self.find(path) { self.request(node) }
                 }
             }
+        }
+    }
+    // Move one row on a date change. No directory walk, no read of sibling
+    // timestamps, and no rebuild of the outline while the user is typing.
+    private func updateTime(_ time: Int64, of item: TreeNode, in parent: TreeNode) {
+        guard parent.order == order, let children = parent.children else { return }
+        func before(_ a: TreeNode, _ b: TreeNode) -> Bool {
+            if a === b { return false }
+            if a.entry.directory != b.entry.directory { return a.entry.directory }
+            let less =
+                a.time == b.time ? a.entry.path.utf8.lexicographicallyPrecedes(b.entry.path.utf8) : a.time < b.time
+            return order.descending ? !less : less
+        }
+        func insertionPoint(skipping old: Int? = nil) -> Int {
+            var left = 0
+            var right = children.count - (old == nil ? 0 : 1)
+            while left < right {
+                let middle = (left + right) / 2
+                let index = middle >= (old ?? children.count) ? middle + 1 : middle
+                if before(children[index], item) { left = middle + 1 } else { right = middle }
+            }
+            return left
+        }
+        let old = insertionPoint()
+        guard old < children.count, children[old] === item else {
+            request(parent)
+            return
+        }
+        item.time = time
+        let position = insertionPoint(skipping: old)
+        guard position != old else { return }
+        parent.children?.remove(at: old)
+        parent.children?.insert(item, at: position)
+        if parent === root || tree.isItemExpanded(parent) {
+            let outlineParent = parent === root ? nil : parent
+            tree.moveItem(at: old, inParent: outlineParent, to: position, inParent: outlineParent)
         }
     }
     private func find(_ path: String) -> TreeNode? {
@@ -275,21 +427,28 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     }
     private func request(_ node: TreeNode) {
         guard let vault else { return }
+        if nameField != nil {
+            deferredReloads.insert(node.entry.path)
+            return
+        }
         if node.loading {
             node.invalidated = true
             return
         }
         node.loading = true
         let path = node.entry.path
-        let old = node.lookup
+        let sort = order
+        let old = node.order == order ? node.lookup : [:]
         queue.async { [weak self, weak node] in
             let loaded = Result { () throws -> ([TreeNode], [String: TreeNode], [TreeNode]) in
-                let entries = try vault.entries(in: path)
+                let entries = try vault.entries(in: path, order: sort)
                 var index = [String: TreeNode](minimumCapacity: entries.count)
                 var folders = [TreeNode]()
                 let items = entries.map { entry in
                     let found = old[entry.path]
-                    let child = (found?.entry.directory == entry.directory ? found : nil) ?? TreeNode(entry)
+                    let child =
+                        (found?.entry.directory == entry.directory && found?.entry.time == entry.time ? found : nil)
+                        ?? TreeNode(entry)
                     index[entry.path] = child
                     if entry.directory { folders.append(child) }
                     return child
@@ -299,9 +458,19 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
             DispatchQueue.main.async {
                 guard let self, let node, self.vault === vault else { return }
                 node.loading = false
+                if self.order != sort {
+                    node.invalidated = false
+                    self.request(node)
+                    return
+                }
+                if self.nameField != nil {
+                    self.deferredReloads.insert(path)
+                    return
+                }
                 switch loaded {
                 case .success((let items, let index, let folders)):
                     let timing = PerformanceTrace()
+                    node.order = sort
                     node.lookup = index
                     node.children = items
                     if node === self.root {
@@ -314,9 +483,15 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                     for child in folders where self.expand.contains(child.entry.path) {
                         self.tree.expandItem(child)
                     }
-                    if !self.current.isEmpty { self.selectCurrent(scroll: self.revealing) }
+                    if self.isRenaming {
+                        self.revealNameField()
+                    } else if !self.current.isEmpty {
+                        self.selectCurrent(scroll: self.revealing)
+                    }
                     timing.mark("Reveal current file")
-                case .failure(let e): self.empty.stringValue = e.localizedDescription
+                case .failure(let e):
+                    self.empty.stringValue = e.localizedDescription
+                    if self.renameTarget?.path.parentPath == path { self.cancelRename() }
                 }
                 self.needsLayout = true
                 if node.invalidated {
@@ -327,7 +502,11 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         }
     }
 
-    func select(_ path: String, reveal: Bool = true) {
+    func select(_ path: String, reveal: Bool = true, deferExpansion: Bool = false) {
+        if reveal && isRenaming && path != renameTarget?.path {
+            if nameField != nil { window?.makeFirstResponder(tree) }
+            renameTarget = nil
+        }
         let old = current
         current = path
         if old != path {
@@ -344,16 +523,23 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         }
         revealing = reveal
         if reveal { endSearch(restoreFocus: false) }
-        selectCurrent(scroll: reveal)
+        selectCurrent(scroll: reveal, allowExpansion: !deferExpansion)
     }
-    private func selectCurrent(scroll: Bool) {
+    func revealPendingSelection() {
+        if revealing { selectCurrent(scroll: true) }
+    }
+    var currentRowSelected: Bool {
+        tree.selectedRow >= 0 && (tree.item(atRow: tree.selectedRow) as? TreeNode)?.entry.path == current
+    }
+    private func selectCurrent(scroll: Bool, allowExpansion: Bool = true) {
+        guard !isRenaming else { return }
         var node = root
         var component = ""
         for name in current.split(separator: "/") {
             component = component.isEmpty ? String(name) : component + "/" + name
             guard let next = node.lookup[component] else { return }
             if next.entry.directory && !tree.isItemExpanded(next) {
-                if !scroll { return }
+                if !scroll || !allowExpansion { return }
                 tree.expandItem(next)
             }
             node = next
@@ -361,10 +547,145 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         guard node !== root else { return }
         let row = tree.row(forItem: node)
         if row >= 0 {
-            tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            if scroll { tree.scrollRowToVisible(row) }
+            if tree.selectedRow != row { tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
+            if scroll && !tree.visibleRect.contains(tree.rect(ofRow: row)) { tree.scrollRowToVisible(row) }
             revealing = false
         }
+    }
+
+    // Request only the missing ancestors. A just-created item may still be
+    // absent from the listing, or inside a folder that has never been opened.
+    func beginRename(_ item: Entry) {
+        guard !item.path.isEmpty else { return }
+        if nameField != nil { window?.makeFirstResponder(tree) }
+        endSearch(restoreFocus: false)
+        layoutSubtreeIfNeeded()
+        renameTarget = item
+        renameRequests.removeAll()
+        revealNameField()
+    }
+
+    private func revealNameField() {
+        guard let item = renameTarget, nameField == nil else { return }
+        var parent = root
+        var path = ""
+        for part in item.path.split(separator: "/") {
+            path = path.isEmpty ? String(part) : path + "/" + part
+            guard let node = parent.lookup[path] else {
+                if let vault, FileManager.default.fileExists(atPath: vault.url(item.path).path) {
+                    if parent.loading { return }
+                    // The index intentionally omits hidden and dependency folders.
+                    // Never keep listing the same parent for an invisible item.
+                    if renameRequests.insert(parent.entry.path).inserted {
+                        request(parent)
+                    } else {
+                        renameTarget = nil
+                    }
+                } else {
+                    renameTarget = nil
+                }
+                return
+            }
+            if node.entry.directory && path != item.path { tree.expandItem(node) }
+            parent = node
+        }
+        let row = tree.row(forItem: parent)
+        guard row >= 0 else {
+            renameTarget = nil
+            return
+        }
+        tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        tree.scrollRowToVisible(row)
+        tree.layoutSubtreeIfNeeded()
+        guard let cell = tree.view(atColumn: 0, row: row, makeIfNecessary: true) as? FileRow else {
+            renameTarget = nil
+            return
+        }
+        cell.layoutSubtreeIfNeeded()
+        let field = NSTextField(string: item.name)
+        field.setAccessibilityLabel(item.directory ? "Folder name" : "File name")
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.font = .systemFont(ofSize: 13)
+        field.delegate = self
+        field.autoresizingMask = [.width]
+        cell.name.isHidden = true
+        cell.addSubview(field)
+        let x = cell.name.frame.minX - 3
+        field.place(x, 3, cell.bounds.width - x - 2, 24)
+        nameField = field
+        cancelled = false
+        field.selectText(nil)
+        let stem = item.directory ? item.name : item.name.ns.deletingPathExtension
+        field.currentEditor()?.selectedRange = NSRange(location: 0, length: stem.units)
+    }
+
+    func cancelRename() {
+        cancelled = true
+        if nameField != nil { window?.makeFirstResponder(tree) }
+        renameTarget = nil
+    }
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard let field = nameField, notification.object as? NSTextField === field, let item = renameTarget else {
+            return
+        }
+        nameField = nil
+        renameTarget = nil
+        (field.superview as? FileRow)?.name.isHidden = false
+        field.removeFromSuperview()
+        let pending = deferredReloads
+        deferredReloads.removeAll()
+        if !cancelled && field.stringValue != item.name { onRename?(item, field.stringValue) }
+        for path in pending {
+            if let node = find(path) { request(node) }
+        }
+    }
+
+    // Only accept local rows from this outline. File URLs from Finder belong
+    // to attachment import, and must never be treated as a move.
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        guard !isRenaming, let node = item as? TreeNode, node !== root else { return nil }
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(node.entry.path, forType: dragType)
+        return pasteboardItem
+    }
+    private func dragSource(_ info: NSDraggingInfo) -> String? {
+        guard info.draggingSource as? NSOutlineView === tree else { return nil }
+        return info.draggingPasteboard.string(forType: dragType)
+    }
+    private func dropFolder(_ proposed: Any?) -> TreeNode? {
+        guard let node = proposed as? TreeNode else { return root }
+        return node.entry.directory ? node : find(node.entry.path.parentPath)
+    }
+    func dropDestination(_ source: String, in folder: String) -> String? {
+        guard !source.isEmpty, let item = find(source)?.entry, let target = find(folder),
+            target.entry.directory, folder != source.parentPath, !item.contains(folder)
+        else { return nil }
+        let destination = folder.ns.appendingPathComponent(item.name)
+        return target.lookup[destination] == nil ? destination : nil
+    }
+    func outlineView(
+        _ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
+        proposedChildIndex index: Int
+    ) -> NSDragOperation {
+        guard let source = dragSource(info), let folder = dropFolder(item),
+            dropDestination(source, in: folder.entry.path) != nil
+        else { return [] }
+        outlineView.setDropItem(folder === root ? nil : folder, dropChildIndex: NSOutlineViewDropOnItemIndex)
+        return .move
+    }
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int)
+        -> Bool
+    {
+        guard let source = dragSource(info), let folder = dropFolder(item) else { return false }
+        return drop(source, in: folder.entry.path)
+    }
+    func drop(_ source: String, in folder: String) -> Bool {
+        guard let path = dropDestination(source, in: folder), let entry = find(source)?.entry,
+            onMove?(entry, path) == true
+        else { return false }
+        if !folder.isEmpty { expandFolders([folder]) }
+        return true
     }
 
     func collapseAll() {
@@ -427,10 +748,20 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         if !q.isEmpty, let vault { results.search(q, vault: vault, names: false) } else { results.discard() }
     }
     func controlTextDidChange(_ obj: Notification) {
+        guard obj.object as? NSTextField === search else { return }
         refreshSearch()
         needsLayout = true
     }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        if control === nameField {
+            let cancel = command == #selector(NSResponder.cancelOperation(_:))
+            guard cancel || command == #selector(NSResponder.insertNewline(_:)) else { return false }
+            let returnToNote = renameTarget?.path == current
+            cancelled = cancel
+            window?.makeFirstResponder(tree)
+            if returnToNote { onSearchEnd?() }
+            return true
+        }
         switch command {
         case #selector(NSResponder.cancelOperation(_:)): endSearch(restoreFocus: true)
         case #selector(NSResponder.moveDown(_:)): results.select(1)

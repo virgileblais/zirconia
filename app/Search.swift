@@ -5,11 +5,11 @@ struct FileIcon: Codable, Equatable {
     let color: String
     static func fallback(_ entry: Entry) -> FileIcon {
         let kind = FileKind(entry.path)
-        if entry.directory { return FileIcon(symbol: "folder", color: "blue") }
+        if entry.directory { return FileIcon(symbol: "folder", color: "crystal") }
         let color: String
         switch kind {
         case .image: color = "teal"
-        case .video, .audio: color = "purple"
+        case .video, .audio: color = "crystal"
         case .model: color = "blue"
         case .pdf: color = "red"
         default: color = "gray"
@@ -29,9 +29,9 @@ final class FileBadge: Panel {
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    func apply(_ spec: FileIcon, size: CGFloat = 14, selected: Bool = false) {
+    func apply(_ spec: FileIcon, size: CGFloat = 14) {
         pictogram.image = symbol(spec.symbol, size, weight: .regular)
-        pictogram.contentTintColor = selected ? .zircon : .named(spec.color)
+        pictogram.contentTintColor = .named(spec.color)
         emoji.stringValue = pictogram.image == nil ? String(spec.symbol.prefix(1)) : ""
         emoji.font = .systemFont(ofSize: size + 1)
     }
@@ -56,7 +56,7 @@ final class FileRow: NSTableCellView {
     func display(_ entry: Entry, spec: FileIcon?, detail: Bool = false, selected: Bool = false) {
         self.detail = detail
         inset = detail ? 10 : 1
-        icon.apply(spec ?? .fallback(entry), size: detail ? 15 : 14, selected: selected)
+        icon.apply(spec ?? .fallback(entry), size: detail ? 15 : 14)
         name.stringValue = entry.title
         name.textColor = selected ? .zircon : .ink
         name.font = .systemFont(ofSize: detail ? 13.5 : 13, weight: selected || detail ? .medium : .regular)
@@ -79,8 +79,7 @@ final class FileRow: NSTableCellView {
 final class SelectionRow: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
         guard isSelected else { return }
-        NSColor.zircon.withAlphaComponent(darkMode ? 0.22 : 0.125).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 8, yRadius: 8).fill()
+        Crystal.paint(bounds.insetBy(dx: 2, dy: 1), radius: 9, dark: darkMode)
     }
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 }
@@ -122,12 +121,15 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
         scroll.documentView = table
         scroll.pin(to: self)
         empty.alignment = .center
+        empty.usesSingleLineMode = false
+        empty.maximumNumberOfLines = 3
+        empty.lineBreakMode = .byWordWrapping
         addSubview(empty)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
-        empty.place(5, 36, bounds.width - 10, 20)
+        empty.place(5, 26, bounds.width - 10, 54)
         table.tableColumns[0].width = max(25, scroll.contentSize.width)
     }
     func discard() {
@@ -182,6 +184,7 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
         if matches.indices.contains(i) { activated?(matches[i]) } else if matches.isEmpty { onEmptyReturn?() }
     }
     func numberOfRows(in tableView: NSTableView) -> Int { matches.count }
+    func refreshIcons() { table.reloadData() }
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SelectionRow() }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let id = NSUserInterfaceItemIdentifier("match")
@@ -295,94 +298,6 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
             } else {
                 results.openSelected()
             }
-        default: return false
-        }
-        return true
-    }
-}
-
-final class FindBar: Panel, NSSearchFieldDelegate {
-    let field = NSSearchField()
-    private let count = label("", 12, .regular, .secondaryLabelColor)
-    private let back = ActionButton("chevron.up", tip: "Previous match", size: 12)
-    private let next = ActionButton("chevron.down", tip: "Next match", size: 12)
-    private let dismiss = ActionButton("xmark", tip: "Close find bar", size: 12)
-    weak var editor: SourceEditor?
-    var onClose: (() -> Void)?
-    private var matches = [NSRange]()
-    private var index = 0
-    private var lastSource = ""
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        fill = .subtle
-        radius = 11
-        field.placeholderString = "Find in file"
-        field.delegate = self
-        field.focusRingType = .none
-        count.alignment = .right
-        add(field, count, back, next, dismiss)
-        back.run = { [weak self] in self?.move(-1) }
-        next.run = { [weak self] in self?.move(1) }
-        dismiss.run = { [weak self] in self?.onClose?() }
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override func layout() {
-        super.layout()
-        let w = bounds.width
-        field.place(8, 6, w - 190, 27)
-        count.place(w - 175, 11, 71, 18)
-        back.place(w - 99, 5, 28, 28)
-        next.place(w - 70, 5, 28, 28)
-        dismiss.place(w - 35, 5, 28, 28)
-    }
-    func start() {
-        if let editor {
-            let r = editor.sourceSelection
-            if r.length > 0 && r.length < 120 { field.stringValue = editor.source.slice(r) }
-        }
-        window?.makeFirstResponder(field)
-        field.selectText(nil)
-        refresh()
-    }
-    private func refresh() {
-        let term = field.stringValue
-        matches = []
-        index = 0
-        count.stringValue = ""
-        guard let editor, !term.isEmpty else { return }
-        lastSource = editor.source
-        let content = lastSource.ns
-        var cursor = 0
-        while cursor < content.length && matches.count < 20000 {
-            let match = content.range(
-                of: term, options: .caseInsensitive, range: NSRange(location: cursor, length: content.length - cursor))
-            if match.location == NSNotFound || match.length == 0 { break }
-            matches.append(match)
-            cursor = match.end
-        }
-        index = matches.firstIndex(where: { $0.location >= editor.sourceSelection.location }) ?? 0
-        move(0)
-    }
-    func move(_ direction: Int) {
-        guard let editor else { return }
-        if lastSource != editor.source {
-            refresh()
-            return
-        }
-        guard !matches.isEmpty else {
-            count.stringValue = "No matches"
-            return
-        }
-        index = (index + direction + matches.count) % matches.count
-        count.stringValue = "\(index+1) of \(matches.count)"
-        editor.focus(matches[index], edit: false, revealSyntax: true)
-        editor.text.showFindIndicator(for: editor.text.selectedRange())
-    }
-    func controlTextDidChange(_ obj: Notification) { refresh() }
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
-        switch command {
-        case #selector(NSResponder.cancelOperation(_:)): onClose?()
-        case #selector(NSResponder.insertNewline(_:)): move(NSEvent.modifierFlags.contains(.shift) ? -1 : 1)
         default: return false
         }
         return true

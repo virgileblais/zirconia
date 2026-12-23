@@ -9,7 +9,7 @@ import WebKit
 /// the check log are written to the caller's output directory.
 final class Verification {
     let app: Workspace
-    private let directory: URL
+    let directory: URL
     private var failures = [String]()
     private var checks = 0
     private var log = ""
@@ -58,19 +58,53 @@ final class Verification {
         app.window.appearance = NSAppearance(named: .aqua)
         app.window.setFrameOrigin(NSPoint(x: -6000, y: 50))
         app.window.orderFront(nil)
-        after(80) {
+        after(180) {
             self.check(false, "Integration timeout")
             self.finish()
         }
         trace("Starting native checks…")
+        testSourceSelection()
         app.didLoad = { [weak self] in
             guard let self else { return }
             self.app.didLoad = nil
-            self.after(0.9) { self.initial() }
+            self.after(0.9) {
+                if CommandLine.arguments.contains("--tree") {
+                    self.testTreeEdits { self.finish() }
+                } else if CommandLine.arguments.contains("--model") {
+                    self.testModel(only: true)
+                } else if CommandLine.arguments.contains("--batch") {
+                    self.testFolderReplacement { self.finish() }
+                } else if CommandLine.arguments.contains("--find") {
+                    self.testReplacement { self.finish() }
+                } else if CommandLine.arguments.contains("--diagrams") {
+                    self.testDiagrams { self.finish() }
+                } else {
+                    self.initial()
+                }
+            }
         }
         app.start()
+        check(
+            NSApp.mainMenu?.item(withTitle: "Links") == nil
+                && NSApp.mainMenu?.item(withTitle: "Format")?.submenu?.item(withTitle: "Add Property…") == nil,
+            "Expose link commands without a separate Links or properties menu")
+        check(
+            app.vault == nil && app.view.welcome != nil && !fm.fileExists(atPath: app.fixture.path),
+            "First launch offers Open Folder without creating sample notes")
+        snapshot("welcome")
+        do {
+            try fm.createDirectory(at: app.fixture.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: directory.appendingPathComponent("Notebook"), to: app.fixture)
+            guard app.use(app.fixture, path: NotebookFixture.home) else { throw AppError("Open the test folder") }
+            app.nav.favorites = NotebookFixture.pinned
+            app.nav.icons = NotebookFixture.icons
+            app.nav.expandFolders(NotebookFixture.expanded)
+        } catch {
+            check(false, error.localizedDescription)
+            finish()
+        }
     }
-    private func snapshot(_ name: String) {
+    func snapshot(_ name: String) {
         app.view.layoutSubtreeIfNeeded()
         app.window.displayIfNeeded()
         let area = app.view.bounds
@@ -106,7 +140,7 @@ final class Verification {
 
     private func initial() {
         trace("Loaded \(app.current), viewport \(editor.bounds), text \(editor.text.frame)")
-        check(app.current == Starter.home && app.loaded, "Open starter note")
+        check(app.current == NotebookFixture.home && app.loaded, "Open test note")
         check(app.nav.displayedFileCount >= 9, "Load nested files on demand")
         check(editor.text.textStorage != nil && editor.text.string.contains("The color of light"), "Populate TextKit")
         check(!editor.text.string.contains("![[") && editor.text.string.contains("\u{fffc}"), "Replace block markup")
@@ -125,6 +159,16 @@ final class Verification {
             check(false, "Image widget")
         }
         snapshot("live")
+        checkHeader(in: app)
+        let inset = editor.text.textContainerInset.width
+        app.view.toolbar.widthButton.performClick(nil)
+        app.view.layoutSubtreeIfNeeded()
+        check(
+            editor.fullWidth && editor.text.textContainerInset.width < inset
+                && app.view.toolbar.widthButton.image != nil, "Expand to full page width from the toolbar")
+        check(
+            performCommand("View", "Toggle Full Page Width") && !editor.fullWidth, "Restore reading width through View")
+        app.view.layoutSubtreeIfNeeded()
         app.window.appearance = NSAppearance(named: .darkAqua)
         after(0.45) {
             self.snapshot("dark")
@@ -132,7 +176,11 @@ final class Verification {
             self.app.window.setContentSize(NSSize(width: 780, height: 600))
             self.after(0.25) {
                 self.snapshot("compact")
-                self.check(self.app.view.inspector.isHidden, "Auto-hide inspector in compact mode")
+                self.checkHeader(in: self.app)
+                self.check(
+                    !self.app.view.toolbar.widthButton.isHidden && !self.app.view.toolbar.highlight.isHidden,
+                    "Prioritize width and highlighting on compact screens")
+                self.check(self.editor.bounds.width > 440, "A compact window keeps a wide editor")
                 self.app.window.setContentSize(NSSize(width: 1300, height: 848))
                 self.after(0.25) { self.editing() }
             }
@@ -141,10 +189,11 @@ final class Verification {
 
     private func editing() {
         let initial = editor.source
-        check(performCommand("View", "Toggle Source View"), "Route a menu command through the window responder chain")
+        check(performCommand("View", "Toggle Live/Raw"), "Route a menu command through the window responder chain")
         check(!editor.live && editor.text.string == initial, "Raw Markdown round trip")
         snapshot("raw")
-        app.setLive(true)
+        app.view.mode.live.performClick(nil)
+        check(editor.live && app.view.mode.selectedSegment == 0, "Switch back to Live with the glass control")
         let start = initial.ns.range(of: "A glass prism").location
         guard start != NSNotFound else {
             check(false, "Missing paragraph")
@@ -159,7 +208,9 @@ final class Verification {
             editor.source == initial.replacing(NSRange(location: start, length: 0), with: "🔹 "),
             "Type at a projected offset")
         clickMouseButton(3)
-        check(app.edited && app.current == Starter.home, "Back at the start of history leaves pending edits alone")
+        check(
+            app.edited && app.current == NotebookFixture.home, "Back at the start of history leaves pending edits alone"
+        )
         after(0.2) {
             self.check(self.performCommand("Edit", "Undo"), "Route Undo through the Edit menu")
             self.check(self.editor.source == initial, "Undo by source range")
@@ -221,7 +272,8 @@ final class Verification {
                     && table.sheet.source.contains("410 | =ROUND(299792.458/B1,1)"),
                 "Sort and adjust relative references")
             self.check(self.app.flush(), "Save edited note")
-            let disk = try? String(contentsOf: self.app.starter.appendingPathComponent(Starter.home), encoding: .utf8)
+            let disk = try? String(
+                contentsOf: self.app.fixture.appendingPathComponent(NotebookFixture.home), encoding: .utf8)
             self.check(disk == self.editor.source && disk?.contains("\u{fffc}") == false, "Disk contains only source")
             self.testModel()
         }
@@ -278,26 +330,76 @@ final class Verification {
         trace("Metal \(name): \(changed) of \(width*height) pixels differ from the background")
         return Double(changed) / Double(width * height)
     }
-    private func testModel() {
+    private func testModel(only: Bool = false) {
         app.open("Attachments/Prism.obj")
         after(1.0) {
             if let canvas = (self.app.preview?.content as? ModelView)?.canvas {
                 let coverage = self.captureModel(canvas, name: "prism")
                 self.check(canvas.frames > 0, "Submit Metal model frame")
                 self.check(coverage > 0.02 && coverage < 0.9, "Read shaded OBJ geometry from the Metal drawable")
-                canvas.toggleWire()
-                let wire = self.captureModel(canvas, name: "wireframe")
-                self.check(wire > 0.0005 && wire < coverage / 2, "Verify wireframe draws edges instead of filled faces")
-                canvas.toggleWire()
+                self.snapshot("orientation")
+                let start = canvas.camera
+                let anchor = NSPoint(x: canvas.bounds.midX + 52, y: canvas.bounds.midY)
+                func middle(_ type: CGEventType, x: CGFloat = 0, clicks: Int64 = 1, shift: Bool = false) {
+                    guard
+                        let mouse = CGEvent(
+                            mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: 100),
+                            mouseButton: .center)
+                    else { return }
+                    mouse.setIntegerValueField(.mouseEventClickState, value: clicks)
+                    mouse.flags = shift ? .maskShift : []
+                    guard let event = NSEvent(cgEvent: mouse) else { return }
+                    switch type {
+                    case .otherMouseDown: canvas.otherMouseDown(with: event)
+                    case .otherMouseDragged: canvas.otherMouseDragged(with: event)
+                    default: canvas.otherMouseUp(with: event)
+                    }
+                }
+                middle(.otherMouseDown)
+                middle(.otherMouseDragged, x: 28)
+                middle(.otherMouseUp, x: 28)
+                self.check(
+                    canvas.camera.pan.x > 0 && start.rotation == canvas.camera.rotation,
+                    "Middle drag pans without rotating the model")
+                middle(.otherMouseDown, shift: true)
+                middle(.otherMouseDragged, x: 65, shift: true)
+                middle(.otherMouseUp, x: 65, shift: true)
+                let orbit = canvas.camera.rotation
+                self.check(orbit != start.rotation, "Shift-middle drag orbits around the Z axis")
+                middle(.otherMouseDown, clicks: 2)
+                middle(.otherMouseUp, clicks: 2)
+                self.check(
+                    canvas.camera.rotation == orbit && canvas.camera.pan == .zero,
+                    "Fit preserves the current orientation")
+                canvas.home()
+                canvas.zoom(by: 1.28, at: anchor)
+                let zoomed = self.captureModel(canvas, name: "zoom")
+                self.check(
+                    zoomed > coverage * 1.4 && canvas.camera.pan.x < 0,
+                    "Cursor-centered zoom changes the shaded Metal frame")
+                for face in ModelCamera.Face.allCases {
+                    canvas.align(face)
+                    self.check(
+                        canvas.camera.rotation.act(face.normal).z > 0.999,
+                        "Orient the model to the \(face.rawValue) face")
+                }
+                canvas.home()
+                self.check(
+                    self.app.view.mode.live.title == "Live" && self.app.view.mode.raw.title == "Raw"
+                        && !self.app.view.mode.isHidden, "Use Live and Raw in the model viewer")
             } else {
                 self.check(false, "Load Metal model")
+            }
+            if only {
+                self.finish()
+                return
             }
             self.testNavigation()
             self.app.didLoad = {
                 self.app.didLoad = nil
                 self.after(0.12) {
                     self.check(
-                        self.app.current == Starter.home && self.editor.source.contains("| Red | 600 |"),
+                        self.app.current == NotebookFixture.home && self.editor.source.contains("| Red | 600 |"),
                         "Return to saved note")
                     self.app.follow("Refraction#^normal")
                     self.after(0.35) {
@@ -392,14 +494,31 @@ final class Verification {
                 self.check(
                     self.app.nav.resultCount == 1 && self.app.nav.searchTerm == "In progress",
                     "Filter the sidebar by an exact property value")
+                self.testSearchOperators()
+            }
+        }
+    }
+
+    private func testSearchOperators() {
+        app.searchVault("\"light changes direction\" AND #optics NOT aurora after:01-01-2000")
+        after(0.45) {
+            self.check(self.app.nav.resultCount == 1, "Combine phrases, tags, exclusion and dates in the sidebar")
+            if let input = self.app.window.firstResponder as? NSTextView {
+                input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            }
+            self.after(0.45) {
+                self.check(
+                    self.app.current == "Research/Refraction.md"
+                        && self.editor.source.slice(self.editor.sourceSelection).lowercased()
+                            == "light changes direction",
+                    "Jump to the matching phrase when opening a Boolean result")
                 self.app.nav.endSearch(restoreFocus: true)
                 self.testWatching()
             }
         }
     }
-
     private func testWatching() {
-        let file = app.starter.appendingPathComponent("External.md")
+        let file = app.fixture.appendingPathComponent("External.md")
         do {
             try "# Synced note\n\nAlphaquartz\n".write(to: file, atomically: true, encoding: .utf8)
         } catch {
@@ -423,7 +542,7 @@ final class Verification {
                         self.editor.focus(NSRange(location: self.editor.source.units, length: 0))
                         self.editor.text.insertText(
                             "Additional text.", replacementRange: self.editor.text.selectedRange())
-                        self.after(1.3) {
+                        self.after(0.45) {
                             let disk = try? String(contentsOf: file, encoding: .utf8)
                             self.check(
                                 disk == self.editor.source && disk?.hasSuffix("Additional text.") == true
@@ -433,12 +552,18 @@ final class Verification {
                     }
                 }
             }
+            let priorPosition = self.app.view.positionText
+            let priorText = self.editor.text.string
             self.app.open("External.md")
+            self.check(
+                !self.editor.isHidden && !self.editor.text.isEditable && self.editor.text.string == priorText
+                    && self.app.view.positionText == priorPosition && !priorPosition.isEmpty,
+                "Keep the old editor and status visible until the new note is ready")
         }
     }
 
     private func testPlainText() {
-        let file = app.starter.appendingPathComponent("Example.py")
+        let file = app.fixture.appendingPathComponent("Example.py")
         let source = "def welcome(name):\n    return 'Hello ' + name\n"
         do { try source.write(to: file, atomically: true, encoding: .utf8) } catch {
             check(false, error.localizedDescription)
@@ -462,7 +587,7 @@ final class Verification {
 
     private func testMedia() {
         let assets = directory.appendingPathComponent("fixtures", isDirectory: true)
-        let folder = app.starter.appendingPathComponent("Fixtures")
+        let folder = app.fixture.appendingPathComponent("Fixtures")
         do {
             if fm.fileExists(atPath: assets.path) {
                 try fm.copyItem(at: assets, to: folder)
@@ -523,7 +648,7 @@ final class Verification {
     private func testLiveChanges() {
         let file = "50% #2 [diamond].mdx"
         let rich = "---\nstatus: Draft\n---\n# Test 💎\n\nOne **bold** word\n\n==blue:Color== H~2~O and x^2^\n\n**End**"
-        do { try rich.write(to: app.starter.appendingPathComponent(file), atomically: true, encoding: .utf8) } catch {
+        do { try rich.write(to: app.fixture.appendingPathComponent(file), atomically: true, encoding: .utf8) } catch {
             check(false, error.localizedDescription)
             finish()
             return
@@ -583,12 +708,12 @@ final class Verification {
 
     private func testEmbeddedMedia() {
         let file = "Embeds.mdx"
-        let audio = fm.fileExists(atPath: app.starter.appendingPathComponent("Fixtures/clip.m4a").path)
+        let audio = fm.fileExists(atPath: app.fixture.appendingPathComponent("Fixtures/clip.m4a").path)
         let content =
             "# Playback\n\n" + (audio ? "![[/Fixtures/clip.m4a#t=31,47|480]]\n\n" : "")
             + "![[https://example.com|360x160]]\n\n"
             + String(repeating: "![[/Attachments/Dispersion.svg|630x210]]\n\n", count: 25)
-        do { try content.write(to: app.starter.appendingPathComponent(file), atomically: true, encoding: .utf8) } catch
+        do { try content.write(to: app.fixture.appendingPathComponent(file), atomically: true, encoding: .utf8) } catch
         {
             check(false, error.localizedDescription)
             finish()
@@ -664,7 +789,7 @@ final class Verification {
     private func testDelayedEmbed() {
         let note = "Incoming.md"
         let content = "# Waiting\n\n![[/Attachments/Late.svg|480x210]]\n"
-        do { try content.write(to: app.starter.appendingPathComponent(note), atomically: true, encoding: .utf8) } catch
+        do { try content.write(to: app.fixture.appendingPathComponent(note), atomically: true, encoding: .utf8) } catch
         {
             check(false, error.localizedDescription)
             finish()
@@ -683,8 +808,8 @@ final class Verification {
                 self.check(embed.preview == nil && embed.frame.height == 128, "Show a placeholder for a missing file")
                 do {
                     try self.fm.copyItem(
-                        at: self.app.starter.appendingPathComponent("Attachments/Dispersion.svg"),
-                        to: self.app.starter.appendingPathComponent("Attachments/Late.svg"))
+                        at: self.app.fixture.appendingPathComponent("Attachments/Dispersion.svg"),
+                        to: self.app.fixture.appendingPathComponent("Attachments/Late.svg"))
                 } catch {
                     self.check(false, error.localizedDescription)
                     self.finish()
@@ -697,7 +822,7 @@ final class Verification {
                     self.check(
                         self.editor.source == content && !self.app.edited,
                         "Resolving an embed leaves the note unchanged")
-                    self.testNewNote()
+                    self.testTreeEdits { self.testDiagrams { self.testReplacement { self.testNewNote() } } }
                 }
             }
         }
@@ -729,16 +854,16 @@ final class Verification {
             return
         }
         let external = scratch.appendingPathComponent("Wave #1.svg")
-        let original = app.starter.appendingPathComponent("Attachments/Dispersion.svg")
+        let original = app.fixture.appendingPathComponent("Attachments/Dispersion.svg")
         do { try fm.copyItem(at: original, to: external) } catch {
             check(false, error.localizedDescription)
             finish()
             return
         }
-        app.afterImports = {
+        app.afterFileOperations = {
             let text = self.editor.source
-            let first = self.app.starter.appendingPathComponent("Attachments/Wave #1.svg")
-            let second = self.app.starter.appendingPathComponent("Attachments/Wave #1 2.svg")
+            let first = self.app.fixture.appendingPathComponent("Attachments/Wave #1.svg")
+            let second = self.app.fixture.appendingPathComponent("Attachments/Wave #1 2.svg")
             let input = try? Data(contentsOf: external)
             self.check(
                 input != nil && (try? Data(contentsOf: first)) == input && (try? Data(contentsOf: second)) == input,
@@ -775,7 +900,7 @@ final class Verification {
             return
         }
         let original = editor.source
-        app.afterImports = {
+        app.afterFileOperations = {
             self.after(0.45) {
                 guard let block = self.editor.model.blocks.first(where: { $0.kind == "embed" }),
                     let image = self.editor.blockView(at: block.start) as? EmbedWidget,
@@ -803,7 +928,7 @@ final class Verification {
             && editor.text.readSelection(from: board, type: .png)
         check(accepted, "Accept a clipboard image without a file URL")
         if !accepted {
-            app.afterImports = nil
+            app.afterFileOperations = nil
             testPreviewSource()
         }
     }
@@ -813,7 +938,7 @@ final class Verification {
         after(0.35) {
             self.check(
                 self.app.file == nil && self.app.preview?.kind == .image && !self.app.view.mode.isHidden,
-                "Offer Preview and Source on an SVG")
+                "Offer Live and Raw on an SVG")
             self.app.didLoad = {
                 self.app.didLoad = nil
                 let original = self.editor.source
@@ -826,7 +951,7 @@ final class Verification {
                     self.app.toggleEditorMode()
                 }
                 self.after(0.4) {
-                    let saved = try? String(contentsOf: self.app.starter.appendingPathComponent(file), encoding: .utf8)
+                    let saved = try? String(contentsOf: self.app.fixture.appendingPathComponent(file), encoding: .utf8)
                     self.check(
                         self.app.preview?.kind == .image && saved == original + "\n<!-- Sample -->",
                         "Save source before returning to the image preview")
@@ -844,7 +969,7 @@ final class Verification {
         mesh[126] = 128
         mesh[127] = 63
         let path = "Attachments/Test.stl"
-        let url = app.starter.appendingPathComponent(path)
+        let url = app.fixture.appendingPathComponent(path)
         do { try mesh.write(to: url) } catch {
             check(false, error.localizedDescription)
             finish()
@@ -867,7 +992,7 @@ final class Verification {
     private func testLongLayout() {
         let file = "Layout.md"
         let content = String(repeating: "An **important** sentence between paragraphs.\n\n", count: 500) + "Last word."
-        do { try content.write(to: app.starter.appendingPathComponent(file), atomically: true, encoding: .utf8) } catch
+        do { try content.write(to: app.fixture.appendingPathComponent(file), atomically: true, encoding: .utf8) } catch
         {
             check(false, error.localizedDescription)
             finish()
@@ -887,7 +1012,7 @@ final class Verification {
         app.open(file)
     }
     private func testLargeFile() {
-        let file = app.starter.appendingPathComponent("Long.md")
+        let file = app.fixture.appendingPathComponent("Long.md")
         let content = String(repeating: "A long Markdown paragraph with **bold** text and 💎.\n", count: 21000)
         do { try content.write(to: file, atomically: true, encoding: .utf8) } catch {
             check(false, error.localizedDescription)
@@ -927,8 +1052,8 @@ final class Verification {
         }
         after(0.3) {
             self.check(
-                self.app.current.isEmpty && self.editor.source.isEmpty && self.app.view.inspector.isHidden,
-                "Clear the previous note and inspector on vault switch")
+                self.app.current.isEmpty && self.editor.source.isEmpty,
+                "Clear the previous note when opening a new folder")
             let files = try? self.fm.contentsOfDirectory(atPath: empty.path)
             self.check(files?.isEmpty == true, "Keep search index and preferences outside the vault")
             self.app.didLoad = {
@@ -938,13 +1063,61 @@ final class Verification {
                         && self.app.nav.icons["Fixtures"]?.symbol == "🎵",
                     "Restore custom file and folder icons after reopening a vault")
                 self.check(self.app.nav.favorites.contains("Created.md"), "Restore per-vault favorites")
-                self.testHistory()
+                self.testTabs()
             }
-            if !self.app.use(self.app.starter, path: "Created.md") {
-                self.check(false, "Reopen starter")
+            if !self.app.use(self.app.fixture, path: "Created.md") {
+                self.check(false, "Reopen test folder")
                 self.finish()
             }
         }
+    }
+    private func checkHeader(in workspace: Workspace) {
+        let view = workspace.view
+        view.layoutSubtreeIfNeeded()
+        let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        check(
+            buttons.allSatisfy { type in
+                guard let button = workspace.window.standardWindowButton(type) else { return false }
+                return !view.bounds.intersects(view.convert(button.bounds, from: button))
+            }, "Reserve native title bar space above the sidebar")
+        check(
+            !view.toolbar.isHidden && view.toolbar.frame.midY == view.mode.frame.midY
+                && view.toolbar.frame.maxX <= view.mode.frame.minX && view.toolbar.frame.minX >= view.forward.frame.maxX
+                && view.mode.glass.style == .clear && view.mode.live.title == "Live" && view.mode.raw.title == "Raw",
+            "Keep formatting and the glass Live/Raw control on one row")
+    }
+    private func testTabs() {
+        let old = editor.source
+        let range = old.ns.range(of: "First line")
+        editor.focus(range)
+        guard performCommand("File", "New Tab"), let tab = app.manager.workspaces.last, tab !== app else {
+            check(false, "Create a native tab through the File menu")
+            testHistory()
+            return
+        }
+        check(
+            tab.current.isEmpty && tab.session === app.session && tab.window.tabGroup === app.window.tabGroup
+                && tab.window.tabGroup?.windows.count == 2, "Create an empty tab in the same window and folder")
+        tab.didLoad = {
+            tab.didLoad = nil
+            self.after(0.2) {
+                self.checkHeader(in: tab)
+                self.check(
+                    tab.current == NotebookFixture.home && tab.window.tab.title == "The color of light"
+                        && tab.editor !== self.editor && self.editor.source == old
+                        && self.editor.sourceSelection == range,
+                    "Open a different note without changing the first tab's selection")
+                tab.window.performClose(nil)
+                self.after(0.2) {
+                    self.check(
+                        self.app.manager.workspaces.count == 1 && self.app.current == "Created.md"
+                            && self.app.window.isVisible,
+                        "Close one tab and preserve the original editor")
+                    self.testHistory()
+                }
+            }
+        }
+        tab.open(NotebookFixture.home)
     }
     private func testHistory() {
         guard let go = NSApp.mainMenu?.item(withTitle: "Go")?.submenu,

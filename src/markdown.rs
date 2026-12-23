@@ -1,6 +1,6 @@
 //! Parse Markdown once and expose source ranges to TextKit. All offsets crossing
 //! the native boundary count UTF-16 code units, and all ends are exclusive.
-use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 use serde::Serialize;
 use std::ops::Range;
@@ -8,12 +8,88 @@ use std::sync::LazyLock;
 
 #[derive(Debug, Default, Serialize)]
 pub struct Document {
+    pub title: Option<String>,
     pub spans: Vec<Span>,
     pub blocks: Vec<Block>,
     pub headings: Vec<Heading>,
     pub links: Vec<Link>,
     pub fields: Vec<Field>,
     pub words: usize,
+}
+
+/// Only a document-level heading can name a note. Consume the rendered text
+/// events so links, emphasis, escapes and inline code contribute their labels.
+#[derive(Default)]
+struct FirstHeading {
+    depth: usize,
+    text: Option<String>,
+    active: bool,
+}
+
+impl FirstHeading {
+    fn push(&mut self, event: &Event<'_>) {
+        if self.text.is_some() && !self.active {
+            return;
+        }
+        match event {
+            Event::Start(tag) => {
+                if self.depth == 0
+                    && matches!(
+                        tag,
+                        Tag::Heading {
+                            level: HeadingLevel::H1,
+                            ..
+                        }
+                    )
+                {
+                    self.active = true;
+                    self.text = Some(String::new());
+                }
+                self.depth += 1;
+            }
+            Event::End(tag) => {
+                self.depth = self.depth.saturating_sub(1);
+                if matches!(tag, TagEnd::Heading(_)) {
+                    self.active = false;
+                }
+            }
+            Event::Text(s) | Event::Code(s) if self.active => {
+                if let Some(text) = self.text.as_mut() {
+                    text.push_str(s);
+                }
+            }
+            Event::SoftBreak | Event::HardBreak if self.active => {
+                if let Some(text) = self.text.as_mut() {
+                    text.push(' ');
+                }
+            }
+            _ => {}
+        }
+    }
+    fn finish(self) -> Option<String> {
+        let mut text = self.text?;
+        if text.contains("==") {
+            static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"==(.+?)==").unwrap());
+            text = MARK
+                .replace_all(&text, |cap: &regex::Captures| {
+                    MARK_COLOR.replace(&cap[1], "").into_owned()
+                })
+                .into_owned();
+        }
+        Some(text.trim().to_string()).filter(|s| !s.is_empty())
+    }
+}
+
+/// Raw mode can use just the title without allocating the full span map.
+pub fn note_title(text: &str) -> Option<String> {
+    let mut heading = FirstHeading::default();
+    for event in Parser::new_ext(text, options()) {
+        heading.push(&event);
+        if heading.text.is_some() && !heading.active {
+            break;
+        }
+    }
+    heading.finish()
 }
 
 #[derive(Debug, Serialize)]
@@ -100,9 +176,8 @@ impl Positions {
 
 static SCRIPT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\^([^\^\s]+)\^|~([^~\s]+)~").unwrap());
-static MARK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"==(?:(yellow|blue|green|pink|purple|orange|#[0-9A-Fa-f]{6}):)?([^=\r\n]+)==")
-        .unwrap()
+static MARK_COLOR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(yellow|blue|green|pink|purple|orange|#[0-9A-Fa-f]{6}):").unwrap()
 });
 static TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)(#[\pL_][\pL\pN_/-]*)").unwrap());
@@ -269,10 +344,10 @@ fn callout(raw: &str) -> Option<Block> {
     let (default_icon, default_color) = match name.to_ascii_lowercase().as_str() {
         "warning" | "caution" => ("exclamationmark.triangle.fill", "orange"),
         "danger" | "error" => ("exclamationmark.octagon.fill", "red"),
-        "tip" | "idea" => ("lightbulb.fill", "purple"),
+        "tip" | "idea" => ("lightbulb.fill", "crystal"),
         "success" | "done" => ("checkmark.circle.fill", "green"),
         "question" => ("questionmark.circle.fill", "pink"),
-        _ => ("info.circle.fill", "blue"),
+        _ => ("info.circle.fill", "crystal"),
     };
     let attr = |i, default: &str| {
         header
@@ -322,7 +397,9 @@ pub fn parse(text: &str) -> Document {
     };
     let mut excluded: Vec<Range<usize>> = vec![];
     let mut sections: Vec<usize> = vec![];
+    let mut heading = FirstHeading::default();
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
+        heading.push(&event);
         let a = range.start;
         let b = trimmed_end(text, &range);
         let raw = &text[a..b];
@@ -346,12 +423,29 @@ pub fn parse(text: &str) -> Document {
             }
             Event::Start(Tag::Heading { level, .. }) => {
                 let n = level as usize;
-                let line = raw.lines().next().unwrap_or_default();
-                let title = line.trim_start_matches('#').trim_start();
-                let prefix = line.len() - title.len();
+                let (prefix, title) = if let Some((body, _)) = raw.rsplit_once('\n') {
+                    // A Setext heading can span multiple lines. Only hide
+                    // its underline, which may itself be exactly "==".
+                    excluded.push(a + body.len()..b);
+                    (0, body.trim_end_matches('\r'))
+                } else {
+                    let body = raw.trim_start_matches('#').trim_start();
+                    let prefix = raw.len() - body.len();
+                    let end = body.trim_end();
+                    let trimmed = end.trim_end_matches('#');
+                    // Preserve a literal final hash in headings like "C#".
+                    let title = if trimmed.len() < end.len()
+                        && (trimmed.is_empty() || trimmed.ends_with([' ', '\t']))
+                    {
+                        trimmed.trim_end()
+                    } else {
+                        end
+                    };
+                    (prefix, title)
+                };
                 span("heading", a, b, &n.to_string());
                 span("hide", a, a + prefix, "");
-                span("hide", a + line.len(), b, "");
+                span("hide", a + prefix + title.len(), b, "");
                 while let Some(&idx) = sections.last()
                     && doc.headings[idx].level >= n
                 {
@@ -364,10 +458,36 @@ pub fn parse(text: &str) -> Document {
                     body: pos.at(range.end),
                     end: pos.at(text.len()),
                     level: n,
-                    title: title.trim_end_matches('#').trim().to_owned(),
+                    title: title.trim().to_owned(),
                 });
             }
             Event::Start(Tag::CodeBlock(kind)) => {
+                // Leave an unfinished fence editable while the user types.
+                // A complete diagram is one source-mapped native block.
+                if let CodeBlockKind::Fenced(ref info) = kind
+                    && info
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("mermaid"))
+                    && let (Some(first), Some(last)) = (raw.find('\n'), raw.rfind('\n'))
+                {
+                    let marker = raw.as_bytes()[0];
+                    let opening = raw.bytes().take_while(|&ch| ch == marker).count();
+                    let closing = raw[last + 1..].trim();
+                    if opening >= 3
+                        && closing.len() >= opening
+                        && closing.bytes().all(|ch| ch == marker)
+                    {
+                        let mut diagram = block("mermaid", b);
+                        diagram.target = raw[first + 1..last.max(first + 1)]
+                            .trim_end_matches('\r')
+                            .to_owned();
+                        doc.blocks.push(diagram);
+                        span("codeblock", a, b, "mermaid");
+                        excluded.push(range);
+                        continue;
+                    }
+                }
                 let lang = match kind {
                     CodeBlockKind::Fenced(lang) => {
                         if let Some(first) = raw.find('\n') {
@@ -423,17 +543,25 @@ pub fn parse(text: &str) -> Document {
                 }
             }
             Event::Start(Tag::Item) => {
-                if ["- ", "+ ", "* "].iter().any(|x| raw.starts_with(x))
-                    && !raw[2..].starts_with("[ ] ")
-                    && !raw[2..].starts_with("[x] ")
-                    && !raw[2..].starts_with("[X] ")
+                // A tab can straddle the indentation consumed by the parent list.
+                // In that case the item range begins before the actual marker.
+                let item = raw.trim_start();
+                if matches!(item.as_bytes(), [b'-' | b'+' | b'*', b' ' | b'\t', ..])
+                    && !matches!(
+                        &item.as_bytes()[2..],
+                        [b'[', b' ' | b'x' | b'X', b']', b' ' | b'\t', ..]
+                    )
                 {
-                    span("bullet", a, a + 1, "");
+                    let marker = b - item.len();
+                    span("bullet", marker, marker + 1, "");
                 }
             }
             Event::TaskListMarker(done) => {
-                let start = if a >= 2 && matches!(&text.as_bytes()[a - 2..a], b"- " | b"+ " | b"* ")
-                {
+                let start = if a >= 2
+                    && matches!(
+                        &text.as_bytes()[a - 2..a],
+                        [b'-' | b'+' | b'*', b' ' | b'\t']
+                    ) {
                     a - 2
                 } else {
                     a
@@ -562,20 +690,30 @@ pub fn parse(text: &str) -> Document {
         span("hide", a, a + 1, "");
         span("hide", b - 1, b, "");
     }
-    for m in MARK.captures_iter(text) {
-        let r = m.get(0).unwrap().range();
-        if !allowed(r.start) {
+    // Pair delimiters across hard and soft line breaks. Ignore equals signs in
+    // literal spans, escaped markers, and Setext heading underlines.
+    let mut opening = None;
+    for (i, _) in text.match_indices("==") {
+        if !allowed(i)
+            || (i > 0 && matches!(text.as_bytes()[i - 1], b'=' | b'\\'))
+            || text.as_bytes().get(i + 2) == Some(&b'=')
+        {
             continue;
         }
-        let body = m.get(2).unwrap().range();
-        span(
-            "highlight",
-            r.start,
-            r.end,
-            m.get(1).map_or("yellow", |m| m.as_str()),
-        );
-        span("hide", r.start, body.start, "");
-        span("hide", body.end, r.end, "");
+        let Some(start) = opening.take() else {
+            opening = Some(i);
+            continue;
+        };
+        let inside = &text[start + 2..i];
+        let color = MARK_COLOR.captures(inside);
+        let (name, prefix) = color
+            .as_ref()
+            .map_or(("yellow", 0), |c| (&c[1], c[0].len()));
+        if prefix < inside.len() {
+            span("highlight", start, i + 2, name);
+            span("hide", start, start + 2 + prefix, "");
+            span("hide", i, i + 2, "");
+        }
     }
     for pattern in [&*TAG, &*ID] {
         for m in pattern.captures_iter(text) {
@@ -595,12 +733,29 @@ pub fn parse(text: &str) -> Document {
         }
     }
     doc.spans = spans;
+    doc.title = heading.finish();
     doc
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn note_name_uses_the_first_document_heading() {
+        for (text, expected) in [
+            (
+                "---\ntitle: Other\n---\n> # Quote\n\n- # List\n\n~~~\n# Code\n~~~\n## Sub\n# **Bright** [light](a.md) &amp; `ice` ###\n# Last",
+                Some("Bright light & ice"),
+            ),
+            ("Rose ==pink:quartz==\n============\n", Some("Rose quartz")),
+            ("# C#\n", Some("C#")),
+            ("#\n# Second\n", None),
+            ("## Subtitle\n", None),
+        ] {
+            assert_eq!(parse(text).title.as_deref(), expected, "{text:?}");
+            assert_eq!(note_title(text).as_deref(), expected, "{text:?}");
+        }
+    }
     #[test]
     fn structural_ranges_and_emoji() {
         let s = "---\ntags: [light, art]\n---\n# 💎 Optics\n\n*Hello* H~2~O and x^2^, ==pink:test==\n\n## Notes\n- [ ] Research [[Light scattering#Blue|color]]\n\n# End\n";
@@ -649,6 +804,67 @@ mod tests {
         assert_eq!(d.spans.iter().filter(|s| s.kind == "sub").count(), 1);
         assert_eq!(d.spans.iter().filter(|s| s.kind == "strike").count(), 1);
     }
+    #[test]
+    fn nested_list_markers_keep_their_indentation() {
+        let input = "- Root\n  - Child\n    + Grandchild\n\t\t* Deep\n  - [x] Done\n- Second\n\t- Tab\n\t\t- Another\n\n```txt\n  - literal\n```\n";
+        let doc = parse(input);
+        let markers: Vec<_> = doc
+            .spans
+            .iter()
+            .filter(|s| s.kind == "bullet")
+            .map(|s| s.start)
+            .collect();
+        let expected = [
+            "- Root",
+            "- Child",
+            "+ Grandchild",
+            "* Deep",
+            "- Second",
+            "- Tab",
+            "- Another",
+        ]
+        .map(|label| input.find(label).unwrap());
+        assert_eq!(markers, expected);
+        assert_eq!(doc.spans.iter().filter(|s| s.kind == "task").count(), 1);
+    }
+
+    #[test]
+    fn heading_delimiters_stay_distinct_from_literal_hashes_and_highlights() {
+        let source = "### C# ###\n\nTitle\nand subtitle\n==\n\n==green:color\nand light==\n";
+        let doc = parse(source);
+        assert_eq!(doc.headings[0].title, "C#");
+        assert_eq!(doc.headings[1].title, "Title\nand subtitle");
+        let marks: Vec<_> = doc.spans.iter().filter(|s| s.kind == "highlight").collect();
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].arg, "green");
+        assert_eq!(marks[0].start, source.find("==green").unwrap());
+    }
+    #[test]
+    fn highlights_can_include_line_breaks_and_equations() {
+        let text = "==blue:First 💎\nsecond = two\n\nlast== then ==more\nwords==\n\n`==code==`\n";
+        let doc = parse(text);
+        let marks: Vec<_> = doc.spans.iter().filter(|s| s.kind == "highlight").collect();
+        assert_eq!(marks.len(), 2);
+        assert_eq!(marks[0].arg, "blue");
+        assert_eq!(
+            marks[0].end,
+            "==blue:First 💎\nsecond = two\n\nlast=="
+                .encode_utf16()
+                .count()
+        );
+        assert_eq!(marks[1].arg, "yellow");
+    }
+    #[test]
+    fn diagrams_need_a_complete_fence() {
+        let text = "💎\n\n~~~~Mermaid\nflowchart LR\n  A-->B\n~~~~\n\n```mermaid\n```\n\n```mermaid\nunfinished\n";
+        let doc = parse(text);
+        assert_eq!(doc.blocks.len(), 2);
+        assert_eq!(doc.blocks[0].kind, "mermaid");
+        assert_eq!(doc.blocks[0].start, 4);
+        assert_eq!(doc.blocks[0].target, "flowchart LR\n  A-->B");
+        assert!(doc.blocks[1].target.is_empty());
+    }
+
     #[test]
     fn table_includes_rules() {
         let s = "| Price |\n|---|\n| 17 |\n<!-- zirconia:format A > 10 green -->\n\nOK";

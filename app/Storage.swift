@@ -62,19 +62,39 @@ struct FileText {
 }
 
 final class OpenFile: @unchecked Sendable {
-    let url: URL
+    private(set) var url: URL
     let decoded: FileText
     private let io = DispatchQueue(label: "Zirconia.write", qos: .userInitiated)
+    private let revisionLock = NSLock()
+    private var requestedRevision: UInt64 = 0
     private var lastWritten: Data
     private var saved: String
 
-    init(url: URL) throws {
+    // Bulk edits may touch only the exact local, regular file in the preview.
+    // Revalidate inside coordination too, including on an attempted undo.
+    private let localOnly: Bool
+    private static func requireLocal(_ file: URL, expected: URL) throws {
+        var metadata = stat()
+        guard file.standardizedFileURL.resolvingSymlinksInPath().path == expected.path,
+            isLocalFile(file), lstat(file.path, &metadata) == 0, metadata.st_size <= 16 * 1024 * 1024
+        else { throw AppError("This path no longer identifies an eligible local file.") }
+    }
+    var canRoundTrip: Bool {
+        io.sync { (try? decoded.data(decoded.content)) == lastWritten }
+    }
+
+    init(url: URL, localOnly: Bool = false) throws {
         self.url = url
+        self.localOnly = localOnly
+        if localOnly { try Self.requireLocal(url, expected: url) }
         // File coordination gives providers a chance to materialize a requested file.
         var error: NSError?
         var read: Result<Data, Error>?
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { file in
-            read = Result { try Data(contentsOf: file) }
+            read = Result {
+                if localOnly { try Self.requireLocal(file, expected: url) }
+                return try Data(contentsOf: file)
+            }
         }
         if let error { throw error }
         guard let data = try read?.get() else { throw StorageIssue.missing }
@@ -87,11 +107,16 @@ final class OpenFile: @unchecked Sendable {
         // Swift String equality folds canonically equivalent Unicode. Source
         // files must preserve exact bytes, including normalization changes.
         if !overwrite && saved.utf8.elementsEqual(content.utf8) { return }
+        if localOnly { try Self.requireLocal(url, expected: url) }
         let bytes = try decoded.data(content)
+        if localOnly && bytes.count > 16 * 1024 * 1024 {
+            throw AppError("The new text would exceed 16 MB.")
+        }
         var error: NSError?
         var writeError: Error?
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { path in
             do {
+                if localOnly { try Self.requireLocal(path, expected: url) }
                 if !overwrite {
                     guard FileManager.default.fileExists(atPath: path.path) else { throw StorageIssue.missing }
                     guard try Data(contentsOf: path) == lastWritten else { throw StorageIssue.conflict }
@@ -110,8 +135,17 @@ final class OpenFile: @unchecked Sendable {
     func save(_ content: String, overwrite: Bool = false) throws {
         try io.sync { try write(content, overwrite: overwrite) }
     }
+    func retarget(_ url: URL) { io.sync { self.url = url } }
+    func matchesDisk(at path: URL) -> Bool { io.sync { (try? Data(contentsOf: path)) == lastWritten } }
     func scheduleSave(_ content: String, completion: @escaping (Error?) -> Void) {
+        // A slow provider must not force a write of every intermediate
+        // keystroke. Only the newest pending revision needs to reach disk.
+        let revision = revisionLock.withLock {
+            requestedRevision &+= 1
+            return requestedRevision
+        }
         io.async {
+            guard self.revisionLock.withLock({ self.requestedRevision == revision }) else { return }
             do {
                 try self.write(content, overwrite: false)
                 DispatchQueue.main.async { completion(nil) }
@@ -124,6 +158,25 @@ final class OpenFile: @unchecked Sendable {
             DispatchQueue.main.async { completion(changed) }
         }
     }
+}
+
+/// Give sync providers a single move notification. Never replace an existing
+/// destination or automatically rename a version changed by another writer.
+func coordinatedMove(from: URL, to: URL, matching expected: OpenFile? = nil) throws {
+    let coordinator = NSFileCoordinator()
+    var error: NSError?
+    var result: Result<Void, Error>?
+    coordinator.coordinate(writingItemAt: from, options: .forMoving, writingItemAt: to, options: [], error: &error) {
+        source, destination in
+        result = Result {
+            if let expected, !expected.matchesDisk(at: source) { throw StorageIssue.conflict }
+            try FileManager.default.moveItem(at: source, to: destination)
+            coordinator.item(at: source, didMoveTo: destination)
+        }
+    }
+    if let error { throw error }
+    guard let result else { throw StorageIssue.missing }
+    try result.get()
 }
 
 final class VaultWatcher {

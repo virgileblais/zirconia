@@ -1,68 +1,57 @@
-# Zirconia
+# Zirconia 2.0.0
 
-A native Mac notebook for a folder of Markdown, code, documents, recordings and models. Open a folder in place, write in live Markdown, and follow links into individual paragraphs, table cells or moments in a recording.
+Zirconia is a native Mac editor for folders of Markdown, code, documents, recordings and 3D models. Write directly in your files, open several notes in tabs, and follow links into individual paragraphs, table cells or moments in a recording.
 
-![The editable Fieldbook with its file tree, live Markdown, outline, properties and backlinks](docs/Zirconia.png)
+![Zirconia in Live mode with the file tree, editing controls, an embedded SVG, a callout and a table](docs/Zirconia.png)
 
 ## Start writing
 
-Open `build/release/Zirconia.app`. The first launch creates a writable **Fieldbook** with sample notes, a vector illustration and a small OBJ model. Choose **Using Zirconia** in Favorites for an introduction.
+1. Open **Zirconia.app**. Choose **Open Folder** (⌘O) for a local, iCloud Drive or Dropbox folder, or **Open File** (⇧⌘O) for a single document.
+2. Press **⌘N**. Zirconia creates a file such as **untitled-1.md** immediately. Type a name in the file tree or press Return to start writing. Adding or editing the first top-level H1 names the note after that heading.
+3. Move the cursor onto a line in **Live** to see its Markdown. **⇧⌘E** toggles **Raw**. Select a word and type `**` to make it bold. Click the highlighter for yellow or right-click to choose a color.
+4. Use **⌘P** to open a file, **⌘T** for a tab and **⌥⌘N** for a window. Command-click or middle-click a file to open it in another tab.
+5. Press **⇧⌘F** to search the folder. Try `"red glass" AND #optics NOT draft`. Use **⌥⌘F** to replace text in the current file or **⇧⌥⌘F** to review replacements across files.
 
-- **⌘O** opens a folder, including one in iCloud Drive or Dropbox. **⌘N** creates a note.
-- **File → New Window** (**⌥⌘N**) opens the current file in a second window. To put a different file beside it, right-click that file in the sidebar and choose **Open in New Window**.
-- **⌘P** finds a file by name. **⇧⌘F** searches the vault. **⌘F** searches the open source.
-- Use the mouse’s **Back** and **Forward** buttons or **⌘[** and **⌘]** to revisit files.
-- **⇧⌘E** switches between Live and Raw. In Live, the line under your cursor shows its Markdown.
-- **⌘K** inserts a link. **⇧⌘K** embeds a file. Drop a file from Finder or paste a screenshot with **⌘V**.
-- **⌥⌘←** folds the current section. **⇧⌥⌘←** folds all sections. **⇧⌥⌘→** expands them.
-
-The [writing guide](docs/Notes.md) covers syntax, keyboard shortcuts, metadata, media clips, spreadsheet formulas, formatting rules and deep links.
+Changes write automatically. The [writing guide](docs/Notes.md) covers naming, keyboard shortcuts, file filters, Mermaid, tables, media and links.
 
 ## Build on macOS
 
-Use a Metal-capable Mac, macOS 26 or later, Xcode with the macOS 26 or newer SDK, and Rust 1.88 or newer with Cargo. Select Xcode as the active developer directory. The first build fetches the dependencies pinned in `Cargo.lock`. The app uses the system SQLite with FTS5.
+Use a Metal-capable Mac, macOS 26 or later, Xcode with the macOS 26 or newer SDK, and Rust 1.88 or newer with Cargo. Select Xcode as the active developer directory. The first build fetches dependencies pinned in `Cargo.lock`. The app uses the system SQLite with FTS5.
 
 ```sh
-make
-make run
+make package
+open build/release/Zirconia.app
 ```
 
-The default build targets the host architecture. The included build was tested on Apple silicon with macOS 27.2.1, Xcode 27.3 and Rust 1.99.1. The project targets macOS 26 for Liquid Glass. The Homebrew Rust standard library on the build Mac contains some objects built for macOS 27, so compatibility with macOS 26 still needs testing. The build is signed locally with an ad hoc identity. Distributing it on other Macs may require a Developer ID signature and notarization.
+This builds for the host architecture and creates `build/release/Zirconia-2.0.0.zip` plus `Zirconia.zip` for compatibility. The package uses an ad hoc signature. Distribution to other Macs may require Developer ID signing and notarization.
 
-| Command | Result |
+The 2.0.0 build was tested on Apple silicon with macOS 27.2.1, Xcode 27.3 and the official Rust 1.99.1 compiler and standard library. Use a Rust distribution whose standard library supports the macOS 26 deployment target. The build host's Homebrew Rust package targets macOS 27. Running on macOS 26 remains unverified.
+
+| Command | What it does |
 | --- | --- |
-| `make debug` | Build a debug app under `build/debug` |
-| `make check` | Check Rust formatting, Clippy diagnostics and Swift types |
-| `make test` | Run Rust tests, Swift core checks and a native debug session |
-| `make verify` | Exercise the release app and save native view captures in `build/release/verification` |
-| `make bench` | Measure indexing, a repeat scan, searching and a changed file in Rust |
-| `make stress` | Open, type and search in the app while indexing 100,000 synthetic notes |
-| `make package` | Verify the signature and write `build/release/Zirconia.zip` |
+| `make debug` | Builds under `build/debug` |
+| `make check` | Checks formatting, Clippy diagnostics and Swift types |
+| `make test` | Runs Rust tests, Swift core checks and a native debug session |
+| `make verify` | Exercises the optimized app and writes screenshots to `build/release/verification` |
+| `make bench` | Measures indexing, a repeat scan, searches and a single-file refresh |
+| `make stress` | Opens, edits, switches and searches notes in a 100,000-file folder |
 
-The [performance report](docs/Performance.md) describes two synthetic 100,000-note workloads, including inputs, timings and variability.
-
-The native checks require a logged-in graphical session. Optional `ffmpeg` and `cwebp` executables generate codec test files. Zirconia itself does not invoke them. Test vaults live in a temporary directory and are removed on normal test completion.
+The [performance report](docs/Performance.md) explains the workloads and results. Native checks require a graphical session. Optional `ffmpeg` and `cwebp` executables generate codec test files. The test notebook lives under `tests/` and stays out of the app bundle.
 
 ## Files and privacy
 
-Zirconia edits files in place. Your storage provider handles sync, recovery and version history. Autosave uses coordinated atomic writes and checks the previous bytes before replacement. If another window or application changes a file while you have unsaved edits, use **⌘S** to review the conflict. You can save a separate copy, cancel, reload the disk version or deliberately replace it.
+- Files stay in place. Your provider manages sync, recovery and version history. Coordinated atomic writes check the last known bytes before replacing a document. A conflicting edit requires a choice to keep editing, reload or replace the disk version.
+- Opening a file outside the current folder opens its parent folder. Importing an external attachment copies it into `Attachments`. If you switch notes during import, completed files remain there for later insertion.
+- The disposable index under `~/Library/Caches/Zirconia/Index` contains paths and local text. Icons, favorites, layout and the last folder are local Mac preferences. Tabs and windows for one folder share a single index and file watcher.
+- The index skips dotfiles, symbolic links, `node_modules` and `__pycache__`. Cloud-only files reported by macOS are indexed by name. A provider can download content when you open a file.
+- Embedded websites require a click and load in a nonpersistent WebKit session. Mermaid renders locally using a bundled [Mermaid runtime](https://mermaid.js.org/config/usage.html) and [license notices](Resources/Licenses/Mermaid.txt). The maintenance script `scripts/vendor-mermaid.sh` refreshes the pinned dependency. Normal builds and diagram rendering never invoke npm. MDX components remain plain source.
 
-- The sample vault lives in `~/Library/Application Support/Zirconia/Fieldbook`.
-- The disposable search index under `~/Library/Caches/Zirconia/Index` includes local text and file paths. Icons, favorites, layout and recently opened locations are local Mac preferences.
-- Opening an external file makes its parent directory the active vault if the file is outside the current vault. Importing an external attachment copies it in the background into the vault’s `Attachments` folder. If you switch notes during an import, completed files stay in that folder for insertion later.
-- The index skips dotfiles, symbolic links, `node_modules` and `__pycache__`. Files reported as cloud-only by macOS are cataloged by name. A provider may download content when you explicitly open a file.
-- Websites require a click to load in a nonpersistent WebKit session. MDX components remain source text. The app uses no accounts, telemetry or community plug-ins.
+## Implementation and limits
 
-## Implementation
+Rust parses Markdown, evaluates table formulas, reads meshes, matches text and maintains the incremental SQLite index. Swift hosts AppKit windows, Liquid Glass controls and TextKit. UTF-16 mappings keep displayed text, hidden delimiters, folds and native widgets aligned with the source. Previewers use ImageIO, PDFKit, Quick Look, AVFoundation, WebKit and MetalKit.
 
-Rust parses Markdown with source offsets, calculates pipe tables, parses meshes, and maintains an incremental SQLite search and backlink index. Independent readers, bounded worker queues and batched writes keep search available during a scan. The sidebar requests directories as they expand. Files are opened directly from disk.
-
-Swift implements the AppKit windows, Liquid Glass controls and TextKit editor. Windows showing the same folder share one index and file watcher. A projection maps displayed text to UTF-16 source ranges, so hidden punctuation, embedded controls and folds never enter the saved Markdown. Native previews use ImageIO, PDFKit, Quick Look, AVFoundation, WebKit and MetalKit. The Metal model viewer draws triangles on demand and supports rotation, zoom and wireframe.
-
-## Scope
-
-- Markdown and MDX files over 1 MiB open in editable source mode. The search index reads up to the first 4 MiB of each eligible text file. Search results are capped at 150 per query.
-- Text editing supports UTF-8 and byte-order-marked UTF-16 and UTF-32. Other files can use system previews. Available document renderers and media codecs vary by Mac.
-- Interactive tables support numeric formulas within a single Markdown table. The grid supports up to 256 columns and 200,000 cells including headers. Larger tables remain editable as source.
-- OBJ and STL previews render geometry with a built-in material. The mesh reader accepts up to 256 MiB and two million triangles. Other formats use available macOS previews.
-- Moving or renaming an item leaves link text in other notes unchanged. The [writing guide](docs/Notes.md) explains how to choose unambiguous destinations.
+- Above 1 MiB, text stays editable in Raw mode with visible-range coloring. The index reads up to 4 MiB per file and the sidebar shows up to 150 results. Folder replacement checks eligible local files up to 16 MiB each. It stages up to 500 candidate files per page with a 64 MiB target for the text and original bytes.
+- Text editing supports UTF-8 and byte-order-marked UTF-16 and UTF-32. Available document renderers and media codecs depend on macOS.
+- Live tables support numeric formulas within one Markdown table, up to 256 columns and 200,000 cells including headers. Larger tables remain editable as source.
+- The Metal viewer opens OBJ and STL geometry with a built-in material, up to 256 MiB and two million triangles. Other formats use available macOS previews.
+- Renames and moves update navigation, icons and favorites. Link text in other notes is left untouched. Review path-based links after renaming or moving their targets.

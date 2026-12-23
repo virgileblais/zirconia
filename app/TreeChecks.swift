@@ -1,0 +1,213 @@
+import AppKit
+
+extension Verification {
+    func testTreeEdits(_ done: @escaping () -> Void) {
+        guard let vault = app.vault else {
+            finish()
+            return
+        }
+        let fm = FileManager.default
+        func exists(_ path: String) -> Bool { fm.fileExists(atPath: vault.url(path).path) }
+        func typeName(_ name: String, cancel: Bool = false) {
+            guard let field = self.app.nav.nameField, let editor = field.currentEditor() as? NSTextView else {
+                self.check(false, "Focus the inline editor for \(name)")
+                return
+            }
+            editor.insertText(name, replacementRange: editor.selectedRange())
+            editor.doCommand(
+                by: cancel ? #selector(NSResponder.cancelOperation(_:)) : #selector(NSResponder.insertNewline(_:)))
+        }
+        app.create(folder: true, in: "")
+        check(exists("untitled-1") && app.window.attachedSheet == nil, "Immediately create a folder without a dialog")
+        after(0.25) {
+            self.check(
+                self.app.nav.nameField?.currentEditor()?.selectedRange.length == "untitled-1".units,
+                "Select the new folder name in the outline")
+            self.snapshot("rename")
+            typeName("Ideas")
+            self.check(exists("Ideas") && !exists("untitled-1"), "Commit a folder name on Return")
+            guard exists("Ideas") else {
+                self.app.nav.cancelRename()
+                done()
+                return
+            }
+            try? Data("keep".utf8).write(to: vault.url("Ideas/untitled-1.md"))
+            self.app.create(in: "Ideas")
+            let path = "Ideas/untitled-2.md"
+            self.check(
+                exists(path) && (try? String(contentsOf: vault.url("Ideas/untitled-1.md"), encoding: .utf8)) == "keep",
+                "Skip a conflicting untitled name without overwriting it")
+            self.after(0.35) {
+                self.check(
+                    self.app.current == path && self.app.editor.source.isEmpty
+                        && self.app.nav.nameField?.currentEditor()?.selectedRange
+                            == NSRange(location: 0, length: "untitled-2".units),
+                    "Reveal a new note in a collapsed folder and select only the stem")
+                typeName("Light 💎")
+                self.check(
+                    exists("Ideas/Light 💎.md") && self.app.current == "Ideas/Light 💎.md",
+                    "Rename a note in the tree and keep its extension")
+                self.after(0.25) {
+                    self.app.beginRename(Entry(path: self.app.current))
+                    self.after(0.15) {
+                        typeName("Discarded", cancel: true)
+                        self.check(
+                            exists("Ideas/Light 💎.md") && !exists("Ideas/Discarded.md") && !self.app.nav.isRenaming,
+                            "Escape cancels an inline rename")
+                        self.testTreeMoves(done)
+                    }
+                }
+            }
+        }
+    }
+    private func testTreeMoves(_ done: @escaping () -> Void) {
+        guard let vault = app.vault else {
+            finish()
+            return
+        }
+        let nav = app.nav
+        let source = "Ideas/Light 💎.md"
+        let destination = "Journal/Light 💎.md"
+        let fm = FileManager.default
+        nav.icons[source] = FileIcon(symbol: "bookmark", color: "yellow")
+        app.favorite(source)
+        check(
+            nav.dropDestination(source, in: "Ideas") == nil && nav.dropDestination("Ideas", in: "Ideas") == nil,
+            "Reject same-parent and recursive drag proposals")
+        check(
+            nav.drop(source, in: "Journal") && fm.fileExists(atPath: vault.url(destination).path)
+                && !fm.fileExists(atPath: vault.url(source).path) && app.current == destination
+                && nav.favorites.contains(destination) && nav.icons[destination]?.symbol == "bookmark",
+            "Drop the active note into a folder and retarget its favorite and icon")
+        after(0.3) {
+            self.check(
+                nav.drop("Ideas", in: "Journal")
+                    && fm.fileExists(atPath: vault.url("Journal/Ideas/untitled-1.md").path),
+                "Drop a folder with its contents intact")
+            self.after(0.3) {
+                self.check(
+                    nav.dropDestination("Journal", in: "Journal/Ideas") == nil,
+                    "Reject moving a folder into a descendant")
+                self.check(nav.drop(destination, in: "") && self.app.current == "Light 💎.md", "Move a file to the root")
+                self.after(0.25) { self.testSorting(done) }
+            }
+        }
+    }
+    private func testSorting(_ done: @escaping () -> Void) {
+        let nav = app.nav
+        let menu = nav.sortMenu()
+        let desired = FileOrder(key: .modified, descending: true)
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Date Modified"))
+        let value = app.prefs.data(forKey: app.key + "fileOrder")
+        check(
+            nav.order == desired && value.flatMap { try? JSONDecoder().decode(FileOrder.self, from: $0) } == desired,
+            "Remember date sorting for this folder")
+        after(0.35) {
+            let path = "Light 💎.md"
+            let other = "Using Zirconia.md"
+            let fm = FileManager.default
+            guard let vault = self.app.vault else {
+                self.finish()
+                return
+            }
+            try? fm.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: 1000)], ofItemAtPath: vault.url(path).path)
+            nav.refreshFolders(for: [path])
+            self.after(0.25) {
+                self.check(
+                    (nav.row(for: path) ?? -1) > (nav.row(for: other) ?? Int.max),
+                    "Reposition an older note without rebuilding the tree")
+                try? fm.setAttributes(
+                    [.modificationDate: Date().addingTimeInterval(300)], ofItemAtPath: vault.url(path).path)
+                nav.refreshFolders(for: [path])
+                self.after(0.25) {
+                    self.check(
+                        (nav.row(for: path) ?? Int.max) < (nav.row(for: other) ?? -1),
+                        "Raise the most recently modified note")
+                    nav.setOrder(FileOrder())
+                    self.after(0.2) { self.testHeadingNames(done) }
+                }
+            }
+        }
+    }
+    private func testHeadingNames(_ done: @escaping () -> Void) {
+        guard let vault = app.vault, let file = app.file else {
+            finish()
+            return
+        }
+        let editor = app.editor
+        let old = app.current
+        let content = "## Start\n\n# **Prism** / fire\n\n# Second\n\nBody 💎"
+        let name = "Prism - fire.md"
+        let selection = content.ns.range(of: "Body 💎")
+        editor.replace(NSRange(location: 0, length: editor.source.units), with: content, select: selection)
+        after(1) {
+            self.check(
+                self.app.current == name && editor.path == name && self.app.file === file && file.url == vault.url(name)
+                    && (try? String(contentsOf: file.url, encoding: .utf8)) == content
+                    && !FileManager.default.fileExists(atPath: vault.url(old).path),
+                "A changed first H1 automatically names the Markdown file using its rendered text")
+            self.check(
+                editor.sourceSelection == selection && editor.undo.canUndo && self.app.nav.favorites.contains(name),
+                "Keep the selection, undo history, and favorite after automatic naming")
+            editor.replace(editor.source.ns.range(of: "Second"), with: "Changed")
+            self.check(self.app.flush() && self.app.current == name, "Editing a later H1 leaves the filename alone")
+            let other = vault.url("Using Zirconia.md")
+            let original = try? Data(contentsOf: other)
+            editor.replace(editor.source.ns.range(of: "**Prism** / fire"), with: "Using Zirconia")
+            self.check(
+                self.app.flush() && self.app.current == name && original != nil
+                    && (try? Data(contentsOf: other)) == original,
+                "A conflicting title never replaces another file")
+            editor.undo.undo()
+            editor.replace(editor.source.ns.range(of: "**Prism** / fire"), with: "Spectrum")
+            self.check(
+                self.app.flush() && self.app.current == "Spectrum.md",
+                "Finish a pending title move before leaving a note")
+            editor.undo.undo()
+            self.check(self.app.flush() && self.app.current == name, "Undo the heading and filename together")
+            editor.replace(editor.source.ns.range(of: "Prism"), with: "PRISM")
+            self.check(
+                self.app.flush() && self.app.current == "PRISM - fire.md"
+                    && self.app.file?.url.lastPathComponent == "PRISM - fire.md",
+                "Retarget the active editor after a capitalization-only H1 edit")
+            editor.undo.undo()
+            self.check(self.app.flush() && self.app.current == name, "Undo a case-only file move")
+            let long = String(repeating: "💎", count: 200)
+            self.check(
+                (Markdown.filename(for: long, extension: "md")?.utf8.count ?? 0) == 255
+                    && Markdown.filename(for: "...", extension: "md") == nil,
+                "Keep names visible and within the filesystem byte limit")
+            self.testIconPicker()
+            done()
+        }
+    }
+    private func testIconPicker() {
+        let item = Entry(path: "Journal", directory: true)
+        let picker = app.iconPicker(for: item)
+        let panel = picker.view
+        panel.frame.origin = NSPoint(x: 260, y: 145)
+        (panel as? Panel)?.fill = .page
+        (panel as? Panel)?.stroke = .hairline
+        (panel as? Panel)?.radius = 15
+        app.view.addSubview(panel)
+        defer { panel.removeFromSuperview() }
+        picker.choices.first(where: { $0.0 == "heart" })?.1.performClick(nil)
+        picker.choose(color: "teal")
+        check(
+            app.nav.icons[item.path] == FileIcon(symbol: "heart", color: "teal") && picker.choices.count > 100,
+            "Pick a symbol and color for a folder")
+        snapshot("icons")
+        picker.category.selectedSegment = 1
+        picker.search.stringValue = "crystal"
+        picker.reload()
+        picker.choices.first?.1.performClick(nil)
+        picker.well.color = .hex(0x193C6B)
+        _ = picker.well.sendAction(picker.well.action, to: picker.well.target)
+        check(
+            app.nav.icons[item.path] == FileIcon(symbol: "💎", color: "#193C6B"), "Filter emoji and store a custom color"
+        )
+        picker.reset.performClick(nil)
+        check(app.nav.icons[item.path] == nil, "Reset the icon to the file type default")
+    }
+}

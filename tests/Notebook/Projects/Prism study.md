@@ -19,7 +19,7 @@ Double-click a cost to inspect the formula. Change a quantity and press Return t
 
 ## Model
 
-Drag to inspect the prism. Pinch to zoom and double-click to reset the view.
+Hold Shift and drag with the middle mouse button to orbit the prism. Pinch to zoom and double-click the middle button to fit the view.
 
 ![[/Attachments/Prism.obj|540x250]]
 

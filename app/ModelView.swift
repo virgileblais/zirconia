@@ -5,6 +5,7 @@ import simd
 private struct ModelUniforms {
     let rotation: simd_float4x4
     let viewport: SIMD4<Float>
+    let offset: SIMD4<Float>
 }
 
 final class ModelCanvas: MTKView, MTKViewDelegate {
@@ -13,9 +14,15 @@ final class ModelCanvas: MTKView, MTKViewDelegate {
     private var depth: MTLDepthStencilState!
     private var vertices: MTLBuffer?
     private var vertexCount = 0
-    private var pitch: Float = 0.25, yaw: Float = -0.55, zoom: Float = 2.62
-    private var wireframe = false
-    var loaded: ((Result<Int, Error>) -> Void)?
+    private(set) var camera = ModelCamera() {
+        didSet {
+            needsDisplay = true
+            onCameraChange?()
+        }
+    }
+    private var drag: (position: NSPoint, start: NSPoint)?
+    var onCameraChange: (() -> Void)?
+    var loaded: ((Result<Void, Error>) -> Void)?
     private(set) var frames = 0
     // An optional capture on the verification path reads the resolved GPU
     // surface. The regular viewer keeps its drawable framebuffer-only.
@@ -49,7 +56,9 @@ final class ModelCanvas: MTKView, MTKViewDelegate {
         d.isDepthWriteEnabled = true
         depth = gpu.makeDepthStencilState(descriptor: d)
         delegate = self
-        setAccessibilityLabel("3D model. Drag to rotate, scroll to zoom, double-click to reset.")
+        setAccessibilityLabel("3D model")
+        setAccessibilityHelp(
+            "Drag the middle button to pan or hold Shift to orbit. Use the wheel to zoom. Press F6 to fit.")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var error: UnsafeMutablePointer<CChar>?
             let model = z_model(url.path, &error)
@@ -70,62 +79,102 @@ final class ModelCanvas: MTKView, MTKViewDelegate {
                 }
                 self.vertices = buffer
                 self.vertexCount = count
-                self.loaded?(.success(count / 3))
+                self.loaded?(.success(()))
                 self.needsDisplay = true
             }
         }
     }
     required init(coder: NSCoder) { fatalError() }
 
-    override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { reset() } else { NSCursor.closedHand.push() }
+    override var acceptsFirstResponder: Bool { true }
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2 else {
+            super.otherMouseDown(with: event)
+            return
+        }
+        window?.makeFirstResponder(self)
+        if event.clickCount == 2 {
+            fit()
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        drag = (point, point)
+        NSCursor.closedHand.set()
     }
-    override func mouseUp(with event: NSEvent) { if event.clickCount != 2 { NSCursor.pop() } }
-    override func mouseDragged(with event: NSEvent) {
-        yaw += Float(event.deltaX) * 0.012
-        pitch += Float(event.deltaY) * 0.012
-        needsDisplay = true
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2 else {
+            super.otherMouseUp(with: event)
+            return
+        }
+        drag = nil
+        NSCursor.arrow.set()
+    }
+    override func otherMouseDragged(with event: NSEvent) {
+        guard event.buttonNumber == 2, let old = drag else {
+            super.otherMouseDragged(with: event)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        navigate(
+            dx: point.x - old.position.x, dy: point.y - old.position.y, flags: event.modifierFlags, anchor: old.start)
+        drag = (point, old.start)
+    }
+    func navigate(dx: CGFloat, dy: CGFloat, flags: NSEvent.ModifierFlags, anchor: NSPoint) {
+        if flags.contains(.shift) && !flags.intersection([.control, .command]).isEmpty {
+            zoom(by: exp(Float(dy) * 0.012), at: anchor)
+        } else if flags.contains(.shift) {
+            camera.orbit(dx: dx, dy: dy)
+        } else {
+            camera.pan += SIMD2<Float>(Float(dx), Float(dy)) * cameraScale
+        }
+    }
+    private var cameraScale: Float { 2 / max(1, Float(min(bounds.width, bounds.height))) }
+    func zoom(by factor: Float, at point: NSPoint) {
+        let anchor = SIMD2<Float>(Float(point.x - bounds.midX), Float(point.y - bounds.midY)) * cameraScale
+        camera.zoom(by: factor, around: anchor)
     }
     override func scrollWheel(with event: NSEvent) {
-        if superview?.enclosingScrollView != nil && !event.modifierFlags.contains(.option) {
+        let flags = event.modifierFlags
+        if enclosingScrollView != nil && window?.firstResponder !== self
+            && flags.intersection([.option, .shift]).isEmpty
+        {
             super.scrollWheel(with: event)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        if event.hasPreciseScrollingDeltas && !flags.contains(.option) {
+            navigate(dx: event.scrollingDeltaX, dy: -event.scrollingDeltaY, flags: flags, anchor: point)
         } else {
-            zoom = min(14, max(0.3, zoom * exp(Float(event.scrollingDeltaY) * 0.012)))
-            needsDisplay = true
+            let lines = Float(event.scrollingDeltaY) * (event.isDirectionInvertedFromDevice ? -1 : 1)
+            zoom(by: exp(-lines * (event.hasPreciseScrollingDeltas ? 0.012 : 0.14)), at: point)
         }
     }
     override func magnify(with event: NSEvent) {
-        zoom = min(14, max(0.3, zoom * Float(1 + event.magnification)))
-        needsDisplay = true
+        zoom(by: Float(1 + event.magnification), at: convert(event.locationInWindow, from: nil))
     }
-    func reset() {
-        pitch = 0.25
-        yaw = -0.55
-        zoom = 2.62
-        needsDisplay = true
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 97 { fit() } else { super.keyDown(with: event) }
     }
-    func toggleWire() {
-        wireframe.toggle()
-        needsDisplay = true
-    }
+    func fit() { camera.fit() }
+    func home() { camera = ModelCamera() }
+    func align(_ face: ModelCamera.Face) { camera.align(face) }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { needsDisplay = true }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
     }
     func draw(in view: MTKView) {
-        clearColor = darkMode ? MTLClearColorMake(0.12, 0.12, 0.16, 1) : MTLClearColorMake(0.955, 0.96, 0.98, 1)
+        clearColor = darkMode ? MTLClearColorMake(0.1, 0.112, 0.126, 1) : MTLClearColorMake(0.957, 0.969, 0.977, 1)
         guard let vertices, let pass = currentRenderPassDescriptor, let target = currentDrawable,
             let buffer = commands.makeCommandBuffer(), let encoder = buffer.makeRenderCommandEncoder(descriptor: pass)
         else { return }
-        let x = simd_quatf(angle: pitch, axis: [1, 0, 0])
-        let y = simd_quatf(angle: yaw, axis: [0, 1, 0])
         let aspect = max(0.01, Float(drawableSize.width / max(1, drawableSize.height)))
         var uniforms = ModelUniforms(
-            rotation: simd_float4x4(x * y), viewport: [min(1, 1 / aspect), min(1, aspect), zoom, 0])
+            rotation: simd_float4x4(camera.rotation), viewport: [min(1, 1 / aspect), min(1, aspect), camera.scale, 0],
+            offset: [camera.pan.x, camera.pan.y, 0, 0])
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depth)
-        encoder.setTriangleFillMode(wireframe ? .lines : .fill)
         encoder.setVertexBuffer(vertices, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<ModelUniforms>.stride, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertexCount)
@@ -139,29 +188,33 @@ final class ModelCanvas: MTKView, MTKViewDelegate {
 
 final class ModelView: Panel {
     let canvas: ModelCanvas
-    private let info = label("Reading geometry…", 11, .medium, .secondaryLabelColor)
-    private let reset = ActionButton("arrow.counterclockwise", tip: "Reset view", size: 13)
-    private let wire = ActionButton("cube.transparent", tip: "Toggle wireframe", size: 14)
+    private let info = label("Reading geometry…", 12, .medium, .mutedInk)
+    private let home = ActionButton("house", tip: "Home view", size: 14)
+    private let fit = ActionButton("arrow.up.left.and.arrow.down.right", tip: "Fit (F6)", size: 13)
+    private let cube = OrientationCube()
     init(url: URL) throws {
         canvas = try ModelCanvas(url: url)
         super.init(frame: .zero)
         canvas.pin(to: self)
-        add(info, reset, wire)
+        add(info, cube, home, fit)
         canvas.loaded = { [weak self] result in
             switch result {
-            case .success(let n): self?.info.stringValue = "\(n.formatted()) triangles"
+            case .success: self?.info.isHidden = true
             case .failure(let error): self?.info.stringValue = error.localizedDescription
             }
         }
-        reset.run = { [weak self] in self?.canvas.reset() }
-        wire.run = { [weak self] in self?.canvas.toggleWire() }
-        toolTip = "Drag to rotate. Pinch or Option-scroll to zoom."
+        cube.canvas = canvas
+        canvas.onCameraChange = { [weak self] in self?.cube.needsDisplay = true }
+        home.run = { [weak self] in self?.canvas.home() }
+        fit.run = { [weak self] in self?.canvas.fit() }
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
-        info.place(14, bounds.height - 29, bounds.width - 100, 18)
-        wire.place(bounds.width - 70, bounds.height - 35, 28, 28)
-        reset.place(bounds.width - 38, bounds.height - 35, 28, 28)
+        info.place(14, bounds.height - 32, bounds.width - 28, 20)
+        cube.isHidden = bounds.width < 290 || bounds.height < 190
+        cube.place(bounds.width - 116, 12, 104, 104)
+        home.place(bounds.width - 108, 10, 25, 25)
+        fit.place(bounds.width - 40, 10, 25, 25)
     }
 }

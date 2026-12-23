@@ -10,7 +10,7 @@ fn main() -> Result<()> {
         .transpose()?
         .unwrap_or(10_000);
     let dir = tempdir()?;
-    let root = dir.path().join("Fieldbook");
+    let root = dir.path().join("Notes");
     let db = dir.path().join("search.sqlite");
     let now = Instant::now();
     fs::create_dir_all(&root)?;
@@ -58,6 +58,10 @@ fn main() -> Result<()> {
         unique.as_str(),
         "Observation 3050",
         "atmospheric scattering",
+        "\"atmospheric scattering\"",
+        "scattering AND NOT aurora",
+        "after:01-01-2020 AND (scattering OR quartz)",
+        "before:01-01-2000",
         "tag:series12",
         "property:status=Draft",
         "no such word",

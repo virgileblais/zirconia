@@ -3,6 +3,102 @@ use tempfile::tempdir;
 use zirconia::vault::{Result, Vault};
 
 #[test]
+fn quoted_unicode_keeps_accents_and_punctuation() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path().join("Notes");
+    fs::create_dir(&root)?;
+    for (name, text) in [
+        ("One.md", "CAFÉ CRÈME and tea"),
+        ("Two.md", "CAFE CREME"),
+        ("Three.md", "café-crème"),
+        ("Four.md", "café - crème"),
+    ] {
+        fs::write(root.join(name), text)?;
+    }
+    let vault = Vault::new(&root, &dir.path().join("search.sqlite"))?;
+    vault.scan()?;
+    for (query, expected) in [
+        ("\"café crème\"", "One.md"),
+        ("\"cafe creme\"", "Two.md"),
+        ("\"CAFÉ-CRÈME\"", "Three.md"),
+        ("\"café - crème\"", "Four.md"),
+    ] {
+        let matches = vault.search(query, false, 50)?;
+        assert_eq!(matches.len(), 1, "{query} returned {matches:?}");
+        assert_eq!(matches[0].path, expected);
+    }
+    assert_eq!(vault.search(r#"NOT "café crème""#, false, 50)?.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn boolean_phrases_and_local_modified_dates() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path().join("Notes");
+    fs::create_dir(&root)?;
+    let dates = rusqlite::Connection::open_in_memory()?;
+    for (name, content, date) in [
+        ("A.md", "This is red glass. #light", "2024-02-28 23:59:59"),
+        ("B.md", "Green or red cut glass", "2024-02-29 00:00:00"),
+        ("C.md", "Green jade. #light", "2024-02-29 23:59:59"),
+        ("D.md", "Sapphire and red-glass", "2024-03-01 00:00:00"),
+        ("E.md", "Blue AND orange", "2024-03-01 00:00:01"),
+    ] {
+        let path = root.join(name);
+        fs::write(&path, content)?;
+        let seconds: u64 =
+            dates.query_row("SELECT unixepoch(?1,'utc')", [date], |row| row.get(0))?;
+        fs::File::options()
+            .write(true)
+            .open(path)?
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))?;
+    }
+    let vault = Vault::new(&root, &dir.path().join("search.sqlite"))?;
+    vault.scan()?;
+    let found = |query: &str| -> Result<String> {
+        let mut paths: Vec<_> = vault
+            .search(query, false, 50)?
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect();
+        paths.sort();
+        Ok(paths.iter().filter_map(|s| s.chars().next()).collect())
+    };
+    assert_eq!(found("red AND glass")?, "ABD");
+    assert_eq!(found("red OR green AND NOT jade")?, "ABD");
+    assert_eq!(found("(red OR green) AND NOT glass")?, "C");
+    assert_eq!(found("NOT (red OR green)")?, "E");
+    assert_eq!(found("green NOT #light")?, "B");
+    assert_eq!(found("\"red glass\"")?, "A");
+    assert_eq!(found("“red glass”")?, "A");
+    assert_eq!(found("\"red-glass\"")?, "D");
+    assert_eq!(found("\"AND\"")?, "DE");
+    assert_eq!(found("\"red cu\"")?, "");
+    assert_eq!(found("before:02-29-2024")?, "A");
+    assert_eq!(found("after:02-29-2024")?, "DE");
+    assert_eq!(found("after:02-28-2024 before:03-01-2024")?, "BC");
+    assert_eq!(found("after:02-29-2024 AND (sapphire OR #light)")?, "D");
+    assert_eq!(found("((green OR red) NOT jade) before:03-01-2024")?, "AB");
+    assert_eq!(found("\"missing\" OR \"red glass\"")?, "A");
+    let hit = &vault.search("green AND jade", false, 10)?[0];
+    assert_eq!(hit.target, "Green");
+    assert!(hit.snippet.contains("Green jade") && !hit.snippet.contains('\u{1}'));
+    for bad in [
+        "before:02-29-2025",
+        "after:03-04-25",
+        "before:12-31-0000",
+        "after:αα-22-44",
+        "red OR",
+        "NOT",
+        "(red OR jade",
+        "\"missing",
+    ] {
+        assert!(found(bad).is_err(), "{bad}");
+    }
+    Ok(())
+}
+
+#[test]
 fn indexing_publishes_complete_searchable_batches() -> Result<()> {
     let dir = tempdir()?;
     let root = dir.path().join("Notes");

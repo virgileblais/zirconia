@@ -7,7 +7,6 @@ final class WorkspaceManager {
     let prefs: UserDefaults
     private let testDomain: String?
     let scratch: URL?
-    let starter: URL
     private let cache: URL
 
     init(testing: Bool) {
@@ -23,9 +22,16 @@ final class WorkspaceManager {
             ? files.temporaryDirectory.appendingPathComponent("ZirconiaVerify-" + UUID().uuidString, isDirectory: true)
             : nil
         let cacheDir = scratch ?? files.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let support = scratch ?? files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         cache = cacheDir.appendingPathComponent("Zirconia/Index", isDirectory: true)
-        starter = support.appendingPathComponent("Zirconia/Fieldbook", isDirectory: true)
+        // Earlier versions stored an automatically generated example folder
+        // as the last workspace. Leave those files untouched on upgrade.
+        if !testing && !prefs.bool(forKey: "migratedLaunchFolder") {
+            let support = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            let example = support.appendingPathComponent("Zirconia/Fieldbook").path
+            if prefs.string(forKey: "lastFolder") == example { prefs.removeObject(forKey: "lastFolder") }
+            prefs.removeObject(forKey: "recent")
+            prefs.set(true, forKey: "migratedLaunchFolder")
+        }
     }
 
     func session(for root: URL) throws -> VaultSession {
@@ -44,7 +50,9 @@ final class WorkspaceManager {
     func newWindow(from source: Workspace, path: String? = nil) -> Workspace? {
         // A duplicate should show the latest text. Opening a different file
         // should never force a save or a conflict decision in the first window.
-        if (path == nil || path == source.current) && !source.flush() { return nil }
+        let duplicate = path == source.current
+        if (path == nil || duplicate) && !source.flush() { return nil }
+        let path = duplicate ? source.current : path
         if let path, source.fileURL(path, notify: true) == nil { return nil }
         source.storeState()
         let workspace = makeWorkspace(beside: source)
@@ -64,6 +72,26 @@ final class WorkspaceManager {
         guard workspaces.last !== workspace, let index = workspaces.firstIndex(of: workspace) else { return }
         workspaces.remove(at: index)
         workspaces.append(workspace)
+    }
+
+    @discardableResult
+    func newTab(from source: Workspace, path: String? = nil) -> Workspace? {
+        guard let vault = source.vault, source.window.attachedSheet == nil else { return nil }
+        if let path, source.fileURL(path, notify: true) == nil { return nil }
+        let duplicate = path == source.current
+        if duplicate && !source.flush() { return nil }
+        let path = duplicate ? source.current : path
+        source.storeState()
+        let next = makeWorkspace(beside: source)
+        guard next.use(vault.root, path: path, copying: source, blank: path == nil) else {
+            next.window.close()
+            return nil
+        }
+        source.window.addTabbedWindow(next.window, ordered: .above)
+        next.showWindow()
+        source.window.tabGroup?.selectedWindow = next.window
+        focused(next)
+        return next
     }
 
     func closed(_ workspace: Workspace) {
@@ -96,19 +124,19 @@ final class WorkspaceManager {
         }
     }
 
-    private var importing: Bool { workspaces.contains { $0.importsInProgress > 0 } }
+    private var hasPendingOperations: Bool { workspaces.contains { $0.pendingFileOperations > 0 } }
     var waitingToQuit: Bool { quitReply != nil }
 
     func requestQuit(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
-        if importing {
+        if hasPendingOperations {
             quitReply = reply
             return .terminateLater
         }
         return prepareToQuit() ? .terminateNow : .terminateCancel
     }
 
-    func importsFinished() {
-        guard let reply = quitReply, !importing else { return }
+    func fileOperationsFinished() {
+        guard let reply = quitReply, !hasPendingOperations else { return }
         quitReply = nil
         reply(prepareToQuit())
     }

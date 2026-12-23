@@ -162,7 +162,7 @@ final class EmbedWidget: InlineContent {
     required init?(coder: NSCoder) { fatalError() }
     // Reserve a slot immediately. Resolve paths and start native decoders
     // only near the viewport, preserving playback when a user scrolls away.
-    func updateVisibility(nearby: NSRect, retained: NSRect) {
+    override func updateVisibility(nearby: NSRect, retained: NSRect) {
         if !retained.intersects(frame), kind == .image, let preview {
             preview.removeFromSuperview()
             self.preview = nil

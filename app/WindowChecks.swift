@@ -25,8 +25,8 @@ extension Verification {
         check(
             command.isEnabled && command.keyEquivalent == "n"
                 && command.keyEquivalentModifierMask == [.command, .option]
-                && fileMenu.item(withTitle: "New Note…")?.keyEquivalentModifierMask == .command
-                && fileMenu.item(withTitle: "New Folder…")?.keyEquivalentModifierMask == [.command, .shift],
+                && fileMenu.item(withTitle: "New Note")?.keyEquivalentModifierMask == .command
+                && fileMenu.item(withTitle: "New Folder")?.keyEquivalentModifierMask == [.command, .shift],
             "New Window has a distinct keyboard shortcut")
         guard NSApp.sendAction(action, to: command.target, from: command),
             app.manager.workspaces.count == 2, let second = app.manager.workspaces.last, second !== app
@@ -36,7 +36,7 @@ extension Verification {
             return
         }
         check(
-            second.window !== app.window && second.window.isVisible && second.window.tabbingMode == .disallowed
+            second.window !== app.window && second.window.isVisible && second.window.tabGroup !== app.window.tabGroup
                 && second.editor !== editor && second.session === app.session,
             "Separate native windows share the vault session")
         second.didLoad = {
@@ -76,7 +76,10 @@ extension Verification {
                 "A clean window reloads a sibling’s save without losing its selection")
             self.testConcurrentEdits(second)
         }
-        check(performCommand("File", "Save", in: second) && !second.edited, "Save targets the receiving editor")
+        let commands = NSApp.mainMenu?.item(withTitle: "File")?.submenu?.items ?? []
+        check(
+            !commands.contains { $0.title.hasPrefix("Save") || $0.keyEquivalent == "s" },
+            "Write sibling edits automatically without any File menu save command")
     }
 
     private func testConcurrentEdits(_ second: Workspace) {
@@ -197,7 +200,7 @@ extension Verification {
             other.attach([attachment])
             other.window.performClose(nil)
             self.check(
-                other.window.isVisible && other.importsInProgress == 1 && self.app.importsInProgress == 1,
+                other.window.isVisible && other.pendingFileOperations == 1 && self.app.pendingFileOperations == 1,
                 "A close request waits for the window’s pending attachment")
             let reply = self.app.manager.requestQuit { allowed in
                 let files = [first, vault.url(path)]

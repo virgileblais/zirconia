@@ -42,6 +42,18 @@ import Foundation
         precondition(
             strong.editingRange(NSRange(location: 0, length: 4)) == NSRange(location: 0, length: wrapped.units))
         precondition(wrapped.slice(strong.rawRange(NSRange(location: 0, length: 4))) == "Only")
+        for wrapper in [
+            "**_word_**", "_word_", "~~word~~", "==green:word==", "[word](file.md)", "[[File|word]]",
+            "### word ###", "word\n====", "[**word**](notes.md)", "**==green:word==**",
+            "^word^", "~word~", "`word`", "### word", "> word", "```text\nword\n```", "==pink:word\nword==",
+        ] {
+            let input = "Other\n\n" + wrapper + "\n\nAfter"
+            let model = try Markdown.parse(input)
+            let body = input.ns.range(of: wrapper.contains("word\nword") ? "word\nword" : "word")
+            precondition(input.slice(model.includingFormatting(body)) == wrapper, wrapper)
+            let partial = input.ns.range(of: "ord")
+            precondition(model.includingFormatting(partial) == partial)
+        }
         let active = Projection(
             source: original, model: d, live: true, active: original.line(at: d.links[0].start), folded: [])
         precondition(active.display.contains("[[One#Two|notes]]"))
@@ -126,6 +138,75 @@ import Foundation
             try executable.save("revision")
             throw AppError("Recreated a deleted file without consent")
         } catch StorageIssue.missing {}
+        let lowercase = v.url("naming test.md")
+        let uppercase = v.url("Naming Test.md")
+        try Data("hello".utf8).write(to: lowercase)
+        try v.refresh(["naming test.md"])
+        guard v.validDestination("Naming Test.md", from: "naming test.md") else {
+            throw AppError("Case-only move rejected before coordination")
+        }
+        try coordinatedMove(from: lowercase, to: uppercase, matching: try OpenFile(url: lowercase))
+        let items = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        guard items.contains("Naming Test.md"), !items.contains("naming test.md") else {
+            throw AppError("Case-only move left the old name on disk")
+        }
+        try v.refresh(["naming test.md", "Naming Test.md"])
+        let foundNames = try v.search("naming", names: true).map(\.path)
+        guard foundNames == ["Naming Test.md"] else { throw AppError("Quick Open after changing case: \(foundNames)") }
+        try testFolderReplacement(v)
         print("Core checks passed: Rust bridge, live offsets, links, folds, tables, saves and conflicts")
+    }
+
+    private static func testFolderReplacement(_ folder: Vault) throws {
+        let fm = FileManager.default
+        let name = "Daily [2026], work"
+        let scope = folder.url(name)
+        try fm.createDirectory(at: scope, withIntermediateDirectories: true)
+        let doc = scope.appendingPathComponent("Document.md")
+        let stale = scope.appendingPathComponent("Stale.md")
+        let outside = folder.url("Outside.md")
+        let bytes = Data([0xff, 0xfe]) + "🌐 Match-07\r\nMatch-18\r\n".data(using: .utf16LittleEndian)!
+        let changed = Data([0xff, 0xfe]) + "🌐 Sample-07\r\nSample-18\r\n".data(using: .utf16LittleEndian)!
+        for url in [doc, stale, outside] { try bytes.write(to: url) }
+        try Data("Match-08\r\nDifferent\n".utf8).write(to: scope.appendingPathComponent("Mixed.md"))
+        let query = FolderQuery(
+            search: TextQuery(pattern: #"Match-(\d+)"#, mode: .regex), replacement: "Sample-$1",
+            include: FolderQuery.mask(for: name), exclude: "")
+        func preview() throws -> FolderPreview { try query.preview(in: folder, progress: Progress()) }
+        func write(_ plan: FolderPreview, undo: Bool = false, busy: Set<String> = []) -> FolderPreview {
+            FolderPreview.write(plan.files, in: folder, undo: undo, busy: busy, progress: Progress())
+        }
+        func contents(_ url: URL) throws -> Data { try Data(contentsOf: url) }
+        let plan = try preview()
+        guard plan.files.map(\.count) == [2, 2], plan.issues.first?.contains("Mixed.md") == true,
+            try contents(doc) == bytes
+        else { throw AppError("Invalid folder preview") }
+        try Data("Provider edit".utf8).write(to: stale)
+        let completed = write(plan)
+        guard completed.files.count == 1, completed.issues.count == 1,
+            try contents(doc) == changed, try contents(stale) == Data("Provider edit".utf8),
+            try contents(outside) == bytes
+        else { throw AppError("Overwrote external changes or altered original encoding") }
+        let reverted = write(completed, undo: true)
+        guard reverted.issues.isEmpty, try contents(doc) == bytes else {
+            throw AppError("Failed to undo a folder edit")
+        }
+        let second = try preview()
+        let skipped = write(second, busy: Set(second.files.map(\.path)))
+        guard skipped.files.isEmpty, skipped.issues.count == 1 else { throw AppError("Changed a busy document") }
+        let applied = write(second)
+        try Data("More changes".utf8).write(to: doc)
+        let conflict = write(applied, undo: true)
+        guard conflict.files.isEmpty, try contents(doc) == Data("More changes".utf8) else {
+            throw AppError("Undo dropped an external edit")
+        }
+        try bytes.write(to: doc)
+        let third = try preview()
+        try fm.removeItem(at: doc)
+        try fm.createSymbolicLink(at: doc, withDestinationURL: outside)
+        let refusal = write(third)
+        guard refusal.files.isEmpty, refusal.issues.count == 1, try contents(outside) == bytes else {
+            throw AppError("Accepted a symlink swapped in after preview")
+        }
     }
 }

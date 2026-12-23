@@ -72,12 +72,15 @@ pub unsafe extern "C" fn z_call(
             unsafe { (string(command)?, string(input)?, string(options)?) };
         match command {
             "parse" => return json(markdown::parse(input)),
+            "title" => return json(markdown::note_title(input)),
+            "find" => return json(crate::find::find(input, serde_json::from_str(options)?)?),
             "sheet" => return json(sheet::run(input, serde_json::from_str(options)?)?),
             _ => (),
         }
         let vault = unsafe { handle.as_ref() }.ok_or("Open a folder first.")?;
         match command {
-            "list" => json(vault.list(input)?),
+            "list" => json(vault.list_sorted(input, serde_json::from_str(options)?)?),
+            "candidates" => json(vault.candidates(serde_json::from_str(options)?)?),
             "scan" => json(vault.scan()?),
             "progress" => json(vault.progress()),
             "refresh" => json(vault.refresh(&serde_json::from_str::<Vec<String>>(options)?)?),

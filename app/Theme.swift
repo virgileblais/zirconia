@@ -9,19 +9,22 @@ extension NSColor {
     static func adaptive(_ light: Int, _ dark: Int) -> NSColor {
         NSColor(name: nil) { a in .hex(a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light) }
     }
-    static let zircon = NSColor.adaptive(0x5B51CC, 0xB4ADFF)
-    static let page = NSColor.adaptive(0xFFFFFF, 0x1D1D20)
-    static let ink = NSColor.adaptive(0x23242B, 0xE7E7EC)
-    static let mutedInk = NSColor.adaptive(0x676A76, 0xAEAFBB)
-    static let subtle = NSColor.adaptive(0xF4F5F8, 0x2A2A31)
-    static let hairline = NSColor.adaptive(0xE6E7EC, 0x393941)
+    // White glass needs a darker edge against paper. Use the edge color for
+    // interactive text to keep links and carets legible in either appearance.
+    static let zircon = NSColor.adaptive(0x324F64, 0xEFF9FF)
+    static let page = NSColor.adaptive(0xFFFFFF, 0x191B1E)
+    static let ink = NSColor.adaptive(0x202428, 0xEBEFF2)
+    static let mutedInk = NSColor.adaptive(0x616973, 0xB5BDC6)
+    static let subtle = NSColor.adaptive(0xF3F6F8, 0x272C30)
+    static let hairline = NSColor.adaptive(0xE1E7EB, 0x383F46)
     static let azure = NSColor.adaptive(0x2673CB, 0x79BCFF)
     static let colors = ["yellow", "orange", "pink", "purple", "blue", "green"]
     static func named(_ name: String) -> NSColor {
         let value = name.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         if value.count == 6, let rgb = Int(value, radix: 16) { return .hex(rgb) }
         switch value {
-        case "purple", "violet": return .zircon
+        case "purple", "violet": return .systemPurple
+        case "crystal", "silver": return .zircon
         case "indigo": return .systemIndigo
         case "blue": return .azure
         case "teal", "cyan": return .systemTeal
@@ -139,6 +142,34 @@ class HoverPanel: Panel {
     func hoverChanged() { needsDisplay = true }
 }
 
+/// Specular rim on the clear glass. Keep the dispersion on the edge so text
+/// always sits on a neutral surface, including with Reduce Transparency.
+final class Crystal: Panel {
+    var rimOnly = false
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        Self.paint(bounds, radius: radius, dark: darkMode, rimOnly: rimOnly)
+    }
+    static func paint(_ bounds: NSRect, radius: CGFloat, dark: Bool, rimOnly: Bool = false) {
+        guard !bounds.isEmpty else { return }
+        let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        if !rimOnly {
+            let top = NSColor.hex(dark ? 0x59636C : 0xFFFFFF, alpha: opaque ? 1 : 0.96)
+            let bottom = NSColor.hex(dark ? 0x363D44 : 0xDEE8EE, alpha: opaque ? 1 : 0.91)
+            NSGradient(starting: top, ending: bottom)?.draw(in: path, angle: 80)
+        }
+        let edge: CGFloat = rimOnly ? 0.8 : 1.15
+        path.append(
+            NSBezierPath(
+                roundedRect: bounds.insetBy(dx: edge, dy: edge), xRadius: radius - edge, yRadius: radius - edge))
+        path.windingRule = .evenOdd
+        let alpha: CGFloat = rimOnly ? 0.35 : 0.72
+        let spectrum = [0x8195AE, 0x96E5FF, 0xFFFFFF, 0xFFCDB0, 0xFFFFFF, 0xAEBFCF, 0xFFFFFF, 0x85CEE4]
+        NSGradient(colors: spectrum.map { NSColor.hex($0, alpha: alpha) })?.draw(in: path, angle: -18)
+    }
+}
+
 final class Glass: NSGlassEffectView {
     let content = Panel()
     init(radius: CGFloat, tint: NSColor? = nil) {
@@ -149,6 +180,12 @@ final class Glass: NSGlassEffectView {
         contentView = content
     }
     required init?(coder: NSCoder) { fatalError() }
+    func addRim() {
+        let rim = Crystal()
+        rim.radius = cornerRadius
+        rim.rimOnly = true
+        rim.pin(to: content)
+    }
 }
 
 class ActionButton: NSButton {
@@ -278,7 +315,7 @@ struct PromptField {
 
 func prompt(
     _ title: String, message: String = "", fields: [PromptField],
-    accept: String = "Save"
+    accept: String = "Apply"
 ) -> [String]? {
     let box = NSAlert()
     box.messageText = title
