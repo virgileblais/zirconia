@@ -68,6 +68,12 @@ final class Verification {
             guard let self else { return }
             self.app.didLoad = nil
             self.after(0.9) {
+                #if WINDOW_CAPTURES
+                    if CommandLine.arguments.contains("--glass") {
+                        self.captureWindows()
+                        return
+                    }
+                #endif
                 if CommandLine.arguments.contains("--tree") {
                     self.testTreeEdits { self.finish() }
                 } else if CommandLine.arguments.contains("--model") {
