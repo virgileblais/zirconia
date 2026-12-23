@@ -3,6 +3,35 @@ use tempfile::tempdir;
 use zirconia::vault::{Result, Vault};
 
 #[test]
+fn quoted_unicode_keeps_accents_and_punctuation() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path().join("Notes");
+    fs::create_dir(&root)?;
+    for (name, text) in [
+        ("One.md", "CAFÉ CRÈME and tea"),
+        ("Two.md", "CAFE CREME"),
+        ("Three.md", "café-crème"),
+        ("Four.md", "café - crème"),
+    ] {
+        fs::write(root.join(name), text)?;
+    }
+    let vault = Vault::new(&root, &dir.path().join("search.sqlite"))?;
+    vault.scan()?;
+    for (query, expected) in [
+        ("\"café crème\"", "One.md"),
+        ("\"cafe creme\"", "Two.md"),
+        ("\"CAFÉ-CRÈME\"", "Three.md"),
+        ("\"café - crème\"", "Four.md"),
+    ] {
+        let matches = vault.search(query, false, 50)?;
+        assert_eq!(matches.len(), 1, "{query} returned {matches:?}");
+        assert_eq!(matches[0].path, expected);
+    }
+    assert_eq!(vault.search(r#"NOT "café crème""#, false, 50)?.len(), 3);
+    Ok(())
+}
+
+#[test]
 fn boolean_phrases_and_local_modified_dates() -> Result<()> {
     let dir = tempdir()?;
     let root = dir.path().join("Notes");

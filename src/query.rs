@@ -1,7 +1,7 @@
 //! Folder search operators. SQL and FTS syntax are generated here, never
 //! taken from a note. Every user value crosses SQLite as a bound parameter.
 use crate::vault::{Entry, Result};
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, functions::FunctionFlags, params_from_iter};
 use std::collections::VecDeque;
 
 pub fn has_operators(q: &str) -> bool {
@@ -277,6 +277,9 @@ impl Query {
         if terms.len() > 64 {
             return Err("Use fewer words in this phrase.".into());
         }
+        if !negated {
+            self.highlights.push(value.clone());
+        }
         if terms.is_empty() {
             let literal = self.bind(value);
             return Ok(Condition::filter(format!(
@@ -292,13 +295,15 @@ impl Query {
                 .collect::<Vec<_>>()
                 .join(" AND ")
         };
-        if !negated {
-            self.highlights.push(value.clone());
-        }
         let mut condition = Condition::matches(format!("({pattern})"));
-        if exact && value.is_ascii() {
+        if exact {
+            // FTS tokenization folds accents and drops punctuation. Confirm
+            // the literal on hits only. SQLite's built-in lower is ASCII.
+            let lower = if value.is_ascii() { "lower" } else { "z_lower" };
             let literal = self.bind(value.to_lowercase());
-            condition.checks.push(format!(" AND (instr(lower(search.path),{literal})>0 OR instr(lower(search.body),{literal})>0)"));
+            condition.checks.push(format!(
+                " AND (instr({lower}(search.path),{literal})>0 OR instr({lower}(search.body),{literal})>0)"
+            ));
         }
         Ok(condition)
     }
@@ -339,6 +344,14 @@ pub fn search(c: &Connection, input: &str, limit: usize) -> Result<Vec<Entry>> {
             "SELECT f.path,{body} FROM files f WHERE {predicate} ORDER BY f.changed DESC,f.path LIMIT {limit}"
         )
     };
+    if !input.is_ascii() {
+        c.create_scalar_function(
+            "z_lower",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            |ctx| ctx.get::<String>(0).map(|s| s.to_lowercase()),
+        )?;
+    }
     let mut stmt = c.prepare(&sql)?;
     let entries = stmt.query_map(params_from_iter(&query.values), |row| {
         let marked: String = row.get(1)?;
