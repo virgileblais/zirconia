@@ -189,6 +189,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     var makeBlock: ((Block, String) -> InlineContent?)?
 
     private var editingLine: NSRange?
+    private var continuedHeading: (line: Int, level: Int)?
     private var updating = false
     private(set) var revision = 0
     private var parsed = 0
@@ -569,12 +570,19 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     // MARK: Text input and source-level undo
 
     private func setTypingStyle(at caret: Int) {
+        continuedHeading = nil
         var attributes = style.typing
         if live,
             let heading = model.headings.first(where: {
                 $0.start <= caret && (caret < $0.body || (caret == $0.body && editingLine?.location == $0.start))
             })
         {
+            let line = source.line(at: caret)
+            if EditorStyle.headingLevel(in: source, line: line) == nil {
+                // Setext headings get their level from a different line.
+                // Retain it locally until the parser sees the new text.
+                continuedHeading = (line.location, heading.level)
+            }
             attributes.merge(style.heading(heading.level, first: projection.visibleOffset(heading.start) == 0)) {
                 _, new in new
             }
@@ -591,7 +599,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         let visible = projection.visibleRange(line).clamped(to: storage.length)
         var next = style.typing
         storage.beginEditing()
-        if let level = EditorStyle.headingLevel(in: source, line: line),
+        let inherited = continuedHeading?.line == line.location ? continuedHeading?.level : nil
+        if let level = EditorStyle.headingLevel(in: source, line: line) ?? inherited,
             !model.spans.contains(where: { $0.kind == "codeblock" && $0.range.includes(line.location) })
         {
             let attributes = style.heading(level, first: visible.location == 0)

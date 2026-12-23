@@ -165,6 +165,13 @@ extension Verification {
                 title != nil && first == title && font(at: marker.units + 1) == title,
                 "Use H\(level) metrics on the insertion frame before and after parsing")
         }
+        editor.load("Title\n===\n", path: "Underlined.md", live: true)
+        editor.focus(NSRange(location: 5, length: 0))
+        let underlined = font(at: 0)
+        type("s")
+        check(
+            font(at: 5) == underlined && (underlined?.pointSize ?? 0) > editor.fontSize,
+            "Retain the level of an underlined heading during typing")
         editor.load("", path: "Return.md", live: true)
         editor.focus(NSRange(location: 0, length: 0))
         for i in 1...3 {
