@@ -198,6 +198,15 @@ final class Verification {
         clip.scroll(to: top)
         scroll.reflectScrolledClipView(clip)
         let header = app.view.header
+        check(
+            header.breadcrumbs.pathItems.map(\.title) == app.current.parentPath.split(separator: "/").map(String.init)
+                && header.breadcrumbs.pathItems.allSatisfy { $0.image == nil },
+            "Breadcrumbs contain only parent folders")
+        header.showParents(of: "Top/Child/Note.md")
+        check(header.breadcrumbs.pathItems.map(\.title) == ["Top", "Child"], "Preserve all parent folders")
+        header.showParents(of: "Root.md")
+        check(header.location.isHidden && header.breadcrumbs.pathItems.isEmpty, "Leave the root title area clear")
+        header.showParents(of: app.current)
         let actions = app.fileMenu(Entry(path: app.current))
         check(
             app.window.titleVisibility == .hidden && actions.item(withTitle: "Rename") != nil

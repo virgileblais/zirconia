@@ -292,6 +292,7 @@ final class WorkspaceView: Panel {
         editor.isHidden = !editable
         hasNote = editable && fileKind == .markdown
         sourcePreview = path.supportsSourcePreview
+        header.showParents(of: path)
         updateHeader()
         if sourcePreview { mode.selectedSegment = editable ? 1 : 0 }
         if let view { view.pin(to: page) }

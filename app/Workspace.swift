@@ -165,6 +165,11 @@ final class Workspace: NSObject, NSWindowDelegate {
         view.back.run = { [weak self] in self?.navigate(back: true) }
         view.forward.run = { [weak self] in self?.navigate(back: false) }
         view.header.sidebar.run = { [weak self] in self?.toggleSidebar() }
+        view.header.onFolder = { [weak self] path in
+            guard let self else { return }
+            if !self.view.sidebarVisible { self.toggleSidebar() }
+            self.nav.select(path)
+        }
         view.mode.onChange = { [weak self] live in self?.setLive(live) }
         view.toolbar.onLink = { [weak self] in self?.insertLink() }
         view.toolbar.widthButton.run = { [weak self] in self?.toggleWidth() }

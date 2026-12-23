@@ -24,6 +24,11 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
     let forward = ToolbarCommand("Forward", symbol: "chevron.right", label: "Go forward", navigation: true)
     let sidebar = ToolbarCommand("Sidebar", symbol: "sidebar.left", label: "Toggle Sidebar", navigation: true)
     let brand = NSToolbarItem(itemIdentifier: .init("Zirconia.Logo"))
+    let location = NSToolbarItem(itemIdentifier: .init("Zirconia.Location"))
+    let breadcrumbs = NSPathControl()
+    private lazy var pathWidth = breadcrumbs.widthAnchor.constraint(equalToConstant: 60)
+    private var naturalWidth: CGFloat = 0
+    var onFolder: ((String) -> Void)?
     let formatting = NSToolbarItem(itemIdentifier: .init("Zirconia.Formatting"))
     let modeItem = NSToolbarItem(itemIdentifier: .init("Zirconia.Mode"))
     let mode = ModePicker()
@@ -51,6 +56,22 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
         brand.visibilityPriority = .high
         brand.view = logo
 
+        breadcrumbs.translatesAutoresizingMaskIntoConstraints = false
+        breadcrumbs.pathStyle = .standard
+        breadcrumbs.isEditable = false
+        breadcrumbs.setDraggingSourceOperationMask([], forLocal: true)
+        breadcrumbs.setDraggingSourceOperationMask([], forLocal: false)
+        breadcrumbs.backgroundColor = .clear
+        breadcrumbs.target = self
+        breadcrumbs.action = #selector(selectFolder)
+        breadcrumbs.setAccessibilityLabel("Containing folders")
+        pathWidth.isActive = true
+        location.label = "Containing folders"
+        location.view = breadcrumbs
+        location.isBordered = false
+        location.autovalidates = false
+        location.isHidden = true
+
         formatting.label = "Formatting"
         formatting.view = strip
         formatting.isBordered = false
@@ -67,7 +88,7 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [
             brand.itemIdentifier, sidebar.itemIdentifier, .sidebarTrackingSeparator,
-            back.itemIdentifier, forward.itemIdentifier,
+            back.itemIdentifier, forward.itemIdentifier, location.itemIdentifier,
             .flexibleSpace, formatting.itemIdentifier, .flexibleSpace, modeItem.itemIdentifier,
         ]
     }
@@ -78,13 +99,42 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
         _ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
-        [brand, sidebar, back, forward, formatting, modeItem].first { $0.itemIdentifier == id }
+        [brand, sidebar, back, forward, location, formatting, modeItem].first { $0.itemIdentifier == id }
+    }
+
+    func showParents(of file: String) {
+        let parent = file.parentPath
+        let names = parent.split(separator: "/").map(String.init)
+        guard names != breadcrumbs.pathItems.map(\.title) else { return }
+        // Supplying the relative components directly avoids asking AppKit
+        // to resolve file icons or expose the absolute storage path.
+        let items = names.map { name in
+            let item = NSPathControlItem()
+            item.attributedTitle = NSAttributedString(
+                string: name, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)])
+            return item
+        }
+        naturalWidth = ceil(items.reduce(0) { $0 + $1.attributedTitle.size().width + 20 })
+        breadcrumbs.pathItems = items
+        breadcrumbs.toolTip = parent.isEmpty ? nil : parent
+        location.isHidden = items.isEmpty
+    }
+
+    @objc private func selectFolder() {
+        guard let clicked = breadcrumbs.clickedPathItem,
+            let i = breadcrumbs.pathItems.firstIndex(of: clicked)
+        else { return }
+        onFolder?(breadcrumbs.pathItems[...i].map(\.title).joined(separator: "/"))
     }
 
     func fit(width: CGFloat, sidebarVisible: Bool) {
         // The traffic lights, logo and momentary sidebar button move into
         // the document's row when the split view collapses.
-        strip.fit(in: width - (sidebarVisible ? 232 : 422))
+        let remaining = width - (sidebarVisible ? 232 : 422)
+        let limit = formatting.isHidden ? remaining : min(remaining - 176, remaining * 0.32)
+        let path = min(naturalWidth, max(48, limit))
+        if path > 0 && pathWidth.constant != floor(path) { pathWidth.constant = floor(path) }
+        strip.fit(in: remaining - path)
     }
 
     func show(formatting enabled: Bool, mode: Bool) {
