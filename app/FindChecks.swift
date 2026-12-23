@@ -33,9 +33,12 @@ extension Verification {
                 self.check(
                     self.app.view.split?.document.topAlignedAccessoryViewControllers.first?.view === find
                         && find.glass.contentView === find.field.superview && find.glass.tintColor == nil
+                        && find.replacementGlass.contentView === find.replacement.superview
+                        && find.replaceOne.bezelStyle == .glass && find.replaceAll.bezelStyle == .glass
+                        && abs(find.field.frame.midY - find.count.frame.midY) <= 1
                         && find.bounds.height == find.height && frame.minY >= top,
                     "Keep the visible search result below the native glass find accessory")
-                self.snapshot("find", of: find.glass.content)
+                self.snapshot("find", of: find)
                 self.check(self.performCommand("Edit", "Find Previous"), "Navigate with the Edit menu")
                 self.after(0.15) {
                     self.check(editor.source.slice(editor.sourceSelection) == "Item-15", "Wrap to the last match")

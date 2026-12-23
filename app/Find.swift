@@ -1,5 +1,12 @@
 import AppKit
 
+extension NSTextField {
+    func placeCount(_ x: CGFloat, centerY: CGFloat, width: CGFloat) {
+        let height = ceil(intrinsicContentSize.height)
+        place(x, centerY - height / 2, width, height)
+    }
+}
+
 final class FindOptions: Panel {
     private let modes = NSPopUpButton()
     private let flags = NSSegmentedControl(labels: ["Aa", "Word"], trackingMode: .selectAny, target: nil, action: nil)
@@ -68,12 +75,15 @@ func preparePatternInput(_ field: NSTextField) {
 }
 
 final class FindBar: Panel, NSSearchFieldDelegate {
-    let glass = Glass(radius: 21, interactive: true)
+    private let group = NSGlassEffectContainerView()
+    private let controls = Panel()
+    let glass = Glass(radius: 20, interactive: true)
+    let replacementGlass = Glass(radius: 18, interactive: true)
     let field = NSSearchField()
     let options = FindOptions()
     let replacement = NSTextField()
     private let expand = ActionButton("chevron.right", tip: "Show replacement (⌥⌘F)", size: 11)
-    private let count = label("", 11.5, .regular, .mutedInk)
+    let count = label("", 12, .regular, .secondaryLabelColor)
     private let back = ActionButton("chevron.up", tip: "Previous match (⇧⌘G)", size: 12)
     private let next = ActionButton("chevron.down", tip: "Next match (⌘G)", size: 12)
     private let dismiss = ActionButton("xmark", tip: "Close find bar", size: 12)
@@ -96,24 +106,30 @@ final class FindBar: Panel, NSSearchFieldDelegate {
             invalidateLayout()
         }
     }
-    var height: CGFloat { (expanded ? 73 : 39) + (error.stringValue.isEmpty ? 0 : 20) }
+    var height: CGFloat { (expanded ? 82 : 40) + (error.stringValue.isEmpty ? 0 : 22) }
     var validationMessage: String { error.stringValue }
     var matchCount: Int { current?.count ?? 0 }
     override init(frame: NSRect) {
         super.init(frame: frame)
-        glass.pin(to: self)
+        group.contentView = controls
+        group.pin(to: self)
+        controls.add(glass, replacementGlass, replaceOne, replaceAll, error)
         for control in [field, replacement] {
             configurePatternField(control)
+            control.drawsBackground = false
+            control.isBezeled = false
+            control.isBordered = false
             control.delegate = self
         }
         field.placeholderString = options.mode.hint
         field.setAccessibilityLabel("Find in file")
-        replacement.bezelStyle = .roundedBezel
         replacement.placeholderString = "Replace with"
         replacement.setAccessibilityLabel("Replace with")
-        count.alignment = .right
+        count.alignment = .center
+        count.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        count.setAccessibilityLabel("Match position")
         for button in [replaceOne, replaceAll] {
-            button.useBezel(.push, size: .small)
+            button.useBezel(.glass)
             button.isEnabled = false
         }
         options.onChange = { [weak self] in
@@ -122,8 +138,8 @@ final class FindBar: Panel, NSSearchFieldDelegate {
             self.replacement.placeholderString = self.options.mode == .text ? "Replace with" : "Replace with, e.g. $1"
             self.refresh()
         }
-        glass.content.add(
-            expand, field, options, count, back, next, dismiss, replacement, replaceOne, replaceAll, error)
+        glass.content.add(expand, field, options, count, back, next, dismiss)
+        replacementGlass.content.addSubview(replacement)
         expand.run = { [weak self] in self?.expanded.toggle() }
         back.run = { [weak self] in self?.move(-1) }
         next.run = { [weak self] in self?.move(1) }
@@ -140,21 +156,25 @@ final class FindBar: Panel, NSSearchFieldDelegate {
     override func layout() {
         super.layout()
         let w = bounds.width
+        glass.place(0, 0, w, 40)
         let counter: CGFloat = w < 600 ? 53 : 92
         let menu = w - 92 - counter - 173
-        expand.place(4, 6, 23, 27)
-        field.place(29, 6, menu - 35, 27)
-        options.place(menu, 6, 168, 27)
-        count.place(menu + 168, 11, counter, 18)
-        back.place(w - 90, 5, 27, 28)
-        next.place(w - 62, 5, 27, 28)
-        dismiss.place(w - 33, 5, 27, 28)
-        for control in [replacement, replaceOne, replaceAll] { control.isHidden = !expanded }
-        replacement.place(29, 40, w - 221, 26)
-        replaceOne.place(w - 184, 39, 77, 27)
-        replaceAll.place(w - 100, 39, 91, 27)
+        expand.place(4, 6, 23, 28)
+        let fieldHeight = field.intrinsicContentSize.height
+        field.place(29, 20 - fieldHeight / 2, menu - 35, fieldHeight)
+        options.place(menu, 7, 168, 27)
+        count.placeCount(menu + 168, centerY: 20, width: counter)
+        back.place(w - 90, 6, 27, 28)
+        next.place(w - 62, 6, 27, 28)
+        dismiss.place(w - 33, 6, 27, 28)
+        for control in [replacementGlass, replaceOne, replaceAll] { control.isHidden = !expanded }
+        replacementGlass.place(0, 46, w - 195, 36)
+        let inputHeight = replacement.intrinsicContentSize.height
+        replacement.place(15, 18 - inputHeight / 2, w - 225, inputHeight)
+        replaceOne.place(w - 189, 46, 82, 36)
+        replaceAll.place(w - 101, 46, 101, 36)
         error.isHidden = error.stringValue.isEmpty
-        error.place(30, expanded ? 68 : 36, w - 45, 18)
+        error.place(15, expanded ? 86 : 44, w - 30, 18)
     }
     func start(replace: Bool) {
         expanded = replace

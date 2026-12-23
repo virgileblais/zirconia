@@ -61,6 +61,10 @@ extension Verification {
             finish()
             return
         }
+        check(
+            sheet.window?.isOpaque == false && sheet.glass.contentView === sheet.find.superview
+                && sheet.glass.contentView === sheet.detail.superview && sheet.glass.tintColor == nil,
+            "Keep folder search and the change preview on the native glass surface")
         sheet.find.stringValue = #"sample-(\d+)"#
         sheet.replacement.stringValue = "specimen-$1"
         sheet.options.mode = .regex

@@ -51,6 +51,7 @@ final class WorkspaceSplit: NSSplitViewController {
         document.automaticallyAdjustsSafeAreaInsets = true
         document.minimumThickness = 470
         find.view = workspace.find
+        if #available(macOS 26.1, *) { find.preferredScrollEdgeEffectStyle = .soft }
         find.isHidden = true
         workspace.find.isHidden = true
         document.topAlignedAccessoryViewControllers = [find]
