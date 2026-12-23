@@ -765,7 +765,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         parseQueue.asyncAfter(deadline: .now() + (value.utf8.count > 64000 ? 0.22 : 0.075), execute: job)
     }
 
-    private func registerEdit(_ range: NSRange, text inserted: String, typing: Bool = false) {
+    private func registerEdit(_ range: NSRange, text inserted: String, typing: Bool = false, reveal: Bool = true) {
         let single =
             typing && range.length == 0 && inserted.units <= 16 && inserted.count == 1
             && !inserted.contains("\n") && !text.hasMarkedText()
@@ -783,7 +783,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         let standalone = !undo.isUndoing && !undo.isRedoing && undo.groupingLevel == 0
         if standalone { undo.beginUndoGrouping() }
         undo.registerUndo(withTarget: self) { editor in
-            editor.replace(patch.range, with: original, select: NSRange(location: range.end, length: 0))
+            editor.replace(
+                patch.range, with: original, select: NSRange(location: range.end, length: 0), reveal: reveal)
         }
         undo.setActionName(typing ? "Typing" : "Edit")
         if standalone { undo.endUndoGrouping() }
@@ -808,7 +809,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     func replace(_ range: NSRange, with replacement: String, select: NSRange? = nil, reveal: Bool = true) {
         guard text.isEditable, range.end <= source.units, !replacement.utf8.contains(0) else { return }
-        registerEdit(range, text: replacement)
+        registerEdit(range, text: replacement, reveal: reveal)
         shiftSourceMarkers(range, by: replacement.units - range.length)
         positions.replace(range, with: replacement)
         source = source.replacing(range, with: replacement)

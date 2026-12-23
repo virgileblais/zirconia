@@ -358,6 +358,15 @@ final class Verification {
                 table.sheet.rows.first?.first == "Violet"
                     && table.sheet.source.contains("410 | =ROUND(299792.458/B1,1)"),
                 "Sort and adjust relative references")
+            let sorted = self.editor.source
+            self.editor.undo.undo()
+            self.check(
+                self.editor.source != sorted && self.editor.blockView(at: start) is TableWidget,
+                "Undo a table change without exposing its Markdown")
+            self.editor.undo.redo()
+            self.check(
+                self.editor.source == sorted && self.editor.blockView(at: start) is TableWidget,
+                "Redo a table change with the grid still visible")
             self.check(self.app.flush(), "Save edited note")
             let disk = try? String(
                 contentsOf: self.app.fixture.appendingPathComponent(NotebookFixture.home), encoding: .utf8)

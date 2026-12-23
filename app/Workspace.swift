@@ -220,6 +220,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         setLive(current.supportsSourcePreview ? file != nil : !editor.live)
     }
     func setLive(_ on: Bool) {
+        commitFieldEdit()
         if current.supportsSourcePreview && loaded {
             if on != (file == nil) { open(current, record: false, asSource: !on) }
             view.mode.selectedSegment = file == nil ? 0 : 1
