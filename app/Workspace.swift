@@ -51,7 +51,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             : NSSize(width: min(1330, screen.width - 60), height: min(870, screen.height - 50))
         window = WorkspaceWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered,
+            styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered,
             defer: false)
         view = WorkspaceView(frame: NSRect(origin: .zero, size: size))
         super.init()
@@ -60,7 +60,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         window.tab.title = "New Tab"
         window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
+        window.titleVisibility = .visible
         window.titlebarSeparatorStyle = .none
         window.isMovableByWindowBackground = true
         window.backgroundColor = .page
@@ -143,16 +143,14 @@ final class Workspace: NSObject, NSWindowDelegate {
         nav.onSearchEnd = { [weak self] in if let self { self.window.makeFirstResponder(self.editor.text) } }
         nav.newNote.run = { [weak self] in self?.create() }
         nav.newFolder.run = { [weak self] in self?.create(folder: true) }
-        nav.toggle.run = { [weak self] in self?.toggleSidebar() }
+        view.showSidebar.run = { [weak self] in self?.toggleSidebar() }
         nav.open.run = { [weak self] in self?.chooseFolder() }
         nav.settings.run = { [weak self] in if let self { self.foldersMenu().show(below: self.nav.settings) } }
-        view.showSidebar.run = nav.toggle.run
         updateHistoryButtons()
         view.back.run = { [weak self] in self?.navigate(back: true) }
         view.forward.run = { [weak self] in self?.navigate(back: false) }
         view.star.run = { [weak self] in if let self { self.favorite(self.current) } }
-        view.mode.target = self
-        view.mode.action = #selector(changeMode)
+        view.mode.onChange = { [weak self] live in self?.setLive(live) }
         view.menuButton.run = { [weak self] in
             if let self {
                 self.fileMenu(self.current.isEmpty ? nil : Entry(path: self.current)).show(below: self.view.menuButton)
@@ -191,7 +189,6 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
     }
 
-    @objc private func changeMode() { setLive(view.mode.selectedSegment == 0) }
     func toggleEditorMode() {
         setLive(current.supportsSourcePreview ? file != nil : !editor.live)
     }

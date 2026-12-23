@@ -1,5 +1,52 @@
 import AppKit
 
+/// Native glass behind two independent buttons so content previews and text
+/// editors share the same control (and the same keyboard shortcut).
+final class ModePicker: Panel {
+    let glass = Glass(radius: 18)
+    private let lens = Panel(fill: .adaptive(0xffffff, 0x575d64), radius: 15, stroke: .hairline)
+    let live = ActionButton(title: "Live", tip: "Live (⇧⌘E)", size: 12)
+    let raw = ActionButton(title: "Raw", tip: "Raw (⇧⌘E)", size: 12)
+    var onChange: ((Bool) -> Void)?
+    var selectedSegment = 0 {
+        didSet { if selectedSegment != oldValue { refresh() } }
+    }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        glass.style = .clear
+        glass.content.radius = 18
+        glass.content.fill = NSColor.mutedInk.withAlphaComponent(0.10)
+        glass.content.stroke = NSColor.labelColor.withAlphaComponent(0.06)
+        glass.pin(to: self)
+        glass.content.add(lens, live, raw)
+        setAccessibilityLabel("Editor mode")
+        for (index, button) in [live, raw].enumerated() {
+            button.setAccessibilityRole(.radioButton)
+            button.alignment = .center
+            button.layer?.cornerRadius = 15
+            button.run = { [weak self] in self?.onChange?(index == 0) }
+        }
+        refresh()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    private func refresh() {
+        for (index, button) in [live, raw].enumerated() {
+            let active = index == selectedSegment
+            button.setAccessibilityValue(active ? 1 : 0)
+            button.font = .systemFont(ofSize: 12, weight: active ? .semibold : .medium)
+            button.contentTintColor = active ? .ink : .mutedInk
+        }
+        needsLayout = true
+    }
+    override func layout() {
+        super.layout()
+        let w = (bounds.width - 6) / 2
+        live.place(3, 3, w, bounds.height - 6)
+        raw.place(3 + w, 3, w, bounds.height - 6)
+        lens.frame = selectedSegment == 0 ? live.frame : raw.frame
+    }
+}
+
 final class FormattingBar: Panel {
     private let glass = Glass(radius: 20)
     private var buttons = [(NSView, CGFloat)]()
@@ -14,6 +61,7 @@ final class FormattingBar: Panel {
     var onImport: (() -> Void)?
     weak var editor: SourceEditor?
     private let step: CGFloat = 32
+    var idealWidth: CGFloat { buttons.reduce(18) { $0 + $1.1 } }
     override init(frame: NSRect) {
         super.init(frame: frame)
         addSubview(glass)
@@ -57,11 +105,11 @@ final class FormattingBar: Panel {
 
     override func layout() {
         super.layout()
-        let maxWidth = bounds.width - 22
+        let maxWidth = bounds.width
         var w: CGFloat = 18
         var positions = [(NSView, CGFloat, CGFloat)]()
         for (view, width) in buttons {
-            if view !== more && w + width + step > maxWidth {
+            if view !== more && w + width + step + (width == 12 ? step : 0) > maxWidth {
                 view.isHidden = true
                 continue
             }
@@ -162,13 +210,10 @@ final class WorkspaceView: Panel {
     private let resizeBar = SidebarGrip()
     let back = ActionButton("chevron.left", tip: "Go back (⌘[)", size: 14, weight: .medium, color: .mutedInk)
     let forward = ActionButton("chevron.right", tip: "Go forward (⌘])", size: 14, weight: .medium, color: .mutedInk)
-    let showSidebar = ActionButton("sidebar.left", tip: "Show sidebar", size: 16, color: .mutedInk)
-    let mode = NSSegmentedControl(labels: ["Live", "Raw"], trackingMode: .selectOne, target: nil, action: nil)
+    let showSidebar = ActionButton("sidebar.left", tip: "Toggle sidebar (⌘⌥S)", size: 16, color: .mutedInk)
+    let mode = ModePicker()
     let star = ActionButton("star", tip: "Add to Favorites", size: 15, color: .mutedInk)
     let menuButton = ActionButton("ellipsis.circle", tip: "File actions", size: 15, color: .mutedInk)
-    private let title = label("", 13, .medium, .ink)
-    private let section = label("", 13, .regular, .mutedInk)
-    private let separator = iconView("chevron.right", .tertiaryLabelColor, 10)
     private let status = label("", 11.5, .regular, .mutedInk)
     private let readShield = Panel()
     var positionText: String { status.stringValue }
@@ -198,18 +243,11 @@ final class WorkspaceView: Panel {
         toast.alignment = .center
         toast.pin(to: toastGlass.content)
         toastGlass.isHidden = true
-        mode.segmentStyle = .rounded
-        mode.controlSize = .regular
-        mode.selectedSegment = 0
-        mode.setWidth(46, forSegment: 0)
-        mode.setWidth(46, forSegment: 1)
-        mode.toolTip = "Live formatting or Markdown source (⌘⇧E)"
-        mode.setAccessibilityLabel("Editor mode")
         resizeBar.onResize = { [weak self] delta in
             if let self { self.sidebarWidth = min(440, max(200, self.sidebarWidth + delta)) }
         }
         add(
-            page, toolbar, find, back, forward, title, section, separator, mode, star, menuButton,
+            page, toolbar, find, back, forward, mode, star, menuButton,
             bottomLine, status, sidebarGlass, resizeBar, showSidebar, toastGlass)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -220,36 +258,25 @@ final class WorkspaceView: Panel {
         let left = sidebarVisible ? min(sidebarWidth, w * 0.37) : 0
         sidebarGlass.isHidden = !sidebarVisible
         resizeBar.isHidden = !sidebarVisible
-        sidebarGlass.place(8, 8, left - 11, h - 16)
-        resizeBar.place(left - 4, 28, 7, h - 46)
-        showSidebar.isHidden = sidebarVisible
-        showSidebar.place(83, 13, 31, 30)
-        let navigationX: CGFloat = sidebarVisible ? left + 11 : 121
-        back.place(navigationX, 13, 28, 30)
-        forward.place(navigationX + 29, 13, 28, 30)
-        menuButton.place(w - 49, 13, 31, 30)
-        star.place(w - 83, 13, 30, 30)
-        let modeWidth: CGFloat = sourcePreview ? 147 : 107
-        mode.place(w - 94 - modeWidth, 12, modeWidth, 32)
+        sidebarGlass.place(8, 6, left - 11, h - 14)
+        resizeBar.place(left - 4, 18, 7, h - 36)
+        showSidebar.place(left + 10, 15, 31, 30)
+        back.place(left + 45, 15, 28, 30)
+        forward.place(left + 74, 15, 28, 30)
+        menuButton.place(w - 45, 15, 31, 30)
+        star.place(w - 78, 15, 30, 30)
+        mode.place(w - 196, 12, 110, 36)
         mode.isHidden = !hasNote && !sourcePreview
-        let x = navigationX + 72
-        let usable = max(0, w - (mode.isHidden ? 100 : modeWidth + 110) - x)
-        let sectionW =
-            !section.stringValue.isEmpty && usable > 230
-            ? min(usable * 0.4, ceil(section.intrinsicContentSize.width) + 5) : 0
-        section.place(x, 20, sectionW, 18)
-        section.isHidden = sectionW == 0
-        separator.place(x + sectionW + 5, 19, 11, 19)
-        separator.isHidden = section.isHidden
-        let offset = sectionW > 0 ? sectionW + 23 : 0
-        title.place(x + offset, 20, usable - offset, 18)
-        var y: CGFloat = 59
         let area = w - left
         toolbar.isHidden = !hasNote || !formatVisible
         if !toolbar.isHidden {
-            toolbar.place(left, y, area, 45)
-            y += 47
+            let start = left + 106
+            let end = mode.frame.minX - 5
+            let width = min(toolbar.idealWidth, end - start)
+            let x = min(end - width, max(start, left + (area - width) / 2))
+            toolbar.place(x, 8, width, 44)
         }
+        var y: CGFloat = 59
         find.isHidden = !showFind || !editable
         if !find.isHidden {
             find.place(left + 29, y + 4, area - 58, 38)
@@ -280,17 +307,10 @@ final class WorkspaceView: Panel {
         star.isEnabled = hasFile
         hasNote = editable && fileKind == .markdown
         sourcePreview = path.supportsSourcePreview
-        mode.setLabel(sourcePreview ? "Preview" : "Live", forSegment: 0)
-        mode.setLabel(sourcePreview ? "Source" : "Raw", forSegment: 1)
-        mode.setWidth(sourcePreview ? 68 : 46, forSegment: 0)
-        mode.setWidth(sourcePreview ? 64 : 46, forSegment: 1)
-        mode.toolTip = sourcePreview ? "Preview or edit source (⌘⇧E)" : "Live formatting or Markdown source (⌘⇧E)"
         if sourcePreview { mode.selectedSegment = editable ? 1 : 0 }
         if let view { view.pin(to: page) }
         showFind = false
         let file = Entry(path: path)
-        title.stringValue = file.title
-        section.stringValue = path.parentPath.replacingOccurrences(of: "/", with: "  ›  ")
         setStar(favorite)
         if !editable { status.stringValue = file.name }
         needsLayout = true
@@ -308,7 +328,7 @@ final class WorkspaceView: Panel {
         var info = ["Ln \(line.formatted()), Col \(col.formatted())"]
         if hasNote && !editor.large { info.append("\(editor.model.words.formatted()) words") }
         if r.length > 0 { info.append("\(r.length.formatted()) selected") }
-        info.append(editor.large ? "Large file · Source" : hasNote ? "Markdown" : editor.path.ext.uppercased())
+        info.append(editor.large ? "Large file · Raw" : hasNote ? "Markdown" : editor.path.ext.uppercased())
         status.stringValue = info.joined(separator: "    ·    ")
         mode.selectedSegment = editor.live ? 0 : 1
     }

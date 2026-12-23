@@ -145,6 +145,7 @@ final class Verification {
             check(false, "Image widget")
         }
         snapshot("live")
+        checkHeader(in: app)
         app.window.appearance = NSAppearance(named: .darkAqua)
         after(0.45) {
             self.snapshot("dark")
@@ -152,6 +153,7 @@ final class Verification {
             self.app.window.setContentSize(NSSize(width: 780, height: 600))
             self.after(0.25) {
                 self.snapshot("compact")
+                self.checkHeader(in: self.app)
                 self.check(self.editor.bounds.width > 440, "A compact window keeps a wide editor")
                 self.app.window.setContentSize(NSSize(width: 1300, height: 848))
                 self.after(0.25) { self.editing() }
@@ -161,10 +163,11 @@ final class Verification {
 
     private func editing() {
         let initial = editor.source
-        check(performCommand("View", "Toggle Source View"), "Route a menu command through the window responder chain")
+        check(performCommand("View", "Toggle Live/Raw"), "Route a menu command through the window responder chain")
         check(!editor.live && editor.text.string == initial, "Raw Markdown round trip")
         snapshot("raw")
-        app.setLive(true)
+        app.view.mode.live.performClick(nil)
+        check(editor.live && app.view.mode.selectedSegment == 0, "Switch back to Live with the glass control")
         let start = initial.ns.range(of: "A glass prism").location
         guard start != NSNotFound else {
             check(false, "Missing paragraph")
@@ -975,15 +978,25 @@ final class Verification {
             }
         }
     }
+    private func checkHeader(in workspace: Workspace) {
+        let view = workspace.view
+        view.layoutSubtreeIfNeeded()
+        let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        check(
+            buttons.allSatisfy { type in
+                guard let button = workspace.window.standardWindowButton(type) else { return false }
+                return !view.bounds.intersects(view.convert(button.bounds, from: button))
+            }, "Reserve native title bar space above the sidebar")
+        check(
+            !view.toolbar.isHidden && view.toolbar.frame.midY == view.mode.frame.midY
+                && view.toolbar.frame.maxX <= view.mode.frame.minX && view.toolbar.frame.minX >= view.forward.frame.maxX
+                && view.mode.glass.style == .clear && view.mode.live.title == "Live" && view.mode.raw.title == "Raw",
+            "Keep formatting and the glass Live/Raw control on one row")
+    }
     private func testTabs() {
         let old = editor.source
         let range = old.ns.range(of: "First line")
         editor.focus(range)
-        if let close = app.window.standardWindowButton(.closeButton) {
-            trace(
-                "Single window content \(app.window.contentLayoutRect), controls \(app.view.convert(close.bounds, from: close))"
-            )
-        }
         guard performCommand("File", "New Tab"), let tab = app.manager.workspaces.last, tab !== app else {
             check(false, "Create a native tab through the File menu")
             testHistory()
@@ -995,9 +1008,7 @@ final class Verification {
         tab.didLoad = {
             tab.didLoad = nil
             self.after(0.2) {
-                self.trace(
-                    "Tabbed content \(tab.window.contentLayoutRect), view \(tab.view.frame), tabs \(tab.window.tabGroup?.isTabBarVisible == true)"
-                )
+                self.checkHeader(in: tab)
                 self.check(
                     tab.current == NotebookFixture.home && tab.window.tab.title == "The color of light"
                         && tab.editor !== self.editor && self.editor.source == old

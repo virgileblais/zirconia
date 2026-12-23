@@ -39,7 +39,6 @@ private final class FileOutline: NSOutlineView {
 final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate {
     private let brand = NSImageView()
     private let folder = label("Zirconia", 15, .semibold, .ink)
-    let toggle = ActionButton("sidebar.left", tip: "Hide sidebar (⌘⌥S)", size: 16, color: .mutedInk)
     let newNote = ActionButton("square.and.pencil", tip: "New note (⌘N)", size: 16, color: .ink)
     private let search = NSTextField()
     private let magnifier = iconView("magnifyingglass", .mutedInk, 12)
@@ -155,7 +154,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         results.icon = { [weak self] in self?.icons[$0] }
         results.activated = { [weak self] entry in self?.openItem?(entry.path) }
         add(
-            brand, folder, toggle, newNote, searchWell, magnifier, search, clear, favoritesTitle,
+            brand, folder, newNote, searchWell, magnifier, search, clear, favoritesTitle,
             favoritesView, filesTitle,
             collapse, newFolder, scroll, empty, results, line, open, status, settings)
     }
@@ -165,24 +164,23 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         super.layout()
         let w = bounds.width
         let h = bounds.height
-        toggle.place(w - 43, 7, 31, 30)
-        brand.place(11, 46, 35, 35)
-        folder.place(50, 53, w - 97, 21)
-        newNote.place(w - 43, 48, 31, 30)
-        searchWell.place(15, 92, w - 30, 30)
-        magnifier.place(23, 97, 17, 19)
-        search.place(44, 99, w - 87, 19)
-        clear.place(w - 40, 96, 22, 22)
+        brand.place(11, 7, 35, 35)
+        folder.place(50, 14, w - 97, 21)
+        newNote.place(w - 43, 9, 31, 30)
+        searchWell.place(15, 53, w - 30, 30)
+        magnifier.place(23, 58, 17, 19)
+        search.place(44, 60, w - 87, 19)
+        clear.place(w - 40, 57, 22, 22)
         clear.isHidden = search.stringValue.isEmpty
         let active = !search.stringValue.trimmed.isEmpty
         let pinned = !favorites.isEmpty && !active
         favoritesTitle.isHidden = !pinned
         favoritesView.isHidden = !pinned
-        favoritesTitle.place(21, 141, w - 35, 18)
+        favoritesTitle.place(21, 102, w - 35, 18)
         let pinnedHeight = CGFloat(min(favorites.count, 5) * 30)
-        favoritesView.place(11, 165, w - 22, pinnedHeight)
+        favoritesView.place(11, 126, w - 22, pinnedHeight)
         for (i, row) in favoritesView.subviews.enumerated() { row.place(0, CGFloat(i) * 30, w - 22, 29) }
-        let top: CGFloat = pinned ? 182 + pinnedHeight : 140
+        let top: CGFloat = pinned ? 143 + pinnedHeight : 101
         filesTitle.stringValue = active ? "Search results" : "Files"
         filesTitle.place(21, top, w - 94, 18)
         newFolder.place(w - 68, top - 5, 26, 26)

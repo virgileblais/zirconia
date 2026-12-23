@@ -127,7 +127,7 @@ extension Workspace {
 
         let display = root.branch("View")
         let canToggle = { (w: Workspace) in markdown(w) || (w.loaded && w.current.supportsSourcePreview) }
-        display.command("Toggle Source View", "doc.plaintext", key: "e", flags: [.command, .shift], when: canToggle) {
+        display.command("Toggle Live/Raw", "doc.plaintext", key: "e", flags: [.command, .shift], when: canToggle) {
             $0.toggleEditorMode()
         }
         display.command("Toggle Sidebar", "sidebar.left", key: "s", flags: [.command, .option]) { $0.toggleSidebar() }
