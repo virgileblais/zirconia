@@ -75,6 +75,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private var cancelled = false
     var isRenaming: Bool { renameTarget != nil }
     var onRename: ((Entry, String) -> Void)?
+    var onTrash: ((Entry) -> Void)?
     var onMove: ((Entry, String) -> Bool)?
     private let dragType = NSPasteboard.PasteboardType("com.virgileblais.Zirconia.tree-node")
     var openItem: ((String) -> Void)?
@@ -169,6 +170,12 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         tree.setAccessibilityLabel("Files")
         tree.onKey = { [weak self] code in
             guard let self else { return false }
+            if code == 51 || code == 117, !self.isRenaming, self.tree.selectedRow >= 0,
+                let item = self.tree.item(atRow: self.tree.selectedRow) as? TreeNode
+            {
+                self.onTrash?(item.entry)
+                return true
+            }
             if code == 120, let item = self.tree.item(atRow: self.tree.selectedRow) as? TreeNode {
                 self.beginRename(item.entry)
                 return true

@@ -66,6 +66,7 @@ extension Workspace {
         file.separator()
         file.command("Rename", "pencil", key: "r", when: hasSelection) { $0.beginRename(Entry(path: $0.current)) }
         file.command("Toggle Favorite", "star", key: "d", when: hasSelection) { $0.favorite($0.current) }
+        file.command("Move to Trash…", "trash", when: hasSelection) { $0.trash(Entry(path: $0.current)) }
         file.separator()
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 

@@ -147,6 +147,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             if let self { self.manager.newTab(from: self, path: path) }
         }
         nav.onRename = { [weak self] item, name in self?.rename(item, to: name) }
+        nav.onTrash = { [weak self] item in self?.trash(item) }
         nav.onMove = { [weak self] item, path in self?.relocate(item, to: path) ?? false }
         nav.onSort = { [weak self] order in
             guard let self else { return }

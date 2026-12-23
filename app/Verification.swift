@@ -560,7 +560,14 @@ final class Verification {
         swipe.horizontal = -1
         app.window.sendEvent(swipe)
         check(app.current == image, "A right swipe goes forward")
+        app.updateHistoryPaths { $0 == image ? nil : $0 }
+        check(app.current.isEmpty && app.view.back.isEnabled, "Retain Back after removing the active document")
         clickMouseButton(3)
+        check(app.current == model && !app.view.forward.isEnabled, "Mouse Back skips a removed preview")
+        app.open(image)
+        app.updateHistoryPaths { $0 == image ? nil : $0 }
+        app.view.back.run?()
+        check(app.current == model && !app.view.forward.isEnabled, "Toolbar Back skips a removed preview")
     }
     private func testSearch() {
         app.view.openFind()

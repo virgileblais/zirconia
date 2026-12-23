@@ -264,6 +264,15 @@ import Foundation
         try v.refresh(["naming test.md", "Naming Test.md"])
         let foundNames = try v.search("naming", names: true).map(\.path)
         guard foundNames == ["Naming Test.md"] else { throw AppError("Quick Open after changing case: \(foundNames)") }
+        let confirm = Entry(path: "Naming Test.md")
+        let target = TrashTarget(confirm, in: v)
+        precondition(target != nil && TrashTarget(confirm, in: v) == target)
+        precondition(TrashTarget(Entry(path: "", directory: true), in: v) == nil)
+        precondition(TrashTarget(Entry(path: confirm.path, directory: true), in: v) == nil)
+        try FileManager.default.moveItem(at: v.url(confirm.path), to: v.url("Moved.md"))
+        precondition(TrashTarget(confirm, in: v) == nil)
+        try Data("Replacement".utf8).write(to: v.url(confirm.path))
+        precondition(TrashTarget(confirm, in: v) != target)
         try testFolderReplacement(v)
         print("Core checks passed: Rust bridge, live offsets, links, folds, tables, saves and conflicts")
     }
