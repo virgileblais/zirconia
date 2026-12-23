@@ -7,7 +7,6 @@ final class WorkspaceManager {
     let prefs: UserDefaults
     private let testDomain: String?
     let scratch: URL?
-    let starter: URL
     private let cache: URL
 
     init(testing: Bool) {
@@ -23,9 +22,16 @@ final class WorkspaceManager {
             ? files.temporaryDirectory.appendingPathComponent("ZirconiaVerify-" + UUID().uuidString, isDirectory: true)
             : nil
         let cacheDir = scratch ?? files.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let support = scratch ?? files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         cache = cacheDir.appendingPathComponent("Zirconia/Index", isDirectory: true)
-        starter = support.appendingPathComponent("Zirconia/Fieldbook", isDirectory: true)
+        // Earlier versions stored an automatically generated example folder
+        // as the last workspace. Leave those files untouched on upgrade.
+        if !testing && !prefs.bool(forKey: "migratedLaunchFolder") {
+            let support = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            let example = support.appendingPathComponent("Zirconia/Fieldbook").path
+            if prefs.string(forKey: "lastFolder") == example { prefs.removeObject(forKey: "lastFolder") }
+            prefs.removeObject(forKey: "recent")
+            prefs.set(true, forKey: "migratedLaunchFolder")
+        }
     }
 
     func session(for root: URL) throws -> VaultSession {

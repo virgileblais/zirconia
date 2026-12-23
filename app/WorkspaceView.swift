@@ -141,6 +141,18 @@ private final class SidebarGrip: NSView {
 }
 
 final class WorkspaceView: Panel {
+    private(set) var welcome: WelcomeView?
+    func showWelcome(folder: @escaping () -> Void, file: @escaping () -> Void) {
+        dismissWelcome()
+        let landing = WelcomeView(openFolder: folder, openFile: file)
+        welcome = landing
+        landing.pin(to: self)
+        window?.makeFirstResponder(landing.open)
+    }
+    func dismissWelcome() {
+        welcome?.removeFromSuperview()
+        welcome = nil
+    }
     let editor = SourceEditor()
     let sidebar = Navigator()
     let inspector = Inspector()

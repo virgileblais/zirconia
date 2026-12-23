@@ -35,7 +35,7 @@ build/Zirconia.icns: scripts/Icon.swift Artwork/Zirconia.svg Artwork/Zirconia-Sm
 $(EXE): $(LIB) $(SWIFT) app/Info.plist app/Bridge.h Makefile build/Zirconia.icns $(shell find Resources -type f | sed 's/ /\\ /g')
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	cp app/Info.plist "$(APP)/Contents/"
-	cp -R Resources/ "$(APP)/Contents/Resources/"
+	rsync -a --delete --exclude=.DS_Store Resources/ "$(APP)/Contents/Resources/"
 	cp build/Zirconia.icns "$(APP)/Contents/Resources/"
 	swiftc $(SWIFT_FLAGS) $(SWIFT) $(LIB) $(LINK_FLAGS) -o "$@"
 	codesign --force --sign - "$(APP)"
@@ -55,6 +55,7 @@ test:
 
 verify: all
 	bash scripts/test-fixtures.sh $(OUTPUT)/verification/fixtures
+	ditto tests/Notebook $(OUTPUT)/verification/Notebook
 	"$(EXE)" --self-test "$(abspath $(OUTPUT))/verification"
 
 bench:

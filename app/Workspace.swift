@@ -5,7 +5,6 @@ final class Workspace: NSObject, NSWindowDelegate {
     let view: WorkspaceView
     unowned let manager: WorkspaceManager
     var prefs: UserDefaults { manager.prefs }
-    var starter: URL { manager.starter }
     var scratch: URL? { manager.scratch }
     var testing: Bool { scratch != nil }
     private var prefersRaw: Bool
@@ -109,13 +108,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         if let previous = prefs.string(forKey: "lastFolder"), FileManager.default.fileExists(atPath: previous) {
             if use(URL(fileURLWithPath: previous)) { return }
         }
-        openStarter()
-    }
-    func openStarter() {
-        do {
-            if !FileManager.default.fileExists(atPath: starter.path) { try Starter.install(at: starter) }
-            _ = use(starter)
-        } catch { show(error) }
+        view.showWelcome(folder: { [weak self] in self?.chooseFolder() }, file: { [weak self] in self?.chooseFile() })
     }
     func openURL(_ url: URL) {
         var directory: ObjCBool = false
@@ -145,7 +138,6 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
         nav.context = { [weak self] item in self?.fileMenu(item) }
         nav.onSearchEnd = { [weak self] in if let self { self.window.makeFirstResponder(self.editor.text) } }
-        nav.onSwitcher = { [weak self] button in self?.foldersMenu().show(below: button) }
         nav.newNote.run = { [weak self] in self?.create() }
         nav.newFolder.run = { [weak self] in self?.create(folder: true) }
         nav.toggle.run = { [weak self] in self?.toggleSidebar() }
@@ -256,21 +248,17 @@ final class Workspace: NSObject, NSWindowDelegate {
             file = nil
             preview = nil
             loaded = false
-            let sample = next.root == starter.standardizedFileURL.resolvingSymlinksInPath()
+            view.dismissWelcome()
             prefs.set(next.root.path, forKey: "lastFolder")
-            var recent = prefs.stringArray(forKey: "recent") ?? []
-            recent.removeAll { $0 == next.root.path }
-            recent.insert(next.root.path, at: 0)
-            prefs.set(Array(recent.prefix(12)), forKey: "recent")
             let icons = prefs.data(forKey: key + "icons").flatMap {
                 try? JSONDecoder().decode([String: FileIcon].self, from: $0)
             }
-            nav.icons = icons ?? (sample ? Starter.icons : [:])
-            nav.favorites = prefs.stringArray(forKey: key + "favorites") ?? (sample ? Starter.pinned : [])
-            let expanded = prefs.stringArray(forKey: key + "expanded") ?? (sample ? Starter.expanded : [])
+            nav.icons = icons ?? [:]
+            nav.favorites = prefs.stringArray(forKey: key + "favorites") ?? []
+            let expanded = prefs.stringArray(forKey: key + "expanded") ?? []
             nav.use(next, expanded: expanded)
             nextSession.attach(self)
-            let initial = path ?? source?.current ?? prefs.string(forKey: key + "file") ?? (sample ? Starter.home : "")
+            let initial = path ?? source?.current ?? prefs.string(forKey: key + "file") ?? ""
             if !initial.isEmpty && (path != nil || isLocalFile(next.url(initial))) {
                 let selection = source?.current == initial ? source?.visit.selection : nil
                 open(initial, asSource: selection != nil, selection: selection)

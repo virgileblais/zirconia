@@ -8,7 +8,7 @@ extension Workspace {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.message = "Choose a folder of notes and files. Zirconia opens it in place."
-        panel.prompt = "Open Vault"
+        panel.prompt = "Open Folder"
         if panel.runModal() == .OK, let url = panel.url { _ = use(url) }
     }
 
@@ -23,16 +23,6 @@ extension Workspace {
         let menu = NSMenu()
         menu.entry("Open Folder…", "folder", key: "o") { [weak self] in self?.chooseFolder() }
         menu.entry("Open File…", "doc") { [weak self] in self?.chooseFile() }
-        menu.entry("Open Starter Vault", "sparkles") { [weak self] in self?.openStarter() }
-        let recent = prefs.stringArray(forKey: "recent") ?? []
-        if !recent.isEmpty { menu.separator() }
-        for item in recent {
-            let url = URL(fileURLWithPath: item)
-            let row = menu.entry(url.lastPathComponent, "folder", checked: vault?.root.path == item) { [weak self] in
-                _ = self?.use(url)
-            }
-            row.toolTip = item
-        }
         if !nav.favorites.isEmpty {
             menu.separator()
             let branch = menu.branch("Favorites", "star")
@@ -41,7 +31,7 @@ extension Workspace {
             }
         }
         menu.separator()
-        menu.entry("Show Vault in Finder", "folder") { [weak self] in
+        menu.entry("Show Folder in Finder", "folder") { [weak self] in
             if let url = self?.vault?.root { NSWorkspace.shared.open(url) }
         }
         menu.entry("Refresh Index", "arrow.clockwise") { [weak self] in self?.session?.events([], full: true) }

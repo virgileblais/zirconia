@@ -23,9 +23,7 @@ private final class FileOutline: NSOutlineView {
 
 final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate {
     private let brand = NSImageView()
-    private let folder = ActionButton(title: "Fieldbook", tip: "Switch or open a folder", size: 15, weight: .semibold)
-    private let chevron = ActionButton(
-        "chevron.up.chevron.down", tip: "Switch folder", size: 10, weight: .semibold, color: .secondaryLabelColor)
+    private let folder = label("Zirconia", 15, .semibold, .ink)
     let toggle = ActionButton("sidebar.left", tip: "Hide sidebar (⌘⌥S)", size: 16, color: .mutedInk)
     let newNote = ActionButton("square.and.pencil", tip: "New note (⌘N)", size: 16, color: .ink)
     private let search = NSTextField()
@@ -55,7 +53,6 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private var revealing = false
     var openItem: ((String) -> Void)?
     var context: ((Entry?) -> NSMenu?)?
-    var onSwitcher: ((NSView) -> Void)?
     var onSearchEnd: (() -> Void)?
     var icons = [String: FileIcon]() {
         didSet {
@@ -90,8 +87,6 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
             ?? NSApp.applicationIconImage
         brand.imageScaling = .scaleProportionallyDown
         folder.alignment = .left
-        folder.run = { [weak self] in if let self { self.onSwitcher?(self.folder) } }
-        chevron.run = folder.run
         collapse.run = { [weak self] in self?.collapseAll() }
         search.isBezeled = false
         search.isBordered = false
@@ -143,7 +138,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         results.icon = { [weak self] in self?.icons[$0] }
         results.activated = { [weak self] entry in self?.openItem?(entry.path) }
         add(
-            brand, folder, chevron, toggle, newNote, searchWell, magnifier, search, clear, favoritesTitle,
+            brand, folder, toggle, newNote, searchWell, magnifier, search, clear, favoritesTitle,
             favoritesView, filesTitle,
             collapse, newFolder, scroll, empty, results, line, open, status, settings)
     }
@@ -155,9 +150,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         let h = bounds.height
         toggle.place(w - 43, 7, 31, 30)
         brand.place(11, 46, 35, 35)
-        let nameWidth = min(max(10, w - 119), ceil(folder.intrinsicContentSize.width) + 4)
-        folder.place(50, 48, nameWidth, 30)
-        chevron.place(50 + nameWidth, 51, 20, 24)
+        folder.place(50, 53, w - 97, 21)
         newNote.place(w - 43, 48, 31, 30)
         searchWell.place(15, 92, w - 30, 30)
         magnifier.place(23, 97, 17, 19)
@@ -216,7 +209,8 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     func use(_ vault: Vault, expanded: [String]) {
         self.vault = vault
         results.discard()
-        folder.title = vault.root.lastPathComponent
+        folder.stringValue = vault.root.lastPathComponent
+        folder.toolTip = vault.root.path
         current = ""
         expand = Set(expanded)
         search.stringValue = ""
@@ -226,6 +220,13 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         refreshRoot()
         needsLayout = true
     }
+    func expandFolders(_ paths: [String]) {
+        expand.formUnion(paths)
+        for path in paths {
+            if let node = find(path) { tree.expandItem(node) }
+        }
+    }
+
     func showStatus(_ state: IndexState) {
         status.stringValue = state.busy ? "Indexing \(state.visited.formatted())…" : "\(state.total.formatted()) files"
         status.toolTip = "\(state.indexed) indexed · \(state.deferred) cloud-only · \(state.failed) unreadable"

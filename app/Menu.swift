@@ -176,14 +176,6 @@ extension Workspace {
         windows.addItem(
             withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = windows
-        let help = root.branch("Help")
-        help.command("Using Zirconia", "questionmark.circle") { workspace in
-            workspace.openStarter()
-            if workspace.vault?.root.path == workspace.starter.resolvingSymlinksInPath().path {
-                workspace.open("Using Zirconia.md")
-            }
-        }
-        NSApp.helpMenu = help
         NSApp.mainMenu = root
     }
     private var activeUndoManager: UndoManager? {

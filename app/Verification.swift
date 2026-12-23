@@ -70,6 +70,21 @@ final class Verification {
             self.after(0.9) { self.initial() }
         }
         app.start()
+        check(
+            app.vault == nil && app.view.welcome != nil && !fm.fileExists(atPath: app.fixture.path),
+            "First launch offers Open Folder without creating sample notes")
+        snapshot("welcome")
+        do {
+            try fm.createDirectory(at: app.fixture.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: directory.appendingPathComponent("Notebook"), to: app.fixture)
+            guard app.use(app.fixture, path: NotebookFixture.home) else { throw AppError("Open the test folder") }
+            app.nav.favorites = NotebookFixture.pinned
+            app.nav.icons = NotebookFixture.icons
+            app.nav.expandFolders(NotebookFixture.expanded)
+        } catch {
+            check(false, error.localizedDescription)
+            finish()
+        }
     }
     private func snapshot(_ name: String) {
         app.view.layoutSubtreeIfNeeded()
@@ -107,7 +122,7 @@ final class Verification {
 
     private func initial() {
         trace("Loaded \(app.current), viewport \(editor.bounds), text \(editor.text.frame)")
-        check(app.current == Starter.home && app.loaded, "Open starter note")
+        check(app.current == NotebookFixture.home && app.loaded, "Open test note")
         check(app.nav.displayedFileCount >= 9, "Load nested files on demand")
         check(editor.text.textStorage != nil && editor.text.string.contains("The color of light"), "Populate TextKit")
         check(!editor.text.string.contains("![[") && editor.text.string.contains("\u{fffc}"), "Replace block markup")
@@ -160,7 +175,9 @@ final class Verification {
             editor.source == initial.replacing(NSRange(location: start, length: 0), with: "🔹 "),
             "Type at a projected offset")
         clickMouseButton(3)
-        check(app.edited && app.current == Starter.home, "Back at the start of history leaves pending edits alone")
+        check(
+            app.edited && app.current == NotebookFixture.home, "Back at the start of history leaves pending edits alone"
+        )
         after(0.2) {
             self.check(self.performCommand("Edit", "Undo"), "Route Undo through the Edit menu")
             self.check(self.editor.source == initial, "Undo by source range")
@@ -222,7 +239,8 @@ final class Verification {
                     && table.sheet.source.contains("410 | =ROUND(299792.458/B1,1)"),
                 "Sort and adjust relative references")
             self.check(self.app.flush(), "Save edited note")
-            let disk = try? String(contentsOf: self.app.starter.appendingPathComponent(Starter.home), encoding: .utf8)
+            let disk = try? String(
+                contentsOf: self.app.fixture.appendingPathComponent(NotebookFixture.home), encoding: .utf8)
             self.check(disk == self.editor.source && disk?.contains("\u{fffc}") == false, "Disk contains only source")
             self.testModel()
         }
@@ -298,7 +316,7 @@ final class Verification {
                 self.app.didLoad = nil
                 self.after(0.12) {
                     self.check(
-                        self.app.current == Starter.home && self.editor.source.contains("| Red | 600 |"),
+                        self.app.current == NotebookFixture.home && self.editor.source.contains("| Red | 600 |"),
                         "Return to saved note")
                     self.app.follow("Refraction#^normal")
                     self.after(0.35) {
@@ -400,7 +418,7 @@ final class Verification {
     }
 
     private func testWatching() {
-        let file = app.starter.appendingPathComponent("External.md")
+        let file = app.fixture.appendingPathComponent("External.md")
         do {
             try "# Synced note\n\nAlphaquartz\n".write(to: file, atomically: true, encoding: .utf8)
         } catch {
@@ -439,7 +457,7 @@ final class Verification {
     }
 
     private func testPlainText() {
-        let file = app.starter.appendingPathComponent("Example.py")
+        let file = app.fixture.appendingPathComponent("Example.py")
         let source = "def welcome(name):\n    return 'Hello ' + name\n"
         do { try source.write(to: file, atomically: true, encoding: .utf8) } catch {
             check(false, error.localizedDescription)
@@ -463,7 +481,7 @@ final class Verification {
 
     private func testMedia() {
         let assets = directory.appendingPathComponent("fixtures", isDirectory: true)
-        let folder = app.starter.appendingPathComponent("Fixtures")
+        let folder = app.fixture.appendingPathComponent("Fixtures")
         do {
             if fm.fileExists(atPath: assets.path) {
                 try fm.copyItem(at: assets, to: folder)
@@ -524,7 +542,7 @@ final class Verification {
     private func testLiveChanges() {
         let file = "50% #2 [diamond].mdx"
         let rich = "---\nstatus: Draft\n---\n# Test 💎\n\nOne **bold** word\n\n==blue:Color== H~2~O and x^2^\n\n**End**"
-        do { try rich.write(to: app.starter.appendingPathComponent(file), atomically: true, encoding: .utf8) } catch {
+        do { try rich.write(to: app.fixture.appendingPathComponent(file), atomically: true, encoding: .utf8) } catch {
             check(false, error.localizedDescription)
             finish()
             return
@@ -584,12 +602,12 @@ final class Verification {
 
     private func testEmbeddedMedia() {
         let file = "Embeds.mdx"
-        let audio = fm.fileExists(atPath: app.starter.appendingPathComponent("Fixtures/clip.m4a").path)
+        let audio = fm.fileExists(atPath: app.fixture.appendingPathComponent("Fixtures/clip.m4a").path)
         let content =
             "# Playback\n\n" + (audio ? "![[/Fixtures/clip.m4a#t=31,47|480]]\n\n" : "")
             + "![[https://example.com|360x160]]\n\n"
             + String(repeating: "![[/Attachments/Dispersion.svg|630x210]]\n\n", count: 25)
-        do { try content.write(to: app.starter.appendingPathComponent(file), atomically: true, encoding: .utf8) } catch
+        do { try content.write(to: app.fixture.appendingPathComponent(file), atomically: true, encoding: .utf8) } catch
         {
             check(false, error.localizedDescription)
             finish()
@@ -665,7 +683,7 @@ final class Verification {
     private func testDelayedEmbed() {
         let note = "Incoming.md"
         let content = "# Waiting\n\n![[/Attachments/Late.svg|480x210]]\n"
-        do { try content.write(to: app.starter.appendingPathComponent(note), atomically: true, encoding: .utf8) } catch
+        do { try content.write(to: app.fixture.appendingPathComponent(note), atomically: true, encoding: .utf8) } catch
         {
             check(false, error.localizedDescription)
             finish()
@@ -684,8 +702,8 @@ final class Verification {
                 self.check(embed.preview == nil && embed.frame.height == 128, "Show a placeholder for a missing file")
                 do {
                     try self.fm.copyItem(
-                        at: self.app.starter.appendingPathComponent("Attachments/Dispersion.svg"),
-                        to: self.app.starter.appendingPathComponent("Attachments/Late.svg"))
+                        at: self.app.fixture.appendingPathComponent("Attachments/Dispersion.svg"),
+                        to: self.app.fixture.appendingPathComponent("Attachments/Late.svg"))
                 } catch {
                     self.check(false, error.localizedDescription)
                     self.finish()
@@ -730,7 +748,7 @@ final class Verification {
             return
         }
         let external = scratch.appendingPathComponent("Wave #1.svg")
-        let original = app.starter.appendingPathComponent("Attachments/Dispersion.svg")
+        let original = app.fixture.appendingPathComponent("Attachments/Dispersion.svg")
         do { try fm.copyItem(at: original, to: external) } catch {
             check(false, error.localizedDescription)
             finish()
@@ -738,8 +756,8 @@ final class Verification {
         }
         app.afterImports = {
             let text = self.editor.source
-            let first = self.app.starter.appendingPathComponent("Attachments/Wave #1.svg")
-            let second = self.app.starter.appendingPathComponent("Attachments/Wave #1 2.svg")
+            let first = self.app.fixture.appendingPathComponent("Attachments/Wave #1.svg")
+            let second = self.app.fixture.appendingPathComponent("Attachments/Wave #1 2.svg")
             let input = try? Data(contentsOf: external)
             self.check(
                 input != nil && (try? Data(contentsOf: first)) == input && (try? Data(contentsOf: second)) == input,
@@ -827,7 +845,7 @@ final class Verification {
                     self.app.toggleEditorMode()
                 }
                 self.after(0.4) {
-                    let saved = try? String(contentsOf: self.app.starter.appendingPathComponent(file), encoding: .utf8)
+                    let saved = try? String(contentsOf: self.app.fixture.appendingPathComponent(file), encoding: .utf8)
                     self.check(
                         self.app.preview?.kind == .image && saved == original + "\n<!-- Sample -->",
                         "Save source before returning to the image preview")
@@ -845,7 +863,7 @@ final class Verification {
         mesh[126] = 128
         mesh[127] = 63
         let path = "Attachments/Test.stl"
-        let url = app.starter.appendingPathComponent(path)
+        let url = app.fixture.appendingPathComponent(path)
         do { try mesh.write(to: url) } catch {
             check(false, error.localizedDescription)
             finish()
@@ -868,7 +886,7 @@ final class Verification {
     private func testLongLayout() {
         let file = "Layout.md"
         let content = String(repeating: "An **important** sentence between paragraphs.\n\n", count: 500) + "Last word."
-        do { try content.write(to: app.starter.appendingPathComponent(file), atomically: true, encoding: .utf8) } catch
+        do { try content.write(to: app.fixture.appendingPathComponent(file), atomically: true, encoding: .utf8) } catch
         {
             check(false, error.localizedDescription)
             finish()
@@ -888,7 +906,7 @@ final class Verification {
         app.open(file)
     }
     private func testLargeFile() {
-        let file = app.starter.appendingPathComponent("Long.md")
+        let file = app.fixture.appendingPathComponent("Long.md")
         let content = String(repeating: "A long Markdown paragraph with **bold** text and 💎.\n", count: 21000)
         do { try content.write(to: file, atomically: true, encoding: .utf8) } catch {
             check(false, error.localizedDescription)
@@ -941,8 +959,8 @@ final class Verification {
                 self.check(self.app.nav.favorites.contains("Created.md"), "Restore per-vault favorites")
                 self.testHistory()
             }
-            if !self.app.use(self.app.starter, path: "Created.md") {
-                self.check(false, "Reopen starter")
+            if !self.app.use(self.app.fixture, path: "Created.md") {
+                self.check(false, "Reopen test folder")
                 self.finish()
             }
         }
