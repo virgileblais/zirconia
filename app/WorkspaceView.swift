@@ -221,9 +221,7 @@ final class WorkspaceView: Panel {
     var star: ToolbarCommand { header.star }
     let find = FindBar()
     let page = Panel(fill: .page)
-    let status = label("", 11.5, .regular, .labelColor)
     private let readShield = Panel()
-    var positionText: String { status.stringValue }
     private let toast = label("", 12.5, .medium, .ink)
     private let toastGlass = Glass(radius: 15)
     private var hideNotice: DispatchWorkItem?
@@ -274,7 +272,7 @@ final class WorkspaceView: Panel {
         toastGlass.place((w - tw) / 2, h - safeAreaInsets.bottom - 56, tw, 36)
     }
 
-    // Hold the last frame, including its toolbar and position, until the
+    // Hold the last frame, including its toolbar and selection, until the
     // destination has been read and parsed. No temporary blank document.
     func prepareForRead() {
         find.cancelPending()
@@ -295,7 +293,6 @@ final class WorkspaceView: Panel {
         editable = view == nil
         editor.isHidden = !editable
         hasFile = !path.isEmpty
-        split?.status.isHidden = !hasFile
         star.isEnabled = hasFile
         hasNote = editable && fileKind == .markdown
         sourcePreview = path.supportsSourcePreview
@@ -303,9 +300,7 @@ final class WorkspaceView: Panel {
         if sourcePreview { mode.selectedSegment = editable ? 1 : 0 }
         if let view { view.pin(to: page) }
         showFind = false
-        let file = Entry(path: path)
         setStar(favorite)
-        if !editable { status.stringValue = file.name }
         needsLayout = true
     }
 
@@ -313,17 +308,6 @@ final class WorkspaceView: Panel {
         star.image = symbol(value ? "star.fill" : "star", 15)
         star.label = value ? "Remove from Favorites" : "Add to Favorites"
         star.toolTip = star.label
-    }
-    func updatePosition() {
-        guard editable else { return }
-        let r = editor.sourceSelection
-        let (line, col) = editor.positions.position(r.location)
-        var info = ["Ln \(line.formatted()), Col \(col.formatted())"]
-        if hasNote && !editor.large { info.append("\(editor.model.words.formatted()) words") }
-        if r.length > 0 { info.append("\(r.length.formatted()) selected") }
-        info.append(editor.large ? "Large file · Raw" : hasNote ? "Markdown" : editor.path.ext.uppercased())
-        status.stringValue = info.joined(separator: "    ·    ")
-        mode.selectedSegment = editor.live ? 0 : 1
     }
     func notice(_ message: String) {
         hideNotice?.cancel()

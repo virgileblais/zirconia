@@ -76,7 +76,6 @@ struct Markdown: Decodable {
     var headings: [Heading] = []
     var links: [NoteLink] = []
     var fields: [Property] = []
-    var words = 0
 
     static func parse(_ text: String) throws -> Markdown { try core("parse", text) }
     static func firstTitle(_ text: String) -> String? { try? core("title", text) as String? }

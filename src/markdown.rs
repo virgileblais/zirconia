@@ -14,7 +14,6 @@ pub struct Document {
     pub headings: Vec<Heading>,
     pub links: Vec<Link>,
     pub fields: Vec<Field>,
-    pub words: usize,
 }
 
 /// Only a document-level heading can name a note. Consume the rendered text
@@ -377,13 +376,7 @@ fn trimmed_end(text: &str, r: &Range<usize>) -> usize {
 
 pub fn parse(text: &str) -> Document {
     let pos = Positions::new(text);
-    let mut doc = Document {
-        words: text
-            .split_whitespace()
-            .filter(|w| w.chars().any(char::is_alphanumeric))
-            .count(),
-        ..Default::default()
-    };
+    let mut doc = Document::default();
     let mut spans = Vec::new();
     let mut span = |kind, start, end, arg: &str| {
         if end > start {

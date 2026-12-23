@@ -192,9 +192,9 @@ final class Verification {
             editor.blockView(at: block.start)?.onHeightChange?()
         }
         check(
-            scroll.contentInsets.bottom > 0 && bottom.y > top.y && abs(clip.bounds.minY - bottom.y) < 1
-                && app.view.split?.document.bottomAlignedAccessoryViewControllers.first?.view === app.view.status,
-            "Keep the last line above the system status area when an embed redraws")
+            bottom.y > top.y && abs(clip.bounds.minY - bottom.y) < 1
+                && app.view.split?.document.bottomAlignedAccessoryViewControllers.isEmpty == true,
+            "Keep the last line in view without a document footer when an embed redraws")
         clip.scroll(to: top)
         scroll.reflectScrolledClipView(clip)
         let header = app.view.header
@@ -608,13 +608,13 @@ final class Verification {
                     }
                 }
             }
-            let priorPosition = self.app.view.positionText
+            let priorSelection = self.editor.sourceSelection
             let priorText = self.editor.text.string
             self.app.open("External.md")
             self.check(
                 !self.editor.isHidden && !self.editor.text.isEditable && self.editor.text.string == priorText
-                    && self.app.view.positionText == priorPosition && !priorPosition.isEmpty,
-                "Keep the old editor and status visible until the new note is ready")
+                    && self.editor.sourceSelection == priorSelection,
+                "Keep the old editor and selection visible until the new note is ready")
         }
     }
 

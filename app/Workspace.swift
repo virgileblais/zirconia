@@ -177,10 +177,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         view.toolbar.onImport = { [weak self] in self?.importFiles() }
         editor.onSearch = { [weak self] in self?.searchVault($0) }
         editor.onChanged = { [weak self] text in self?.didEdit(text) }
-        editor.onParsed = { [weak self] in
-            self?.view.updatePosition()
-        }
-        editor.onPosition = { [weak self] in self?.view.updatePosition() }
+        editor.onModeChanged = { [weak self] live in self?.view.mode.selectedSegment = live ? 0 : 1 }
         editor.onOpen = { [weak self] in self?.follow($0) }
         editor.onAttachments = { [weak self] items in self?.attach(items) }
         editor.onWiki = { [weak self] range in self?.insertLink(range: range) }
@@ -403,7 +400,6 @@ final class Workspace: NSObject, NSWindowDelegate {
                 view.layoutSubtreeIfNeeded()
                 editor.load(doc.decoded.content, path: path, live: !prefersRaw, prepared: item?.1)
                 headingOnDisk = editor.model.title
-                view.updatePosition()
                 if placeCaretAtEnd {
                     editor.focus(NSRange(location: editor.source.units, length: 0))
                 } else if !fragment.isEmpty {
