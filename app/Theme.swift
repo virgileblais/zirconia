@@ -161,7 +161,7 @@ class ActionButton: NSButton {
     private var hovering = false
     var run: (() -> Void)?
     var resting: NSColor? { didSet { updateBackground() } }
-    var hoverColor: NSColor = .labelColor.withAlphaComponent(0.075)
+    private let hoverColor: NSColor = .labelColor.withAlphaComponent(0.075)
     init(
         _ name: String = "", title text: String = "", tip: String = "", size: CGFloat = 14,
         weight: NSFont.Weight = .regular, color: NSColor = .labelColor, action: (() -> Void)? = nil
@@ -188,9 +188,21 @@ class ActionButton: NSButton {
         layer?.cornerCurve = .continuous
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    func useBezel(_ style: NSButton.BezelStyle = .glass, size: NSControl.ControlSize = .regular) {
+        isBordered = true
+        bezelStyle = style
+        controlSize = size
+        focusRingType = .default
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
+        if let tracking {
+            removeTrackingArea(tracking)
+            self.tracking = nil
+        }
+        guard !isBordered else { return }
         let area = NSTrackingArea(
             rect: .zero, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
             owner: self, userInfo: nil)
@@ -210,6 +222,7 @@ class ActionButton: NSButton {
         updateBackground()
     }
     private func updateBackground() {
+        guard !isBordered else { return }
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = (hovering && isEnabled ? hoverColor : resting)?.cgColor
         }

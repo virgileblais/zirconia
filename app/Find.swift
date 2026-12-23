@@ -113,9 +113,7 @@ final class FindBar: Panel, NSSearchFieldDelegate {
         replacement.setAccessibilityLabel("Replace with")
         count.alignment = .right
         for button in [replaceOne, replaceAll] {
-            button.bezelStyle = .push
-            button.isBordered = true
-            button.controlSize = .small
+            button.useBezel(.push, size: .small)
             button.isEnabled = false
         }
         options.onChange = { [weak self] in

@@ -99,7 +99,6 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        fill = .windowBackgroundColor
         for control in inputs {
             configurePatternField(control)
             control.delegate = self
@@ -116,10 +115,7 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
             field.toolTip =
                 "Separate file patterns with commas. Use * for names, **/ for nested folders and ? for one character."
         }
-        for button in [preview, apply, close] {
-            button.isBordered = true
-            button.bezelStyle = .glass
-        }
+        for button in [preview, apply, close] { button.useBezel() }
         close.keyEquivalent = "\u{1b}"
         preview.keyEquivalent = "\r"
         preview.run = { [weak self] in self?.prepare() }

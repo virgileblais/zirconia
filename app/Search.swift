@@ -226,7 +226,6 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
         field.place(17, 16, 536, 35)
         field.controlSize = .large
         field.font = .systemFont(ofSize: 16)
-        field.focusRingType = .none
         field.delegate = self
         divider.place(16, 61, 538, 1)
         results.place(11, 69, 548, 322)

@@ -37,7 +37,6 @@ final class DiagramEditor: Panel, NSTextViewDelegate {
     }
     override init(frame: NSRect) {
         super.init(frame: frame)
-        fill = .windowBackgroundColor
         code.isRichText = false
         code.allowsUndo = true
         code.isAutomaticQuoteSubstitutionEnabled = false
@@ -65,10 +64,7 @@ final class DiagramEditor: Panel, NSTextViewDelegate {
         preview.fill = .page
         preview.radius = 11
         preview.stroke = .hairline
-        for button in [cancel, done] {
-            button.bezelStyle = .glass
-            button.isBordered = true
-        }
+        for button in [cancel, done] { button.useBezel() }
         cancel.keyEquivalent = "\u{1b}"
         done.keyEquivalent = "\r"
         done.keyEquivalentModifierMask = [.command]
