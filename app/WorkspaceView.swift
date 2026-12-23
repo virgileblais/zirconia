@@ -103,7 +103,7 @@ final class FormattingBar: Panel {
     }
     private func attachments() {
         let menu = NSMenu()
-        menu.entry("Embed from Vault…", "paperclip") { [weak self] in self?.onEmbed?() }
+        menu.entry("Embed File…", "paperclip") { [weak self] in self?.onEmbed?() }
         menu.entry("Import and Embed…", "square.and.arrow.down") { [weak self] in self?.onImport?() }
         menu.entry("Embed Website…", "globe") { [weak self] in self?.onWebsite?() }
         menu.show(below: insert)
@@ -155,7 +155,6 @@ final class WorkspaceView: Panel {
     }
     let editor = SourceEditor()
     let sidebar = Navigator()
-    let inspector = Inspector()
     let toolbar = FormattingBar()
     let find = FindBar()
     let page = Panel(fill: .page)
@@ -166,7 +165,6 @@ final class WorkspaceView: Panel {
     let showSidebar = ActionButton("sidebar.left", tip: "Show sidebar", size: 16, color: .mutedInk)
     let mode = NSSegmentedControl(labels: ["Live", "Raw"], trackingMode: .selectOne, target: nil, action: nil)
     let star = ActionButton("star", tip: "Add to Favorites", size: 15, color: .mutedInk)
-    let details = ActionButton("sidebar.right", tip: "Toggle inspector (⌘⌥I)", size: 16, color: .mutedInk)
     let menuButton = ActionButton("ellipsis.circle", tip: "File actions", size: 15, color: .mutedInk)
     private let title = label("", 13, .medium, .ink)
     private let section = label("", 13, .regular, .mutedInk)
@@ -185,10 +183,8 @@ final class WorkspaceView: Panel {
     private var editable = false
     var sidebarWidth: CGFloat = 248 { didSet { needsLayout = true } }
     var sidebarVisible = true { didSet { needsLayout = true } }
-    var inspectorVisible = true { didSet { needsLayout = true } }
     var formatVisible = true { didSet { needsLayout = true } }
     var showFind = false { didSet { needsLayout = true } }
-    var isInspectorOpen: Bool { !inspector.isHidden }
     override var mouseDownCanMoveWindow: Bool { true }
 
     override init(frame: NSRect) {
@@ -196,7 +192,6 @@ final class WorkspaceView: Panel {
         fill = .page
         editor.pin(to: page)
         sidebar.pin(to: sidebarGlass.content)
-        inspector.editor = editor
         toolbar.editor = editor
         find.editor = editor
         find.onClose = { [weak self] in self?.closeFind() }
@@ -214,7 +209,7 @@ final class WorkspaceView: Panel {
             if let self { self.sidebarWidth = min(440, max(200, self.sidebarWidth + delta)) }
         }
         add(
-            page, inspector, toolbar, find, back, forward, title, section, separator, mode, star, details, menuButton,
+            page, toolbar, find, back, forward, title, section, separator, mode, star, menuButton,
             bottomLine, status, saved, savedMark, sidebarGlass, resizeBar, showSidebar, toastGlass)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -232,14 +227,13 @@ final class WorkspaceView: Panel {
         let navigationX: CGFloat = sidebarVisible ? left + 11 : 121
         back.place(navigationX, 13, 28, 30)
         forward.place(navigationX + 29, 13, 28, 30)
-        details.place(w - 49, 13, 32, 30)
-        menuButton.place(w - 84, 13, 31, 30)
-        star.place(w - 118, 13, 30, 30)
+        menuButton.place(w - 49, 13, 31, 30)
+        star.place(w - 83, 13, 30, 30)
         let modeWidth: CGFloat = sourcePreview ? 147 : 107
-        mode.place(w - 129 - modeWidth, 12, modeWidth, 32)
+        mode.place(w - 94 - modeWidth, 12, modeWidth, 32)
         mode.isHidden = !hasNote && !sourcePreview
         let x = navigationX + 72
-        let usable = max(0, w - (mode.isHidden ? 135 : modeWidth + 145) - x)
+        let usable = max(0, w - (mode.isHidden ? 100 : modeWidth + 110) - x)
         let sectionW =
             !section.stringValue.isEmpty && usable > 230
             ? min(usable * 0.4, ceil(section.intrinsicContentSize.width) + 5) : 0
@@ -249,14 +243,8 @@ final class WorkspaceView: Panel {
         separator.isHidden = section.isHidden
         let offset = sectionW > 0 ? sectionW + 23 : 0
         title.place(x + offset, 20, usable - offset, 18)
-        let right: CGFloat = hasFile && inspectorVisible && w - left >= 738 ? min(255, max(208, (w - left) * 0.226)) : 0
-        let changed = (inspector.isHidden != (right == 0))
-        inspector.isHidden = right == 0
-        inspector.place(w - right, 58, right, h - 105)
-        if changed && right > 0 { inspector.rebuild() }
-        details.contentTintColor = right > 0 ? .zircon : .mutedInk
         var y: CGFloat = 59
-        let area = w - left - right
+        let area = w - left
         toolbar.isHidden = !hasNote || !formatVisible
         if !toolbar.isHidden {
             toolbar.place(left, y, area, 45)
@@ -284,7 +272,6 @@ final class WorkspaceView: Panel {
         editor.isHidden = !editable
         hasFile = !path.isEmpty
         star.isEnabled = hasFile
-        details.isEnabled = hasFile
         hasNote = editable && fileKind == .markdown
         sourcePreview = path.supportsSourcePreview
         mode.setLabel(sourcePreview ? "Preview" : "Live", forSegment: 0)
@@ -320,7 +307,6 @@ final class WorkspaceView: Panel {
         info.append(editor.large ? "Large file · Source" : hasNote ? "Markdown" : editor.path.ext.uppercased())
         status.stringValue = info.joined(separator: "    ·    ")
         mode.selectedSegment = editor.live ? 0 : 1
-        inspector.updatePosition(r.location)
     }
     func saveStatus(_ value: String, symbolName: String = "checkmark.circle") {
         saved.stringValue = value

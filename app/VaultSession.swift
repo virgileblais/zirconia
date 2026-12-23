@@ -84,7 +84,6 @@ final class VaultSession {
                     switch summary {
                     case .success(let state):
                         workspace.nav.showStatus(state)
-                        workspace.view.inspector.refreshLinks()
                         workspace.editor.refreshMissingEmbeds()
                     case .failure(let error): workspace.nav.showError(error)
                     }

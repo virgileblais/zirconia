@@ -71,6 +71,10 @@ final class Verification {
         }
         app.start()
         check(
+            NSApp.mainMenu?.item(withTitle: "Links") == nil
+                && NSApp.mainMenu?.item(withTitle: "Format")?.submenu?.item(withTitle: "Add Property…") == nil,
+            "Expose link commands without a separate Links or properties menu")
+        check(
             app.vault == nil && app.view.welcome != nil && !fm.fileExists(atPath: app.fixture.path),
             "First launch offers Open Folder without creating sample notes")
         snapshot("welcome")
@@ -148,7 +152,7 @@ final class Verification {
             self.app.window.setContentSize(NSSize(width: 780, height: 600))
             self.after(0.25) {
                 self.snapshot("compact")
-                self.check(self.app.view.inspector.isHidden, "Auto-hide inspector in compact mode")
+                self.check(self.editor.bounds.width > 440, "A compact window keeps a wide editor")
                 self.app.window.setContentSize(NSSize(width: 1300, height: 848))
                 self.after(0.25) { self.editing() }
             }
@@ -946,8 +950,8 @@ final class Verification {
         }
         after(0.3) {
             self.check(
-                self.app.current.isEmpty && self.editor.source.isEmpty && self.app.view.inspector.isHidden,
-                "Clear the previous note and inspector on vault switch")
+                self.app.current.isEmpty && self.editor.source.isEmpty,
+                "Clear the previous note when opening a new folder")
             let files = try? self.fm.contentsOfDirectory(atPath: empty.path)
             self.check(files?.isEmpty == true, "Keep search index and preferences outside the vault")
             self.app.didLoad = {

@@ -85,7 +85,7 @@ extension Workspace {
         edit.command("Find in File…", "magnifyingglass", key: "f", when: hasFile) { $0.view.openFind() }
         edit.command("Find Next", key: "g", when: hasFile) { $0.view.find.move(1) }
         edit.command("Find Previous", key: "g", flags: [.command, .shift], when: hasFile) { $0.view.find.move(-1) }
-        edit.command("Search Vault…", "text.magnifyingglass", key: "f", flags: [.command, .shift], when: hasVault) {
+        edit.command("Search Folder…", "text.magnifyingglass", key: "f", flags: [.command, .shift], when: hasVault) {
             $0.searchVault()
         }
 
@@ -112,21 +112,19 @@ extension Workspace {
         action("Task List", "checklist", "l", flags: [.command, .shift]) { $0.prefix("- [ ] ") }
         action("Insert Table", "tablecells", "t", flags: [.command, .option]) { $0.insertTable() }
         action("Insert Callout…", "text.quote") { $0.insertCallout() }
-        action("Add Property…", "plus") { $0.changeProperty() }
-
-        let links = root.branch("Links")
-        links.command("Insert Link…", "link", key: "k", when: markdown) { $0.insertLink() }
-        links.command("Embed from Vault…", "paperclip", key: "k", flags: [.command, .shift], when: markdown) {
+        format.separator()
+        format.command("Insert Link…", "link", key: "k", when: markdown) { $0.insertLink() }
+        format.command("Embed File…", "paperclip", key: "k", flags: [.command, .shift], when: markdown) {
             $0.insertLink(embed: true)
         }
-        links.command("Import and Embed…", "square.and.arrow.down", when: markdown) { $0.importFiles() }
-        links.command("Embed Website…", "globe", when: markdown) { $0.website() }
-        links.separator()
-        links.command("Copy Link to Selection", "link", key: "c", flags: [.command, .option], when: hasFile) {
+        format.command("Import and Embed…", "square.and.arrow.down", when: markdown) { $0.importFiles() }
+        format.command("Embed Website…", "globe", when: markdown) { $0.website() }
+        format.separator()
+        format.command("Copy Link to Selection", "link", key: "c", flags: [.command, .option], when: hasFile) {
             $0.editor.copyAnchor()
         }
-        links.command("Copy Block Link", "text.quote", when: markdown) { $0.editor.copyBlockLink() }
-        links.command("Follow Link", "arrow.up.right", key: "\r", when: markdown) { $0.editor.followCurrentLink() }
+        format.command("Copy Block Link", "text.quote", when: markdown) { $0.editor.copyBlockLink() }
+        format.command("Follow Link", "arrow.up.right", key: "\r", when: markdown) { $0.editor.followCurrentLink() }
 
         let display = root.branch("View")
         let canToggle = { (w: Workspace) in markdown(w) || (w.loaded && w.current.supportsSourcePreview) }
@@ -134,9 +132,6 @@ extension Workspace {
             $0.toggleEditorMode()
         }
         display.command("Toggle Sidebar", "sidebar.left", key: "s", flags: [.command, .option]) { $0.toggleSidebar() }
-        display.command("Toggle Inspector", "sidebar.right", key: "i", flags: [.command, .option]) {
-            $0.toggleInspector()
-        }
         display.command("Toggle Formatting Bar", "textformat", key: "t", flags: [.command, .shift]) {
             $0.view.formatVisible.toggle()
             $0.prefs.set(!$0.view.formatVisible, forKey: "hideToolbar")

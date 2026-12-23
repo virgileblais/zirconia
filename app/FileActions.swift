@@ -179,11 +179,11 @@ extension Workspace {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.directoryURL = vault.root
-        panel.message = "Choose a folder in this vault. Existing links keep their original targets."
+        panel.message = "Choose a destination inside this folder. Existing links keep their original targets."
         panel.prompt = "Move Here"
         guard panel.runModal() == .OK, let dir = panel.url else { return }
         guard let path = vault.relative(dir.appendingPathComponent(item.name)) else {
-            view.notice("Choose a folder inside the current vault.")
+            view.notice("Choose a destination inside the open folder.")
             return
         }
         relocate(item, to: path)
@@ -284,7 +284,7 @@ extension Workspace {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.prompt = "Embed"
-        panel.message = "Files outside your vault are copied into its Attachments folder."
+        panel.message = "Files outside this folder are copied into its Attachments folder."
         if panel.runModal() == .OK { attach(panel.urls.map(IncomingAttachment.file)) }
     }
     func attach(_ items: [IncomingAttachment]) {
@@ -328,13 +328,6 @@ extension Workspace {
     func toggleSidebar() {
         view.sidebarVisible.toggle()
         prefs.set(!view.sidebarVisible, forKey: "hideSidebar")
-    }
-    func toggleInspector() {
-        if !view.isInspectorOpen && view.sidebarVisible && view.bounds.width - view.sidebarWidth < 738 {
-            toggleSidebar()
-        }
-        view.inspectorVisible = !view.isInspectorOpen
-        prefs.set(!view.inspectorVisible, forKey: "hideInspector")
     }
     func searchVault(_ query: String? = nil) {
         if !view.sidebarVisible { toggleSidebar() }

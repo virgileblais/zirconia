@@ -1097,59 +1097,6 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         copyString("[[/\(path.wikiComponent)#\(name!)]]")
         onNotice?("Block link copied")
     }
-    func changeProperty(_ requested: Property? = nil) {
-        syncModel()
-        var field: Property?
-        if let requested {
-            field =
-                model.fields.first { $0.key == requested.key && $0.start == requested.start }
-                ?? model.fields.first { $0.key == requested.key }
-            guard let field else {
-                onNotice?("This property was removed.")
-                return
-            }
-            if field.complex {
-                focus(NSRange(location: field.start, length: 0))
-                onNotice?("Edit this multiline value directly in the front matter.")
-                return
-            }
-        }
-        guard
-            let input = prompt(
-                field == nil ? "Add a property" : "Edit a property",
-                message: "Stored in the note’s YAML front matter. An empty name removes the property.",
-                fields: [
-                    PromptField("Name", field?.key ?? "", hint: "status"),
-                    PromptField("Value", field?.value ?? "", hint: "Draft"),
-                ])
-        else { return }
-        let name = input[0].trimmed
-        guard !name.contains(":"), !name.contains("\n") else {
-            onNotice?("Choose a single-line property name without a colon.")
-            return
-        }
-        if !name.isEmpty && model.fields.contains(where: { $0.key == name && $0.start != field?.start }) {
-            onNotice?("This note already has a property with that name.")
-            return
-        }
-        let property = name + ": " + input[1].trimmed
-        if let field {
-            if name.isEmpty {
-                let range = source.ns.lineRange(for: field.range)
-                replace(range, with: "", reveal: false)
-            } else {
-                replace(field.range, with: property, reveal: false)
-            }
-        } else if !name.isEmpty {
-            if model.blocks.first?.kind == "meta" {
-                let start = source.line(at: 0).end
-                replace(NSRange(location: start, length: 0), with: property + "\n", reveal: false)
-            } else {
-                replace(NSRange(location: 0, length: 0), with: "---\n" + property + "\n---\n", reveal: false)
-            }
-        }
-    }
-
     func zoom(_ delta: CGFloat) {
         fontSize = delta == 0 ? 16.5 : min(34, max(12, fontSize + delta))
         redraw()

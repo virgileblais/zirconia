@@ -93,7 +93,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         search.drawsBackground = false
         search.textColor = .ink
         search.placeholderAttributedString = NSAttributedString(
-            string: "Search vault", attributes: [.foregroundColor: NSColor.mutedInk])
+            string: "Search folder", attributes: [.foregroundColor: NSColor.mutedInk])
         search.delegate = self
         search.focusRingType = .none
         search.controlSize = .regular
@@ -101,8 +101,8 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         search.cell?.isScrollable = true
         search.font = .systemFont(ofSize: 13)
         clear.run = { [weak self] in self?.endSearch(restoreFocus: true) }
-        search.setAccessibilityLabel("Search vault")
-        search.toolTip = "Search words, #tags or properties such as property:status=Draft"
+        search.setAccessibilityLabel("Search folder")
+        search.toolTip = "Search for words, phrases, or #tags"
         let column = NSTableColumn(identifier: .init("file"))
         column.resizingMask = .autoresizingMask
         column.minWidth = 80

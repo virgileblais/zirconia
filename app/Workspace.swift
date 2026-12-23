@@ -78,13 +78,11 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
         if let source {
             view.sidebarVisible = source.view.sidebarVisible
-            view.inspectorVisible = source.view.inspectorVisible
             view.formatVisible = source.view.formatVisible
             view.sidebarWidth = source.view.sidebarWidth
             editor.fontSize = source.editor.fontSize
         } else {
             view.sidebarVisible = !prefs.bool(forKey: "hideSidebar")
-            view.inspectorVisible = !prefs.bool(forKey: "hideInspector")
             view.formatVisible = !prefs.bool(forKey: "hideToolbar")
             if prefs.double(forKey: "sidebarWidth") > 0 {
                 view.sidebarWidth = CGFloat(prefs.double(forKey: "sidebarWidth"))
@@ -147,7 +145,6 @@ final class Workspace: NSObject, NSWindowDelegate {
         updateHistoryButtons()
         view.back.run = { [weak self] in self?.navigate(back: true) }
         view.forward.run = { [weak self] in self?.navigate(back: false) }
-        view.details.run = { [weak self] in self?.toggleInspector() }
         view.star.run = { [weak self] in if let self { self.favorite(self.current) } }
         view.mode.target = self
         view.mode.action = #selector(changeMode)
@@ -160,23 +157,13 @@ final class Workspace: NSObject, NSWindowDelegate {
         view.toolbar.onEmbed = { [weak self] in self?.insertLink(embed: true) }
         view.toolbar.onWebsite = { [weak self] in self?.website() }
         view.toolbar.onImport = { [weak self] in self?.importFiles() }
-        let inspector = view.inspector
-        inspector.onOpen = { [weak self] in self?.follow($0) }
-        inspector.onFold = { [weak self] in self?.editor.toggle($0) }
-        inspector.onAnchor = { [weak self] h in self?.editor.focus(NSRange(location: h.start, length: 0), edit: false) }
-        inspector.onSearch = { [weak self] query in self?.searchVault(query) }
-        editor.onSearch = inspector.onSearch
-        inspector.onProperty = { [weak self] field in self?.editor.changeProperty(field) }
-        inspector.onIcon = { [weak self] in if let self { self.customIcon(Entry(path: self.current)) } }
-        inspector.onBacklink = { [weak self] entry in self?.open(entry.path, search: entry.target) }
-
+        editor.onSearch = { [weak self] in self?.searchVault($0) }
         editor.onChanged = { [weak self] text in self?.didEdit(text) }
         editor.onParsed = { [weak self] in
-            self?.view.inspector.rebuild()
             self?.view.updatePosition()
         }
         editor.onPosition = { [weak self] in self?.view.updatePosition() }
-        editor.onOpen = inspector.onOpen
+        editor.onOpen = { [weak self] in self?.follow($0) }
         editor.onAttachments = { [weak self] items in self?.attach(items) }
         editor.onWiki = { [weak self] range in self?.insertLink(range: range) }
         editor.onNotice = { [weak self] in self?.view.notice($0) }
@@ -225,7 +212,6 @@ final class Workspace: NSObject, NSWindowDelegate {
         prefs.set(Double(view.sidebarWidth), forKey: "sidebarWidth")
         prefs.set(Double(editor.fontSize), forKey: "fontSize")
         prefs.set(!view.sidebarVisible, forKey: "hideSidebar")
-        prefs.set(!view.inspectorVisible, forKey: "hideInspector")
         prefs.set(!view.formatVisible, forKey: "hideToolbar")
         prefs.set(prefersRaw, forKey: "raw")
     }
@@ -271,7 +257,6 @@ final class Workspace: NSObject, NSWindowDelegate {
                 ) { [weak self] in self?.create() }
                 view.show(path: "", view: placeholder, fileKind: .other, favorite: false)
                 window.title = next.root.lastPathComponent + " — Zirconia"
-                view.inspector.isHidden = true
                 loading.async { [weak self] in
                     let candidates = try? next.entries(in: "")
                     let first = candidates?.first {
@@ -309,7 +294,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         guard let vault, !path.isEmpty else { return nil }
         let url = vault.url(path)
         guard vault.relative(url) == path else {
-            if notify { view.notice("Choose a file inside the vault.") }
+            if notify { view.notice("Choose a file inside this folder.") }
             return nil
         }
         var isDir: ObjCBool = false
@@ -406,7 +391,6 @@ final class Workspace: NSObject, NSWindowDelegate {
                     view.notice("This file is binary or has an unsupported encoding. Showing its preview.")
                 }
             }
-            view.inspector.show(path: path, vault: vault, note: doc != nil && kind == .markdown)
             view.layoutSubtreeIfNeeded()
             loaded = true
             prefs.set(path, forKey: key + "file")
@@ -505,7 +489,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                 && (anchor.file.ext.isEmpty || FileKind(anchor.file) == .markdown),
                 !testing,
                 alert(
-                    "Create “\(anchor.file)”?", "There’s no matching note in this vault.",
+                    "Create “\(anchor.file)”?", "There’s no matching note in this folder.",
                     buttons: ["Create Note", "Cancel"]) == 0
             {
                 create(in: current.parentPath, proposed: anchor.file)
