@@ -170,6 +170,8 @@ final class WorkspaceView: Panel {
     private let section = label("", 13, .regular, .mutedInk)
     private let separator = iconView("chevron.right", .tertiaryLabelColor, 10)
     private let status = label("", 11.5, .regular, .mutedInk)
+    private let readShield = Panel()
+    var positionText: String { status.stringValue }
     private let bottomLine = Panel(fill: NSColor.hairline.withAlphaComponent(0.7))
     private let toast = label("", 12.5, .medium, .ink)
     private let toastGlass = Glass(radius: 15)
@@ -260,7 +262,16 @@ final class WorkspaceView: Panel {
         toastGlass.place(left + (area - tw) / 2, h - 94, tw, 36)
     }
 
+    // Hold the last frame, including its toolbar and position, until the
+    // destination has been read and parsed. No temporary blank document.
+    func prepareForRead() {
+        if readShield.superview == nil { readShield.pin(to: page) }
+        editor.text.isEditable = false
+    }
+
     func show(path: String, view: NSView? = nil, fileKind: FileKind, favorite: Bool) {
+        readShield.removeFromSuperview()
+        editor.text.isEditable = true
         viewer?.removeFromSuperview()
         viewer = view
         editable = view == nil
@@ -281,7 +292,7 @@ final class WorkspaceView: Panel {
         title.stringValue = file.title
         section.stringValue = path.parentPath.replacingOccurrences(of: "/", with: "  ›  ")
         setStar(favorite)
-        status.stringValue = editable ? "" : file.name
+        if !editable { status.stringValue = file.name }
         needsLayout = true
     }
 

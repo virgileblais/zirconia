@@ -456,7 +456,13 @@ final class Verification {
                     }
                 }
             }
+            let priorPosition = self.app.view.positionText
+            let priorText = self.editor.text.string
             self.app.open("External.md")
+            self.check(
+                !self.editor.isHidden && !self.editor.text.isEditable && self.editor.text.string == priorText
+                    && self.app.view.positionText == priorPosition && !priorPosition.isEmpty,
+                "Keep the old editor and status visible until the new note is ready")
         }
     }
 

@@ -709,7 +709,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
 
     func replace(_ range: NSRange, with replacement: String, select: NSRange? = nil, reveal: Bool = true) {
-        guard range.end <= source.units, !replacement.utf8.contains(0) else { return }
+        guard text.isEditable, range.end <= source.units, !replacement.utf8.contains(0) else { return }
         registerEdit(range, text: replacement)
         shiftSourceMarkers(range, by: replacement.units - range.length)
         positions.replace(range, with: replacement)

@@ -20,6 +20,7 @@ final class Workspace: NSObject, NSWindowDelegate {
     private(set) var edited = false
     private var autoSave: DispatchWorkItem?
     private var readGeneration = 0
+    private var pendingRead: DispatchWorkItem?
     private var saveBlocked = false
     private struct Visit {
         let path: String
@@ -223,6 +224,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             let next = nextSession.vault
             storeState()
             readGeneration += 1
+            pendingRead?.cancel()
             session?.detach(self)
             session = nextSession
             previous = []
@@ -337,6 +339,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         let requestSource = path.supportsSourcePreview && asSource
         if file != nil { savedOffsets[current] = editor.sourceSelection.location }
         readGeneration += 1
+        pendingRead?.cancel()
         let token = readGeneration
         pendingSelection = selection
         current = path
@@ -394,8 +397,8 @@ final class Workspace: NSObject, NSWindowDelegate {
             didLoad?()
         }
         if kind.editable || kind == .other || requestSource {
-            view.show(path: path, view: Panel(fill: .page), fileKind: kind, favorite: nav.favorites.contains(path))
-            loading.async { [weak self] in
+            view.prepareForRead()
+            let request = DispatchWorkItem { [weak self] in
                 let result: Result<(OpenFile, PreparedSource)?, Error> = Result {
                     if kind == .other || requestSource {
                         // Probe unknown extensions before treating a movie or archive as text.
@@ -411,6 +414,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                 }
                 DispatchQueue.main.async {
                     guard let self, self.readGeneration == token else { return }
+                    self.pendingRead = nil
                     switch result {
                     case .success(let doc): finish(doc)
                     case .failure(let error):
@@ -425,6 +429,8 @@ final class Workspace: NSObject, NSWindowDelegate {
                     }
                 }
             }
+            pendingRead = request
+            loading.async(execute: request)
         } else {
             finish(nil)
         }
@@ -607,6 +613,8 @@ final class Workspace: NSObject, NSWindowDelegate {
 
     func shutdown() {
         readGeneration += 1
+        pendingRead?.cancel()
+        pendingRead = nil
         autoSave?.cancel()
         didLoad = nil
         afterImports = nil
