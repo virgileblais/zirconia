@@ -37,9 +37,18 @@ final class FormattingBar: Panel {
     var onImport: (() -> Void)?
     weak var editor: SourceEditor?
     private let step: CGFloat = 32
-    var idealWidth: CGFloat { buttons.reduce(18) { $0 + $1.1 } }
+    private lazy var width = widthAnchor.constraint(equalToConstant: idealWidth)
+    private var idealWidth: CGFloat { buttons.reduce(18) { $0 + $1.1 } }
+    func fit(in available: CGFloat) {
+        let target = max(164, min(idealWidth, floor(available)))
+        if width.constant != target {
+            width.constant = target
+            invalidateIntrinsicContentSize()
+        }
+    }
     override init(frame: NSRect) {
         super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
         func item(_ b: NSView, _ width: CGFloat = 32) {
             buttons.append((b, width))
@@ -77,6 +86,8 @@ final class FormattingBar: Panel {
         item(widthButton)
         more.run = { [weak self] in self?.moreMenu() }
         item(more)
+        width.isActive = true
+        heightAnchor.constraint(equalToConstant: 36).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -98,7 +109,7 @@ final class FormattingBar: Panel {
             positions.append((view, w - 9, width))
             w += width
         }
-        glass.place((bounds.width - w) / 2, 2, w, 40)
+        glass.place((bounds.width - w) / 2, (bounds.height - 40) / 2, w, 40)
         for (b, x, width) in positions {
             if width == 12 { b.place(x + 5, 11, 1, 18) } else { b.place(x, 5, width - 1, 30) }
         }
@@ -185,6 +196,7 @@ final class WorkspaceView: Panel {
     private(set) var welcome: WelcomeView?
     func showWelcome(folder: @escaping () -> Void, file: @escaping () -> Void) {
         dismissWelcome()
+        header.bar.isVisible = false
         restoreSidebar = sidebarVisible
         sidebarVisible = false
         let landing = WelcomeView(openFolder: folder, openFile: file)
@@ -196,19 +208,19 @@ final class WorkspaceView: Panel {
         guard let welcome else { return }
         welcome.removeFromSuperview()
         self.welcome = nil
+        header.bar.isVisible = true
         sidebarVisible = restoreSidebar
     }
     let editor = SourceEditor()
     let sidebar = Navigator()
-    let toolbar = FormattingBar()
+    let header = WorkspaceToolbar()
+    var toolbar: FormattingBar { header.strip }
+    var mode: ModePicker { header.mode }
+    var back: ToolbarCommand { header.back }
+    var forward: ToolbarCommand { header.forward }
+    var star: ToolbarCommand { header.star }
     let find = FindBar()
     let page = Panel(fill: .page)
-    let back = ActionButton("chevron.left", tip: "Go back (⌘[)", size: 14, weight: .medium, color: .mutedInk)
-    let forward = ActionButton("chevron.right", tip: "Go forward (⌘])", size: 14, weight: .medium, color: .mutedInk)
-    let showSidebar = ActionButton("sidebar.left", tip: "Toggle sidebar (⌘⌥S)", size: 16, color: .mutedInk)
-    let mode = ModePicker()
-    let star = ActionButton("star", tip: "Add to Favorites", size: 15, color: .mutedInk)
-    let menuButton = ActionButton("ellipsis.circle", tip: "File actions", size: 15, color: .mutedInk)
     private let status = label("", 11.5, .regular, .mutedInk)
     private let readShield = Panel()
     var positionText: String { status.stringValue }
@@ -221,9 +233,15 @@ final class WorkspaceView: Panel {
     private var hasNote = false
     private var sourcePreview = false
     private var editable = false
-    var sidebarWidth: CGFloat = 248 { didSet { needsLayout = true } }
-    var sidebarVisible = true { didSet { needsLayout = true } }
-    var formatVisible = true { didSet { needsLayout = true } }
+    var sidebarWidth: CGFloat {
+        get { split?.sidebarWidth ?? 248 }
+        set { split?.sidebarWidth = newValue }
+    }
+    var sidebarVisible: Bool {
+        get { split?.sidebarVisible ?? false }
+        set { split?.sidebarVisible = newValue }
+    }
+    var formatVisible = true { didSet { updateHeader() } }
     var showFind = false { didSet { needsLayout = true } }
     override var mouseDownCanMoveWindow: Bool { true }
 
@@ -237,32 +255,16 @@ final class WorkspaceView: Panel {
         toast.alignment = .center
         toast.pin(to: toastGlass.content)
         toastGlass.isHidden = true
-        add(
-            page, toolbar, find, back, forward, mode, star, menuButton,
-            bottomLine, status, showSidebar, toastGlass)
+        add(page, find, bottomLine, status, toastGlass)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
         let w = bounds.width
         let h = bounds.height
-        showSidebar.place(10, 15, 31, 30)
-        back.place(45, 15, 28, 30)
-        forward.place(74, 15, 28, 30)
-        menuButton.place(w - 45, 15, 31, 30)
-        star.place(w - 78, 15, 30, 30)
-        mode.place(w - 196, 12, 110, 36)
-        mode.isHidden = !hasNote && !sourcePreview
         let area = w
-        toolbar.isHidden = !hasNote || !formatVisible
-        if !toolbar.isHidden {
-            let start: CGFloat = 106
-            let end = mode.frame.minX - 5
-            let width = min(toolbar.idealWidth, end - start)
-            let x = min(end - width, max(start, (area - width) / 2))
-            toolbar.place(x, 8, width, 44)
-        }
-        var y: CGFloat = 59
+        header.fit(in: window, width: w, sidebarVisible: sidebarVisible)
+        var y = editable && !showFind ? 0 : safeAreaInsets.top
         find.isHidden = !showFind || !editable
         if !find.isHidden {
             let margin: CGFloat = area < 620 ? 12 : 24
@@ -284,6 +286,10 @@ final class WorkspaceView: Panel {
         editor.text.isEditable = false
     }
 
+    private func updateHeader() {
+        header.show(formatting: hasNote && formatVisible, mode: hasNote || sourcePreview)
+    }
+
     func show(path: String, view: NSView? = nil, fileKind: FileKind, favorite: Bool) {
         find.cancelPending()
         readShield.removeFromSuperview()
@@ -296,6 +302,7 @@ final class WorkspaceView: Panel {
         star.isEnabled = hasFile
         hasNote = editable && fileKind == .markdown
         sourcePreview = path.supportsSourcePreview
+        updateHeader()
         if sourcePreview { mode.selectedSegment = editable ? 1 : 0 }
         if let view { view.pin(to: page) }
         showFind = false
@@ -307,8 +314,8 @@ final class WorkspaceView: Panel {
 
     func setStar(_ value: Bool) {
         star.image = symbol(value ? "star.fill" : "star", 15)
-        star.contentTintColor = value ? .systemOrange : .mutedInk
-        star.toolTip = value ? "Remove from Favorites" : "Add to Favorites"
+        star.label = value ? "Remove from Favorites" : "Add to Favorites"
+        star.toolTip = star.label
     }
     func updatePosition() {
         guard editable else { return }

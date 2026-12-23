@@ -298,7 +298,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         setInsets()
         updating = false
         redraw(selection: NSRange(location: 0, length: 0), keepScroll: false)
-        scroll.contentView.scroll(to: .zero)
+        // AppKit includes the toolbar in the clip view's scrollable inset.
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentInsets.top))
         scroll.reflectScrolledClipView(scroll.contentView)
         onParsed?()
         onPosition?()

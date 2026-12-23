@@ -63,8 +63,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         window.tabbingIdentifier = "Zirconia"
         window.tab.title = "New Tab"
         window.isReleasedWhenClosed = false
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .visible
+        window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .none
         window.isMovableByWindowBackground = true
         window.backgroundColor = .page
@@ -72,6 +71,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         let split = WorkspaceSplit(view)
         window.contentViewController = split
         view.split = split
+        window.toolbar = view.header.bar
         window.setContentSize(size)
         window.delegate = self
         if testing {
@@ -158,7 +158,6 @@ final class Workspace: NSObject, NSWindowDelegate {
         nav.onSearchEnd = { [weak self] in if let self { self.window.makeFirstResponder(self.editor.text) } }
         nav.newNote.run = { [weak self] in self?.create() }
         nav.newFolder.run = { [weak self] in self?.create(folder: true) }
-        view.showSidebar.run = { [weak self] in self?.toggleSidebar() }
         nav.open.run = { [weak self] in self?.chooseFolder() }
         nav.settings.run = { [weak self] in if let self { self.foldersMenu().show(below: self.nav.settings) } }
         updateHistoryButtons()
@@ -166,10 +165,9 @@ final class Workspace: NSObject, NSWindowDelegate {
         view.forward.run = { [weak self] in self?.navigate(back: false) }
         view.star.run = { [weak self] in if let self { self.favorite(self.current) } }
         view.mode.onChange = { [weak self] live in self?.setLive(live) }
-        view.menuButton.run = { [weak self] in
-            if let self {
-                self.fileMenu(self.current.isEmpty ? nil : Entry(path: self.current)).show(below: self.view.menuButton)
-            }
+        view.header.populateMenu = { [weak self] menu in
+            guard let self else { return }
+            self.fileMenu(self.current.isEmpty ? nil : Entry(path: self.current), into: menu)
         }
         view.toolbar.onLink = { [weak self] in self?.insertLink() }
         view.toolbar.widthButton.run = { [weak self] in self?.toggleWidth() }
@@ -386,7 +384,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         edited = false
         saveBlocked = false
         window.representedURL = url
-        window.title = "\(url.lastPathComponent) — \(vault.root.lastPathComponent)"
+        window.title = url.lastPathComponent
         window.tab.title = Entry(path: path).title
         window.tab.toolTip = path
         updateHistoryButtons()
@@ -517,7 +515,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                     editor.retargetNote(current)
                     resetHeading(editor.currentHeading)
                     window.representedURL = url
-                    window.title = "\(url.lastPathComponent) — \(vault.root.lastPathComponent)"
+                    window.title = url.lastPathComponent
                     window.tab.title = Entry(path: current).title
                     window.tab.toolTip = current
                     nav.select(current, reveal: false)

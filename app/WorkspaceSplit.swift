@@ -34,7 +34,17 @@ final class WorkspaceSplit: NSSplitViewController {
 
         let content = NSViewController()
         background = NSBackgroundExtensionView(frame: workspace.frame)
+        background.automaticallyPlacesContentView = false
         background.contentView = workspace
+        // Extend only at the sidebar. TextKit's scroll view must meet the
+        // window edge to let the toolbar's scroll edge effect work.
+        workspace.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            workspace.leadingAnchor.constraint(equalTo: background.safeAreaLayoutGuide.leadingAnchor),
+            workspace.trailingAnchor.constraint(equalTo: background.safeAreaLayoutGuide.trailingAnchor),
+            workspace.topAnchor.constraint(equalTo: background.topAnchor),
+            workspace.bottomAnchor.constraint(equalTo: background.bottomAnchor),
+        ])
         content.view = background
         document = NSSplitViewItem(viewController: content)
         document.automaticallyAdjustsSafeAreaInsets = true

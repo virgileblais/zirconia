@@ -95,7 +95,8 @@ final class Verification {
                 && NSApp.mainMenu?.item(withTitle: "Format")?.submenu?.item(withTitle: "Add Property…") == nil,
             "Expose link commands without a separate Links or properties menu")
         check(
-            app.vault == nil && app.view.welcome != nil && !fm.fileExists(atPath: app.fixture.path),
+            app.vault == nil && app.view.welcome != nil && !app.view.sidebarVisible && !app.view.header.bar.isVisible
+                && !fm.fileExists(atPath: app.fixture.path),
             "First launch offers Open Folder without creating sample notes")
         snapshot("welcome")
         do {
@@ -166,6 +167,23 @@ final class Verification {
         }
         snapshot("live")
         checkHeader(in: app)
+        let scroll = editor.scroll
+        check(
+            scroll.contentInsets.top > 0 && abs(scroll.contentView.bounds.minY + scroll.contentInsets.top) < 1,
+            "Open the first line below the native toolbar")
+        let header = app.view.header
+        let actions = header.actions.menu
+        actions.delegate?.menuNeedsUpdate?(actions)
+        actions.update()
+        check(
+            header.actions.isEnabled && actions.item(withTitle: "Rename")?.isEnabled == true
+                && actions.item(withTitle: "Copy File Link") != nil,
+            "Build file actions for the current document in the native toolbar menu")
+        check(
+            performCommand("View", "Toggle Formatting Bar") && header.formatting.isHidden
+                && !header.modeItem.isHidden && performCommand("View", "Toggle Formatting Bar")
+                && !header.formatting.isHidden,
+            "Toggle the formatting strip independently of Live and Raw")
         let inset = editor.text.textContainerInset.width
         app.view.toolbar.widthButton.performClick(nil)
         app.view.layoutSubtreeIfNeeded()
@@ -394,7 +412,7 @@ final class Verification {
                 self.check(
                     self.app.view.mode.label(forSegment: 0) == "Live"
                         && self.app.view.mode.label(forSegment: 1) == "Raw"
-                        && !self.app.view.mode.isHidden, "Use Live and Raw in the model viewer")
+                        && self.app.view.header.modeItem.isVisible, "Use Live and Raw in the model viewer")
             } else {
                 self.check(false, "Load Metal model")
             }
@@ -945,7 +963,7 @@ final class Verification {
         app.open(file)
         after(0.35) {
             self.check(
-                self.app.file == nil && self.app.preview?.kind == .image && !self.app.view.mode.isHidden,
+                self.app.file == nil && self.app.preview?.kind == .image && self.app.view.header.modeItem.isVisible,
                 "Offer Live and Raw on an SVG")
             self.app.didLoad = {
                 self.app.didLoad = nil
@@ -1096,12 +1114,17 @@ final class Verification {
                 guard let button = workspace.window.standardWindowButton(type) else { return false }
                 return !sidebarRect.intersects(button.convert(button.bounds, to: nil))
             }, "Keep the sidebar content below all three window buttons")
+        let formatting = view.toolbar.convert(view.toolbar.bounds, to: nil)
+        let mode = view.mode.convert(view.mode.bounds, to: nil)
         check(
-            !view.toolbar.isHidden && view.toolbar.frame.midY == view.mode.frame.midY
-                && view.toolbar.frame.maxX <= view.mode.frame.minX && view.toolbar.frame.minX >= view.forward.frame.maxX
-                && view.mode.trackingMode == .selectOne && view.mode.segmentStyle == .automatic
-                && view.mode.label(forSegment: 0) == "Live" && view.mode.label(forSegment: 1) == "Raw",
-            "Keep formatting and the system Live/Raw control on one row")
+            workspace.window.toolbar === view.header.bar && view.header.formatting.isVisible
+                && !view.header.formatting.isBordered && view.header.modeItem.isVisible && view.mode.isEnabled
+                && view.header.actions.isVisible && view.star.isVisible && view.star.isEnabled
+                && view.back.isVisible && view.forward.isVisible && abs(formatting.midY - mode.midY) <= 2
+                && formatting.maxX <= mode.minX
+                && view.mode.trackingMode == .selectOne && view.mode.label(forSegment: 0) == "Live"
+                && view.mode.label(forSegment: 1) == "Raw",
+            "Keep formatting and the system Live/Raw control on one native toolbar row")
     }
     private func testTabs() {
         let old = editor.source
