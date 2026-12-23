@@ -53,6 +53,7 @@ check:
 
 .PHONY: screenshots
 screenshots: debug
+	bash scripts/test-fixtures.sh build/debug/verification/fixtures
 	ditto tests/Notebook build/debug/verification/Notebook
 	"build/debug/$(APP_NAME).app/Contents/MacOS/$(APP_NAME)" --self-test "$(abspath build/debug)/verification" --glass
 
