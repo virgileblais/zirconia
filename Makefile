@@ -92,4 +92,5 @@ package: all
 	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "$(ARCHIVE)"
 	unzip -tq "$(ARCHIVE)"
 	@unzip -p "$(ARCHIVE)" "$(APP_NAME).app/Contents/Info.plist" | plutil -extract CFBundleShortVersionString raw -o - - | grep -Fqx "$(VERSION)"
+	cd "$(OUTPUT)" && shasum -a 256 "$(notdir $(ARCHIVE))" > "$(notdir $(ARCHIVE)).sha256"
 	cp -p "$(ARCHIVE)" "$(OUTPUT)/$(APP_NAME).zip"
