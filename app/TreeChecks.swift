@@ -84,6 +84,24 @@ extension Verification {
         let destination = "Journal/Light 💎.md"
         let fm = FileManager.default
         nav.icons[source] = FileIcon(symbol: "bookmark", color: "yellow")
+        let art = vault.url("Attachments/Dispersion.svg")
+        let folder = Entry(path: "Ideas", directory: true)
+        do {
+            try app.iconPicker(for: Entry(path: source)).chooseImage(art)
+            guard let data = nav.icons[source]?.imagePNG, let image = NSBitmapImageRep(data: data) else {
+                throw AppError("Could not read the SVG icon")
+            }
+            check(image.pixelsWide == 64 && image.pixelsHigh == 64, "Render an SVG file icon at thumbnail size")
+            let png = directory.appendingPathComponent("folder-icon.png")
+            try data.write(to: png)
+            try app.iconPicker(for: folder).chooseImage(png)
+            try fm.removeItem(at: png)
+            let encoded = app.prefs.data(forKey: app.key + "icons")
+            let saved = encoded.flatMap { try? JSONDecoder().decode([String: FileIcon].self, from: $0) }
+            check(
+                saved?[folder.path]?.imagePNG != nil && saved?[source]?.imagePNG == data,
+                "Store independent PNG and SVG icons without referencing the originals")
+        } catch { check(false, error.localizedDescription) }
         app.favorite(source)
         check(
             nav.dropDestination(source, in: "Ideas") == nil && nav.dropDestination("Ideas", in: "Ideas") == nil,
@@ -91,11 +109,13 @@ extension Verification {
         check(
             nav.drop(source, in: "Journal") && fm.fileExists(atPath: vault.url(destination).path)
                 && !fm.fileExists(atPath: vault.url(source).path) && app.current == destination
-                && nav.favorites.contains(destination) && nav.icons[destination]?.symbol == "bookmark",
+                && nav.favorites.contains(destination) && nav.icons[destination]?.symbol == "bookmark"
+                && nav.icons[destination]?.imagePNG != nil,
             "Drop the active note into a folder and retarget its favorite and icon")
         after(0.3) {
             self.check(
                 nav.drop("Ideas", in: "Journal")
+                    && nav.icons["Journal/Ideas"]?.imagePNG != nil
                     && fm.fileExists(atPath: vault.url("Journal/Ideas/untitled-1.md").path),
                 "Drop a folder with its contents intact")
             self.after(0.3) {
@@ -162,8 +182,9 @@ extension Verification {
                     && !FileManager.default.fileExists(atPath: vault.url(old).path),
                 "A changed first H1 automatically names the Markdown file using its rendered text")
             self.check(
-                editor.sourceSelection == selection && editor.undo.canUndo && self.app.nav.favorites.contains(name),
-                "Keep the selection, undo history, and favorite after automatic naming")
+                editor.sourceSelection == selection && editor.undo.canUndo && self.app.nav.favorites.contains(name)
+                    && self.app.nav.icons[name]?.imagePNG != nil,
+                "Keep the selection, undo history, icon and favorite after automatic naming")
             editor.replace(editor.source.ns.range(of: "Second"), with: "Changed")
             self.check(self.app.flush() && self.app.current == name, "Editing a later H1 leaves the filename alone")
             let other = vault.url("using-zirconia.md")
@@ -222,6 +243,12 @@ extension Verification {
         check(
             app.nav.icons[item.path] == FileIcon(symbol: "💎", color: "#193C6B"), "Filter emoji and store a custom color"
         )
+        try? picker.chooseImage(app.fixture.appendingPathComponent("Attachments/Dispersion.svg"))
+        check(app.nav.icons[item.path]?.imagePNG != nil && !picker.well.isEnabled, "Keep original image colors")
+        let before = app.nav.icons[item.path]
+        let invalid: Void? = try? picker.chooseImage(app.fixture.appendingPathComponent("Using Zirconia.md"))
+        check(
+            invalid == nil && app.nav.icons[item.path] == before, "Reject an unreadable image without losing the icon")
         picker.reset.performClick(nil)
         check(app.nav.icons[item.path] == nil, "Reset the icon to the file type default")
     }

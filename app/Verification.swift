@@ -1104,7 +1104,8 @@ final class Verification {
             finish()
             return
         }
-        app.nav.icons["Created.md"] = FileIcon(symbol: "pencil", color: "green")
+        let thumbnail = try? FileIcon.thumbnail(from: app.fixture.appendingPathComponent("Attachments/Dispersion.svg"))
+        app.nav.icons["Created.md"] = FileIcon(symbol: "pencil", color: "green", imagePNG: thumbnail)
         app.nav.icons["Fixtures"] = FileIcon(symbol: "🎵", color: "purple")
         app.favorite("Created.md")
         guard app.use(empty) else {
@@ -1122,6 +1123,7 @@ final class Verification {
                 self.app.didLoad = nil
                 self.check(
                     self.app.nav.icons["Created.md"]?.symbol == "pencil"
+                        && thumbnail != nil && self.app.nav.icons["Created.md"]?.imagePNG == thumbnail
                         && self.app.nav.icons["Fixtures"]?.symbol == "🎵",
                     "Restore custom file and folder icons after reopening a vault")
                 self.check(self.app.nav.favorites.contains("Created.md"), "Restore per-vault favorites")
