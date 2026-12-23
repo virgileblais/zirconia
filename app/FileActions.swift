@@ -101,29 +101,28 @@ extension Workspace {
         }
         saveFileSettings()
     }
-    func customIcon(_ item: Entry) {
-        let spec = nav.icons[item.path] ?? FileIcon.fallback(item)
-        guard
-            let result = prompt(
-                "Change icon",
-                message:
-                    "Enter an SF Symbol name such as leaf.fill or an emoji. Clear the icon to restore the default.",
-                fields: [
-                    PromptField("Symbol", spec.symbol), PromptField("Color", spec.color, hint: "purple or #3C719C"),
-                ])
-        else { return }
-        let name = result[0].trimmed
-        if name.isEmpty {
-            nav.icons.removeValue(forKey: item.path)
-        } else {
-            guard symbol(name) != nil || name.count == 1 else {
-                view.notice("Choose a valid SF Symbol or a single emoji.")
-                return
-            }
-            nav.icons[item.path] = FileIcon(symbol: name, color: result[1])
+    func iconPicker(for item: Entry) -> IconPicker {
+        IconPicker(item: item, icon: nav.icons[item.path]) { [weak self, weak vault] spec in
+            guard let self, let vault, self.vault === vault else { return }
+            self.nav.icons[item.path] = spec
+            self.saveFileSettings()
         }
-        nav.select(current, reveal: false)
-        saveFileSettings()
+    }
+    func customIcon(_ item: Entry) {
+        iconPopover?.close()
+        let picker = iconPicker(for: item)
+        let popover = NSPopover()
+        iconPopover = popover
+        popover.behavior = .semitransient
+        popover.contentViewController = picker
+        popover.contentSize = picker.view.frame.size
+        picker.close = { [weak popover] in popover?.performClose(nil) }
+        if view.sidebarVisible, let rect = nav.anchor(for: item.path) {
+            popover.show(relativeTo: rect, of: nav, preferredEdge: .maxX)
+        } else {
+            popover.show(relativeTo: view.menuButton.bounds, of: view.menuButton, preferredEdge: .minY)
+        }
+        popover.contentViewController?.view.window?.makeFirstResponder(picker.search)
     }
 
     private func valid(_ name: String) -> Bool {

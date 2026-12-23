@@ -88,7 +88,17 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     var onSearchEnd: (() -> Void)?
     var icons = [String: FileIcon]() {
         didSet {
-            tree.reloadData()
+            let visible = tree.rows(in: tree.visibleRect)
+            if visible.location != NSNotFound {
+                for row in visible.location..<visible.end {
+                    guard let item = (tree.item(atRow: row) as? TreeNode)?.entry,
+                        oldValue[item.path] != icons[item.path],
+                        let cell = tree.view(atColumn: 0, row: row, makeIfNecessary: false) as? FileRow
+                    else { continue }
+                    cell.icon.apply(icons[item.path] ?? .fallback(item))
+                }
+            }
+            if !results.isHidden { results.refreshIcons() }
             setupFavorites()
         }
     }
@@ -115,6 +125,12 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         guard let node = find(path) else { return nil }
         let row = tree.row(forItem: node)
         return row < 0 ? nil : row
+    }
+    func anchor(for path: String) -> NSRect? {
+        guard !scroll.isHidden, let row = row(for: path) else { return nil }
+        let rect = tree.frameOfCell(atColumn: 0, row: row)
+        guard tree.visibleRect.intersects(rect) else { return nil }
+        return convert(rect, from: tree)
     }
 
     override init(frame frameRect: NSRect) {

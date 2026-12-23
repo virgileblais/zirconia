@@ -29,7 +29,7 @@ final class FileBadge: Panel {
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    func apply(_ spec: FileIcon, size: CGFloat = 14, selected: Bool = false) {
+    func apply(_ spec: FileIcon, size: CGFloat = 14) {
         pictogram.image = symbol(spec.symbol, size, weight: .regular)
         pictogram.contentTintColor = .named(spec.color)
         emoji.stringValue = pictogram.image == nil ? String(spec.symbol.prefix(1)) : ""
@@ -56,7 +56,7 @@ final class FileRow: NSTableCellView {
     func display(_ entry: Entry, spec: FileIcon?, detail: Bool = false, selected: Bool = false) {
         self.detail = detail
         inset = detail ? 10 : 1
-        icon.apply(spec ?? .fallback(entry), size: detail ? 15 : 14, selected: selected)
+        icon.apply(spec ?? .fallback(entry), size: detail ? 15 : 14)
         name.stringValue = entry.title
         name.textColor = selected ? .zircon : .ink
         name.font = .systemFont(ofSize: detail ? 13.5 : 13, weight: selected || detail ? .medium : .regular)
@@ -181,6 +181,7 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
         if matches.indices.contains(i) { activated?(matches[i]) } else if matches.isEmpty { onEmptyReturn?() }
     }
     func numberOfRows(in tableView: NSTableView) -> Int { matches.count }
+    func refreshIcons() { table.reloadData() }
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SelectionRow() }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let id = NSUserInterfaceItemIdentifier("match")

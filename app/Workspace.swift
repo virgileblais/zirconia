@@ -9,6 +9,7 @@ final class Workspace: NSObject, NSWindowDelegate {
     var testing: Bool { scratch != nil }
     private var prefersRaw: Bool
     let quick = QuickOpen()
+    var iconPopover: NSPopover?
     var editor: SourceEditor { view.editor }
     var nav: Navigator { view.sidebar }
     private(set) var session: VaultSession?
@@ -244,6 +245,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         do {
             let nextSession = try manager.session(for: root)
             let next = nextSession.vault
+            iconPopover?.close()
             storeState()
             readGeneration += 1
             pendingRead?.cancel()
@@ -698,6 +700,7 @@ final class Workspace: NSObject, NSWindowDelegate {
     }
 
     func shutdown() {
+        iconPopover?.close()
         resetHeading()
         readGeneration += 1
         pendingRead?.cancel()

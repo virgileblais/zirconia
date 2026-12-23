@@ -171,7 +171,36 @@ extension Verification {
                 (Markdown.filename(for: long, extension: "md")?.utf8.count ?? 0) == 255
                     && Markdown.filename(for: "...", extension: "md") == nil,
                 "Keep names visible and within the filesystem byte limit")
+            self.testIconPicker()
             done()
         }
+    }
+    private func testIconPicker() {
+        let item = Entry(path: "Journal", directory: true)
+        let picker = app.iconPicker(for: item)
+        let panel = picker.view
+        panel.frame.origin = NSPoint(x: 260, y: 145)
+        (panel as? Panel)?.fill = .page
+        (panel as? Panel)?.stroke = .hairline
+        (panel as? Panel)?.radius = 15
+        app.view.addSubview(panel)
+        defer { panel.removeFromSuperview() }
+        picker.choices.first(where: { $0.0 == "heart" })?.1.performClick(nil)
+        picker.choose(color: "teal")
+        check(
+            app.nav.icons[item.path] == FileIcon(symbol: "heart", color: "teal") && picker.choices.count > 100,
+            "Pick a symbol and color for a folder")
+        snapshot("icons")
+        picker.category.selectedSegment = 1
+        picker.search.stringValue = "crystal"
+        picker.reload()
+        picker.choices.first?.1.performClick(nil)
+        picker.well.color = .hex(0x193C6B)
+        _ = picker.well.sendAction(picker.well.action, to: picker.well.target)
+        check(
+            app.nav.icons[item.path] == FileIcon(symbol: "💎", color: "#193C6B"), "Filter emoji and store a custom color"
+        )
+        picker.reset.performClick(nil)
+        check(app.nav.icons[item.path] == nil, "Reset the icon to the file type default")
     }
 }
