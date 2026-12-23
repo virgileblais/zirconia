@@ -170,8 +170,6 @@ final class WorkspaceView: Panel {
     private let section = label("", 13, .regular, .mutedInk)
     private let separator = iconView("chevron.right", .tertiaryLabelColor, 10)
     private let status = label("", 11.5, .regular, .mutedInk)
-    private let saved = label("", 11.5, .regular, .mutedInk)
-    private let savedMark = iconView("checkmark.circle", .secondaryLabelColor, 12)
     private let bottomLine = Panel(fill: NSColor.hairline.withAlphaComponent(0.7))
     private let toast = label("", 12.5, .medium, .ink)
     private let toastGlass = Glass(radius: 15)
@@ -210,7 +208,7 @@ final class WorkspaceView: Panel {
         }
         add(
             page, toolbar, find, back, forward, title, section, separator, mode, star, menuButton,
-            bottomLine, status, saved, savedMark, sidebarGlass, resizeBar, showSidebar, toastGlass)
+            bottomLine, status, sidebarGlass, resizeBar, showSidebar, toastGlass)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
@@ -257,10 +255,7 @@ final class WorkspaceView: Panel {
         }
         page.place(left, y, area, h - y - 38)
         bottomLine.place(left + 19, h - 38, w - left - 39, 1)
-        status.place(left + 29, h - 28, w - left - 200, 17)
-        saved.alignment = .right
-        saved.place(w - 164, h - 28, 140, 17)
-        savedMark.place(w - 46 - ceil(saved.intrinsicContentSize.width), h - 30, 18, 20)
+        status.place(left + 29, h - 28, w - left - 55, 17)
         let tw = min(area - 30, ceil(toast.intrinsicContentSize.width) + 38)
         toastGlass.place(left + (area - tw) / 2, h - 94, tw, 36)
     }
@@ -287,8 +282,6 @@ final class WorkspaceView: Panel {
         section.stringValue = path.parentPath.replacingOccurrences(of: "/", with: "  ›  ")
         setStar(favorite)
         status.stringValue = editable ? "" : file.name
-        savedMark.isHidden = !editable
-        saved.stringValue = editable ? "Saved" : file.path.ext.uppercased()
         needsLayout = true
     }
 
@@ -307,11 +300,6 @@ final class WorkspaceView: Panel {
         info.append(editor.large ? "Large file · Source" : hasNote ? "Markdown" : editor.path.ext.uppercased())
         status.stringValue = info.joined(separator: "    ·    ")
         mode.selectedSegment = editor.live ? 0 : 1
-    }
-    func saveStatus(_ value: String, symbolName: String = "checkmark.circle") {
-        saved.stringValue = value
-        savedMark.image = symbol(symbolName, 12)
-        needsLayout = true
     }
     func notice(_ message: String) {
         hideNotice?.cancel()

@@ -76,7 +76,10 @@ extension Verification {
                 "A clean window reloads a sibling’s save without losing its selection")
             self.testConcurrentEdits(second)
         }
-        check(performCommand("File", "Save", in: second) && !second.edited, "Save targets the receiving editor")
+        let commands = NSApp.mainMenu?.item(withTitle: "File")?.submenu?.items ?? []
+        check(
+            !commands.contains { $0.title.hasPrefix("Save") || $0.keyEquivalent == "s" },
+            "Write sibling edits automatically without any File menu save command")
     }
 
     private func testConcurrentEdits(_ second: Workspace) {

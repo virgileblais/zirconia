@@ -281,9 +281,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             guard let self, self.file === file, changed else { return }
             self.commitFieldEdit()
             if self.edited || !FileManager.default.fileExists(atPath: file.url.path) {
-                self.autoSave?.cancel()
-                self.view.saveStatus("Disk changed", symbolName: "exclamationmark.triangle")
-                self.saveBlocked = true
+                self.reviewExternalChange()
             } else {
                 self.open(self.current, record: false, force: true, selection: self.editor.sourceSelection)
             }
@@ -347,7 +345,6 @@ final class Workspace: NSObject, NSWindowDelegate {
         loaded = false
         edited = false
         saveBlocked = false
-        window.isDocumentEdited = false
         window.representedURL = url
         window.title = "\(url.lastPathComponent) — \(vault.root.lastPathComponent)"
         updateHistoryButtons()
@@ -503,36 +500,44 @@ final class Workspace: NSObject, NSWindowDelegate {
     private func didEdit(_ next: String) {
         guard let file else { return }
         edited = true
-        window.isDocumentEdited = true
-        if saveBlocked {
-            view.saveStatus("Review changes", symbolName: "exclamationmark.triangle")
-            return
-        }
-        view.saveStatus("Editing", symbolName: "pencil")
+        guard !saveBlocked else { return }
         autoSave?.cancel()
         let work = DispatchWorkItem { [weak self, weak file] in
             guard let self, let file, self.file === file else { return }
-            self.view.saveStatus("Saving…", symbolName: "arrow.triangle.2.circlepath")
             file.scheduleSave(next) { [weak self] error in
                 guard let self, self.file === file, self.edited else { return }
                 if let error {
-                    self.saveBlocked = true
-                    self.view.saveStatus("Save failed", symbolName: "exclamationmark.triangle")
-                    self.view.notice(error.localizedDescription + " Use ⌘S to review.")
+                    if error is StorageIssue {
+                        self.reviewExternalChange()
+                    } else if !self.saveBlocked {
+                        self.saveBlocked = true
+                        self.show(error)
+                    }
                 } else if self.editor.source.utf8.elementsEqual(next.utf8) {
                     self.saved()
                 }
             }
         }
         autoSave = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)
+        // Coalesce callbacks from one event, then start a coordinated write
+        // immediately. Navigation drains pending edits synchronously.
+        DispatchQueue.main.async(execute: work)
     }
     private func saved() {
         edited = false
         saveBlocked = false
-        window.isDocumentEdited = false
-        view.saveStatus("Saved")
         session?.saved(in: self)
+    }
+
+    private func reviewExternalChange() {
+        guard !saveBlocked else { return }
+        saveBlocked = true
+        autoSave?.cancel()
+        if !edited {
+            view.notice("This file was moved or removed outside Zirconia.")
+        } else if !testing && window.attachedSheet == nil && NSApp.modalWindow == nil {
+            _ = flush()
+        }
     }
 
     private func commitFieldEdit() {
@@ -556,21 +561,14 @@ final class Workspace: NSObject, NSWindowDelegate {
             window.makeKeyAndOrderFront(nil)
             let choice = alert(
                 "Review changes to \(file.url.lastPathComponent)", issue.localizedDescription,
-                buttons: ["Save a Copy…", "Cancel", "Reload from Disk", "Replace on Disk"])
+                buttons: ["Keep Editing", "Reload from Disk", "Replace on Disk"])
             switch choice {
-            case 0:
-                guard saveCopy() else { return false }
+            case 1:
+                guard FileManager.default.fileExists(atPath: file.url.path) else { return false }
                 edited = false
-                window.isDocumentEdited = false
                 open(current, record: false, force: true)
                 return true
             case 2:
-                guard FileManager.default.fileExists(atPath: file.url.path) else { return false }
-                edited = false
-                window.isDocumentEdited = false
-                open(current, record: false, force: true)
-                return true
-            case 3:
                 do {
                     try file.save(editor.source, overwrite: true)
                     saved()
@@ -581,22 +579,6 @@ final class Workspace: NSObject, NSWindowDelegate {
                 }
             default: return false
             }
-        } catch {
-            show(error)
-            return false
-        }
-    }
-    @discardableResult func saveCopy() -> Bool {
-        guard let file else { return false }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue =
-            file.url.deletingPathExtension().lastPathComponent + " copy." + file.url.pathExtension
-        panel.directoryURL = file.url.deletingLastPathComponent()
-        guard panel.runModal() == .OK, let url = panel.url else { return false }
-        do {
-            try file.decoded.data(editor.source).write(to: url, options: .atomic)
-            view.notice("Copy saved")
-            return true
         } catch {
             show(error)
             return false

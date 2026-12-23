@@ -65,6 +65,8 @@ final class OpenFile: @unchecked Sendable {
     let url: URL
     let decoded: FileText
     private let io = DispatchQueue(label: "Zirconia.write", qos: .userInitiated)
+    private let revisionLock = NSLock()
+    private var requestedRevision: UInt64 = 0
     private var lastWritten: Data
     private var saved: String
 
@@ -111,7 +113,14 @@ final class OpenFile: @unchecked Sendable {
         try io.sync { try write(content, overwrite: overwrite) }
     }
     func scheduleSave(_ content: String, completion: @escaping (Error?) -> Void) {
+        // A slow provider must not force a write of every intermediate
+        // keystroke. Only the newest pending revision needs to reach disk.
+        let revision = revisionLock.withLock {
+            requestedRevision &+= 1
+            return requestedRevision
+        }
         io.async {
+            guard self.revisionLock.withLock({ self.requestedRevision == revision }) else { return }
             do {
                 try self.write(content, overwrite: false)
                 DispatchQueue.main.async { completion(nil) }

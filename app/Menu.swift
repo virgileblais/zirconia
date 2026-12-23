@@ -63,8 +63,6 @@ extension Workspace {
         file.command("Open File…", "doc", key: "o", flags: [.command, .shift]) { $0.chooseFile() }
         file.command("Quick Open…", "magnifyingglass", key: "p", when: hasVault) { $0.quickOpen() }
         file.separator()
-        file.command("Save", key: "s", when: hasFile) { $0.flush() }
-        file.command("Save a Copy…", key: "s", flags: [.command, .shift], when: hasFile) { $0.saveCopy() }
         file.command("Toggle Favorite", "star", key: "d", when: hasSelection) { $0.favorite($0.current) }
         file.separator()
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")

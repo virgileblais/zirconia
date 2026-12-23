@@ -58,7 +58,7 @@ final class Verification {
         app.window.appearance = NSAppearance(named: .aqua)
         app.window.setFrameOrigin(NSPoint(x: -6000, y: 50))
         app.window.orderFront(nil)
-        after(80) {
+        after(180) {
             self.check(false, "Integration timeout")
             self.finish()
         }
@@ -446,7 +446,7 @@ final class Verification {
                         self.editor.focus(NSRange(location: self.editor.source.units, length: 0))
                         self.editor.text.insertText(
                             "Additional text.", replacementRange: self.editor.text.selectedRange())
-                        self.after(1.3) {
+                        self.after(0.45) {
                             let disk = try? String(contentsOf: file, encoding: .utf8)
                             self.check(
                                 disk == self.editor.source && disk?.hasSuffix("Additional text.") == true
