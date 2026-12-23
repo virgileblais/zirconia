@@ -139,7 +139,11 @@ struct PreparedSource {
     init(_ source: String, markdown: Bool) {
         large = source.utf8.count > 1_048_576
         lines = LineIndex(source)
-        model = markdown && !large ? ((try? .parse(source)) ?? Markdown()) : Markdown()
+        if markdown && large {
+            model = Markdown(title: Markdown.firstTitle(source))
+        } else {
+            model = markdown ? ((try? .parse(source)) ?? Markdown()) : Markdown()
+        }
     }
 }
 
@@ -490,6 +494,17 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
     }
 
+    var currentHeading: String? {
+        parsed == revision && !large ? model.title : Markdown.firstTitle(source)
+    }
+    func retargetNote(_ next: String) {
+        path = next
+        var index = 0
+        for block in model.blocks where block.kind == "table" {
+            index += 1
+            (activeBlocks[block.start] as? TableWidget)?.tableLink = "/\(path.wikiComponent)#table=\(index)"
+        }
+    }
     func refreshMissingEmbeds() {
         for embed in embeds { embed.retryMissing() }
         updateEmbeds()

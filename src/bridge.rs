@@ -72,6 +72,7 @@ pub unsafe extern "C" fn z_call(
             unsafe { (string(command)?, string(input)?, string(options)?) };
         match command {
             "parse" => return json(markdown::parse(input)),
+            "title" => return json(markdown::note_title(input)),
             "sheet" => return json(sheet::run(input, serde_json::from_str(options)?)?),
             _ => (),
         }

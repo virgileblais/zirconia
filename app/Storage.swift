@@ -62,7 +62,7 @@ struct FileText {
 }
 
 final class OpenFile: @unchecked Sendable {
-    let url: URL
+    private(set) var url: URL
     let decoded: FileText
     private let io = DispatchQueue(label: "Zirconia.write", qos: .userInitiated)
     private let revisionLock = NSLock()
@@ -112,6 +112,8 @@ final class OpenFile: @unchecked Sendable {
     func save(_ content: String, overwrite: Bool = false) throws {
         try io.sync { try write(content, overwrite: overwrite) }
     }
+    func retarget(_ url: URL) { io.sync { self.url = url } }
+    func matchesDisk(at path: URL) -> Bool { io.sync { (try? Data(contentsOf: path)) == lastWritten } }
     func scheduleSave(_ content: String, completion: @escaping (Error?) -> Void) {
         // A slow provider must not force a write of every intermediate
         // keystroke. Only the newest pending revision needs to reach disk.
@@ -133,6 +135,25 @@ final class OpenFile: @unchecked Sendable {
             DispatchQueue.main.async { completion(changed) }
         }
     }
+}
+
+/// Give sync providers a single move notification. Never replace an existing
+/// destination or automatically rename a version changed by another writer.
+func coordinatedMove(from: URL, to: URL, matching expected: OpenFile? = nil) throws {
+    let coordinator = NSFileCoordinator()
+    var error: NSError?
+    var result: Result<Void, Error>?
+    coordinator.coordinate(writingItemAt: from, options: .forMoving, writingItemAt: to, options: [], error: &error) {
+        source, destination in
+        result = Result {
+            if let expected, !expected.matchesDisk(at: source) { throw StorageIssue.conflict }
+            try FileManager.default.moveItem(at: source, to: destination)
+            coordinator.item(at: source, didMoveTo: destination)
+        }
+    }
+    if let error { throw error }
+    guard let result else { throw StorageIssue.missing }
+    try result.get()
 }
 
 final class VaultWatcher {

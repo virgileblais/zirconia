@@ -50,7 +50,9 @@ final class WorkspaceManager {
     func newWindow(from source: Workspace, path: String? = nil) -> Workspace? {
         // A duplicate should show the latest text. Opening a different file
         // should never force a save or a conflict decision in the first window.
-        if (path == nil || path == source.current) && !source.flush() { return nil }
+        let duplicate = path == source.current
+        if (path == nil || duplicate) && !source.flush() { return nil }
+        let path = duplicate ? source.current : path
         if let path, source.fileURL(path, notify: true) == nil { return nil }
         source.storeState()
         let workspace = makeWorkspace(beside: source)
@@ -76,7 +78,9 @@ final class WorkspaceManager {
     func newTab(from source: Workspace, path: String? = nil) -> Workspace? {
         guard let vault = source.vault, source.window.attachedSheet == nil else { return nil }
         if let path, source.fileURL(path, notify: true) == nil { return nil }
-        if path == source.current && !source.flush() { return nil }
+        let duplicate = path == source.current
+        if duplicate && !source.flush() { return nil }
+        let path = duplicate ? source.current : path
         source.storeState()
         let next = makeWorkspace(beside: source)
         guard next.use(vault.root, path: path, copying: source, blank: path == nil) else {

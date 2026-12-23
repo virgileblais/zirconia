@@ -1,6 +1,6 @@
 //! Parse Markdown once and expose source ranges to TextKit. All offsets crossing
 //! the native boundary count UTF-16 code units, and all ends are exclusive.
-use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 use serde::Serialize;
 use std::ops::Range;
@@ -8,12 +8,88 @@ use std::sync::LazyLock;
 
 #[derive(Debug, Default, Serialize)]
 pub struct Document {
+    pub title: Option<String>,
     pub spans: Vec<Span>,
     pub blocks: Vec<Block>,
     pub headings: Vec<Heading>,
     pub links: Vec<Link>,
     pub fields: Vec<Field>,
     pub words: usize,
+}
+
+/// Only a document-level heading can name a note. Consume the rendered text
+/// events so links, emphasis, escapes and inline code contribute their labels.
+#[derive(Default)]
+struct FirstHeading {
+    depth: usize,
+    text: Option<String>,
+    active: bool,
+}
+
+impl FirstHeading {
+    fn push(&mut self, event: &Event<'_>) {
+        if self.text.is_some() && !self.active {
+            return;
+        }
+        match event {
+            Event::Start(tag) => {
+                if self.depth == 0
+                    && matches!(
+                        tag,
+                        Tag::Heading {
+                            level: HeadingLevel::H1,
+                            ..
+                        }
+                    )
+                {
+                    self.active = true;
+                    self.text = Some(String::new());
+                }
+                self.depth += 1;
+            }
+            Event::End(tag) => {
+                self.depth = self.depth.saturating_sub(1);
+                if matches!(tag, TagEnd::Heading(_)) {
+                    self.active = false;
+                }
+            }
+            Event::Text(s) | Event::Code(s) if self.active => {
+                if let Some(text) = self.text.as_mut() {
+                    text.push_str(s);
+                }
+            }
+            Event::SoftBreak | Event::HardBreak if self.active => {
+                if let Some(text) = self.text.as_mut() {
+                    text.push(' ');
+                }
+            }
+            _ => {}
+        }
+    }
+    fn finish(self) -> Option<String> {
+        let mut text = self.text?;
+        if text.contains("==") {
+            static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"==(.+?)==").unwrap());
+            text = MARK
+                .replace_all(&text, |cap: &regex::Captures| {
+                    MARK_COLOR.replace(&cap[1], "").into_owned()
+                })
+                .into_owned();
+        }
+        Some(text.trim().to_string()).filter(|s| !s.is_empty())
+    }
+}
+
+/// Raw mode can use just the title without allocating the full span map.
+pub fn note_title(text: &str) -> Option<String> {
+    let mut heading = FirstHeading::default();
+    for event in Parser::new_ext(text, options()) {
+        heading.push(&event);
+        if heading.text.is_some() && !heading.active {
+            break;
+        }
+    }
+    heading.finish()
 }
 
 #[derive(Debug, Serialize)]
@@ -321,7 +397,9 @@ pub fn parse(text: &str) -> Document {
     };
     let mut excluded: Vec<Range<usize>> = vec![];
     let mut sections: Vec<usize> = vec![];
+    let mut heading = FirstHeading::default();
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
+        heading.push(&event);
         let a = range.start;
         let b = trimmed_end(text, &range);
         let raw = &text[a..b];
@@ -612,12 +690,29 @@ pub fn parse(text: &str) -> Document {
         }
     }
     doc.spans = spans;
+    doc.title = heading.finish();
     doc
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn note_name_uses_the_first_document_heading() {
+        for (text, expected) in [
+            (
+                "---\ntitle: Other\n---\n> # Quote\n\n- # List\n\n~~~\n# Code\n~~~\n## Sub\n# **Bright** [light](a.md) &amp; `ice` ###\n# Last",
+                Some("Bright light & ice"),
+            ),
+            ("Rose ==pink:quartz==\n============\n", Some("Rose quartz")),
+            ("# C#\n", Some("C#")),
+            ("#\n# Second\n", None),
+            ("## Subtitle\n", None),
+        ] {
+            assert_eq!(parse(text).title.as_deref(), expected, "{text:?}");
+            assert_eq!(note_title(text).as_deref(), expected, "{text:?}");
+        }
+    }
     #[test]
     fn structural_ranges_and_emoji() {
         let s = "---\ntags: [light, art]\n---\n# 💎 Optics\n\n*Hello* H~2~O and x^2^, ==pink:test==\n\n## Notes\n- [ ] Research [[Light scattering#Blue|color]]\n\n# End\n";

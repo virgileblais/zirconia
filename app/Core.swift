@@ -70,6 +70,7 @@ struct Property: Decodable, SourceInterval {
 }
 
 struct Markdown: Decodable {
+    var title: String?
     var spans: [Span] = []
     var blocks: [Block] = []
     var headings: [Heading] = []
@@ -78,6 +79,22 @@ struct Markdown: Decodable {
     var words = 0
 
     static func parse(_ text: String) throws -> Markdown { try core("parse", text) }
+    static func firstTitle(_ text: String) -> String? { try? core("title", text) as String? }
+
+    static func filename(for title: String, extension suffix: String) -> String? {
+        let blocked = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: ":/"))
+        var name = title.components(separatedBy: blocked).joined(separator: " - ")
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if name.lowercased().hasSuffix("." + suffix.lowercased()) { name.removeLast(suffix.count + 1) }
+        name = name.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        var result = ""
+        let limit = 255 - suffix.utf8.count - 1
+        for character in name {
+            if result.utf8.count + character.utf8.count > limit { break }
+            result.append(character)
+        }
+        return result.isEmpty ? nil : result.trimmed + "." + suffix
+    }
 }
 
 struct Sheet: Decodable {

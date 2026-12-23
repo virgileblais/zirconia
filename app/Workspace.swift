@@ -19,6 +19,9 @@ final class Workspace: NSObject, NSWindowDelegate {
     private(set) var loaded = false
     private(set) var edited = false
     private var autoSave: DispatchWorkItem?
+    private var headingOnDisk: String?
+    private var headingChanged = false
+    private var headingWork: DispatchWorkItem?
     private var readGeneration = 0
     private var pendingRead: DispatchWorkItem?
     private var saveBlocked = false
@@ -304,8 +307,9 @@ final class Workspace: NSObject, NSWindowDelegate {
 
     func checkExternalChange() {
         guard let file else { return }
+        let observed = file.url
         file.checkExternalChange { [weak self] changed in
-            guard let self, self.file === file, changed else { return }
+            guard let self, self.file === file, file.url == observed, changed else { return }
             self.commitFieldEdit()
             if self.edited || !FileManager.default.fileExists(atPath: file.url.path) {
                 self.reviewExternalChange()
@@ -362,6 +366,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         placeCaretAtEnd: Bool = false, asSource: Bool, selection: NSRange? = nil
     ) {
         let requestSource = path.supportsSourcePreview && asSource
+        resetHeading()
         if file != nil { savedOffsets[current] = editor.sourceSelection.location }
         readGeneration += 1
         pendingRead?.cancel()
@@ -391,6 +396,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                 view.show(path: path, fileKind: kind, favorite: favorite)
                 view.layoutSubtreeIfNeeded()
                 editor.load(doc.decoded.content, path: path, live: !prefersRaw, prepared: item?.1)
+                headingOnDisk = editor.model.title
                 view.updatePosition()
                 if placeCaretAtEnd {
                     editor.focus(NSRange(location: editor.source.units, length: 0))
@@ -483,7 +489,25 @@ final class Workspace: NSObject, NSWindowDelegate {
         updateHistoryButtons()
         if let next = updated(visit) {
             if next.path != current {
-                open(next.path, record: false, asSource: next.selection != nil, selection: next.selection)
+                if let file, let vault, loaded, editor.markdown, current.parentPath == next.path.parentPath,
+                    current.ext == next.path.ext
+                {
+                    // Nothing in the editor has changed. Keep the exact undo
+                    // history, selection, folds, scroll position and widgets.
+                    current = next.path
+                    let url = vault.url(current)
+                    file.retarget(url)
+                    editor.retargetNote(current)
+                    resetHeading(editor.currentHeading)
+                    window.representedURL = url
+                    window.title = "\(url.lastPathComponent) — \(vault.root.lastPathComponent)"
+                    window.tab.title = Entry(path: current).title
+                    window.tab.toolTip = current
+                    nav.select(current, reveal: false)
+                    view.setStar(nav.favorites.contains(current))
+                } else {
+                    open(next.path, record: false, asSource: next.selection != nil, selection: next.selection)
+                }
             }
         } else if let vault {
             // The displayed file was trashed. Show the same folder's empty state or first note.
@@ -532,6 +556,8 @@ final class Workspace: NSObject, NSWindowDelegate {
     }
     private func didEdit(_ next: String) {
         guard let file else { return }
+        headingWork?.cancel()
+        headingChanged = editor.markdown
         edited = true
         guard !saveBlocked else { return }
         autoSave?.cancel()
@@ -560,6 +586,38 @@ final class Workspace: NSObject, NSWindowDelegate {
         edited = false
         saveBlocked = false
         session?.saved(in: self)
+        guard headingChanged else { return }
+        headingWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.applyHeading() }
+        headingWork = work
+        // Persist the body immediately. Wait for a pause before moving a file
+        // so a cloud provider doesn't receive a rename for every keystroke.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+    private func resetHeading(_ heading: String? = nil) {
+        headingWork?.cancel()
+        headingWork = nil
+        headingChanged = false
+        headingOnDisk = heading
+    }
+    private func applyHeading() {
+        guard headingChanged, !edited, !saveBlocked, loaded, let file, editor.markdown,
+            editor.path == current, !editor.text.hasMarkedText()
+        else { return }
+        let previous = headingOnDisk
+        let heading = editor.currentHeading
+        resetHeading(heading)
+        guard let heading, previous != heading,
+            let name = Markdown.filename(for: heading, extension: current.ns.pathExtension)
+        else { return }
+        let destination = current.parentPath.ns.appendingPathComponent(name)
+        guard destination != current else { return }
+        guard session?.workspaces.contains(where: { $0.current == current && ($0.edited || $0.nav.isRenaming) }) != true
+        else {
+            view.notice("Finish the other edit before renaming this note.")
+            return
+        }
+        relocate(Entry(path: current), to: destination, matching: file)
     }
 
     private func reviewExternalChange() {
@@ -581,9 +639,10 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
     }
 
-    @discardableResult func flush() -> Bool {
+    @discardableResult func flush(updateName: Bool = true) -> Bool {
         commitFieldEdit()
         autoSave?.cancel()
+        defer { if updateName { applyHeading() } }
         guard edited, let file else { return true }
         do {
             try file.save(editor.source)
@@ -639,6 +698,7 @@ final class Workspace: NSObject, NSWindowDelegate {
     }
 
     func shutdown() {
+        resetHeading()
         readGeneration += 1
         pendingRead?.cancel()
         pendingRead = nil

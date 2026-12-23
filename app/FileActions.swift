@@ -205,7 +205,7 @@ extension Workspace {
     private func saveAffectedEditors(_ item: Entry) -> Bool {
         guard let session else { return false }
         return session.workspaces.allSatisfy { workspace in
-            !item.contains(workspace.current) || workspace.flush()
+            !item.contains(workspace.current) || workspace.flush(updateName: false)
         }
     }
 
@@ -222,7 +222,7 @@ extension Workspace {
         if let last = prefs.string(forKey: key + "file") { prefs.set(transform(last), forKey: key + "file") }
     }
 
-    @discardableResult func relocate(_ item: Entry, to path: String) -> Bool {
+    @discardableResult func relocate(_ item: Entry, to path: String, matching expected: OpenFile? = nil) -> Bool {
         guard let vault, !item.path.isEmpty, path != item.path else { return false }
         guard !item.contains(path.parentPath), vault.relative(vault.url(item.path)) == item.path,
             vault.relative(vault.url(path)) == path
@@ -232,12 +232,16 @@ extension Workspace {
         }
         guard saveAffectedEditors(item) else { return false }
         do {
-            try FileManager.default.moveItem(at: vault.url(item.path), to: vault.url(path))
+            try coordinatedMove(from: vault.url(item.path), to: vault.url(path), matching: expected)
             updatePaths { value in
                 item.contains(value) ? path + value.dropFirst(item.path.count) : value
             }
             session?.events([item.path, path])
             return true
+        } catch StorageIssue.conflict {
+            view.notice("The note changed on disk. Its name was left unchanged.")
+            checkExternalChange()
+            return false
         } catch CocoaError.fileWriteFileExists {
             view.notice("“\(Entry(path: path).name)” already exists in that folder.")
             return false
