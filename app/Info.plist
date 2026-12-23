@@ -7,13 +7,12 @@
   <key>CFBundleIconFile</key><string>Zirconia.icns</string>
   <key>CFBundleName</key><string>Zirconia</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>20000</string>
+  <key>CFBundleShortVersionString</key><string>2.0.0</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticTermination</key><false/>
-  <key>NSAccentColorName</key><string>AccentColor</string>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

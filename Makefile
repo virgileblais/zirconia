@@ -1,10 +1,12 @@
 SHELL := /bin/bash
 APP_NAME := Zirconia
+VERSION := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' app/Info.plist)
 TARGET := $(shell uname -m)-apple-macosx26.0
 SDK := $(shell xcrun --sdk macosx --show-sdk-path)
 CONFIG ?= release
 OUTPUT := build/$(CONFIG)
 APP := $(OUTPUT)/$(APP_NAME).app
+ARCHIVE := $(OUTPUT)/$(APP_NAME)-$(VERSION).zip
 EXE := $(APP)/Contents/MacOS/$(APP_NAME)
 LIB := target/$(CONFIG)/libzirconia.a
 SWIFT := $(wildcard app/*.swift)
@@ -35,7 +37,7 @@ build/Zirconia.icns: scripts/Icon.swift Artwork/Zirconia.svg Artwork/Zirconia-Sm
 $(EXE): $(LIB) $(SWIFT) app/Info.plist app/Bridge.h Makefile build/Zirconia.icns Vendor/Mermaid/mermaid.min.js.gz $(shell find Resources -type f | sed 's/ /\\ /g')
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	cp app/Info.plist "$(APP)/Contents/"
-	rsync -a --delete --exclude=.DS_Store Resources/ "$(APP)/Contents/Resources/"
+	rsync -a --delete --delete-excluded --exclude=.DS_Store Resources/ "$(APP)/Contents/Resources/"
 	gzip -dc Vendor/Mermaid/mermaid.min.js.gz > "$(APP)/Contents/Resources/mermaid.min.js"
 	cp build/Zirconia.icns "$(APP)/Contents/Resources/"
 	swiftc $(SWIFT_FLAGS) $(SWIFT) $(LIB) $(LINK_FLAGS) -o "$@"
@@ -43,6 +45,7 @@ $(EXE): $(LIB) $(SWIFT) app/Info.plist app/Bridge.h Makefile build/Zirconia.icns
 
 check:
 	cargo fmt --check
+	xcrun swift-format lint --strict --configuration .swift-format $(SWIFT) tests/CoreChecks.swift
 	cargo clippy --locked --all-targets -- -D warnings
 	swiftc $(SWIFT_FLAGS) -typecheck $(SWIFT)
 
@@ -74,6 +77,11 @@ stress: all
 
 .PHONY: package
 package: all
-	codesign --verify --strict --verbose=2 "$(APP)"
-	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "$(OUTPUT)/Zirconia.zip"
-	unzip -tq "$(OUTPUT)/Zirconia.zip"
+	plutil -lint "$(APP)/Contents/Info.plist"
+	@grep -Fqx 'version = "$(VERSION)"' Cargo.toml || { echo "Cargo and app versions differ" >&2; exit 1; }
+	@test ! -e "$(APP)/Contents/Resources/Fieldbook"
+	codesign --verify --deep --strict --verbose=2 "$(APP)"
+	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "$(ARCHIVE)"
+	unzip -tq "$(ARCHIVE)"
+	@unzip -p "$(ARCHIVE)" "$(APP_NAME).app/Contents/Info.plist" | plutil -extract CFBundleShortVersionString raw -o - - | grep -Fqx "$(VERSION)"
+	cp -p "$(ARCHIVE)" "$(OUTPUT)/$(APP_NAME).zip"
