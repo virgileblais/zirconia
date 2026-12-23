@@ -36,7 +36,7 @@ extension Verification {
             return
         }
         check(
-            second.window !== app.window && second.window.isVisible && second.window.tabbingMode == .disallowed
+            second.window !== app.window && second.window.isVisible && second.window.tabGroup !== app.window.tabGroup
                 && second.editor !== editor && second.session === app.session,
             "Separate native windows share the vault session")
         second.didLoad = {

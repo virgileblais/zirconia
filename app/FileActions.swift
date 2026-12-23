@@ -46,6 +46,9 @@ extension Workspace {
         guard let item, !item.path.isEmpty else { return menu }
         menu.separator()
         if !item.directory {
+            menu.entry("Open in New Tab", "plus.square.on.square") { [weak self] in
+                if let self { self.manager.newTab(from: self, path: item.path) }
+            }
             menu.entry("Open in New Window", "macwindow.badge.plus") { [weak self] in
                 if let self { self.manager.newWindow(from: self, path: item.path) }
             }

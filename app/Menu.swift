@@ -50,6 +50,7 @@ extension Workspace {
         let markdown = { (w: Workspace) in w.file != nil && w.editor.markdown }
         let hasSelection = { (w: Workspace) in !w.current.isEmpty }
         let file = root.branch("File")
+        file.command("New Tab", "plus", key: "t", when: hasVault) { $0.window.newWindowForTab(nil) }
         file.command("New Note…", "square.and.pencil", key: "n", when: hasVault) { $0.create() }
         file.command("New Folder…", "folder.badge.plus", key: "n", flags: [.command, .shift], when: hasVault) {
             $0.create(folder: true)
@@ -65,7 +66,7 @@ extension Workspace {
         file.separator()
         file.command("Toggle Favorite", "star", key: "d", when: hasSelection) { $0.favorite($0.current) }
         file.separator()
-        file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
         let edit = root.branch("Edit")
         let canUndo = { (w: Workspace) in w.activeUndoManager?.canUndo == true }
@@ -163,6 +164,15 @@ extension Workspace {
             withTitle: "Forward", action: #selector(WorkspaceWindow.goForwardInVault(_:)), keyEquivalent: "]"
         ).image = symbol("chevron.right")
         let windows = root.branch("Window")
+        windows.addItem(
+            withTitle: "Show Previous Tab", action: #selector(NSWindow.selectPreviousTab(_:)), keyEquivalent: "["
+        )
+        .keyEquivalentModifierMask = [.command, .shift]
+        windows.addItem(withTitle: "Show Next Tab", action: #selector(NSWindow.selectNextTab(_:)), keyEquivalent: "]")
+            .keyEquivalentModifierMask = [.command, .shift]
+        windows.addItem(
+            withTitle: "Move Tab to New Window", action: #selector(NSWindow.moveTabToNewWindow(_:)), keyEquivalent: "")
+        windows.separator()
         windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windows.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windows.separator()

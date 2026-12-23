@@ -72,6 +72,24 @@ final class WorkspaceManager {
         workspaces.append(workspace)
     }
 
+    @discardableResult
+    func newTab(from source: Workspace, path: String? = nil) -> Workspace? {
+        guard let vault = source.vault, source.window.attachedSheet == nil else { return nil }
+        if let path, source.fileURL(path, notify: true) == nil { return nil }
+        if path == source.current && !source.flush() { return nil }
+        source.storeState()
+        let next = makeWorkspace(beside: source)
+        guard next.use(vault.root, path: path, copying: source, blank: path == nil) else {
+            next.window.close()
+            return nil
+        }
+        source.window.addTabbedWindow(next.window, ordered: .above)
+        next.showWindow()
+        source.window.tabGroup?.selectedWindow = next.window
+        focused(next)
+        return next
+    }
+
     func closed(_ workspace: Workspace) {
         workspaces.removeAll { $0 === workspace }
     }

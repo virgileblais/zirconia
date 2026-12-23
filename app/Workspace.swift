@@ -56,7 +56,8 @@ final class Workspace: NSObject, NSWindowDelegate {
         view = WorkspaceView(frame: NSRect(origin: .zero, size: size))
         super.init()
         window.title = "Zirconia"
-        window.tabbingMode = .disallowed
+        window.tabbingIdentifier = "Zirconia"
+        window.tab.title = "New Tab"
         window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
@@ -136,6 +137,9 @@ final class Workspace: NSObject, NSWindowDelegate {
             self.open(path, search: term.isEmpty ? nil : term)
         }
         nav.context = { [weak self] item in self?.fileMenu(item) }
+        nav.openTab = { [weak self] path in
+            if let self { self.manager.newTab(from: self, path: path) }
+        }
         nav.onSearchEnd = { [weak self] in if let self { self.window.makeFirstResponder(self.editor.text) } }
         nav.newNote.run = { [weak self] in self?.create() }
         nav.newFolder.run = { [weak self] in self?.create(folder: true) }
@@ -217,7 +221,9 @@ final class Workspace: NSObject, NSWindowDelegate {
         prefs.set(prefersRaw, forKey: "raw")
     }
 
-    @discardableResult func use(_ root: URL, path: String? = nil, copying source: Workspace? = nil) -> Bool {
+    @discardableResult func use(_ root: URL, path: String? = nil, copying source: Workspace? = nil, blank: Bool = false)
+        -> Bool
+    {
         guard flush() else { return false }
         do {
             let nextSession = try manager.session(for: root)
@@ -246,7 +252,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             let expanded = prefs.stringArray(forKey: key + "expanded") ?? []
             nav.use(next, expanded: expanded)
             nextSession.attach(self)
-            let initial = path ?? source?.current ?? prefs.string(forKey: key + "file") ?? ""
+            let initial = blank ? "" : path ?? source?.current ?? prefs.string(forKey: key + "file") ?? ""
             if !initial.isEmpty && (path != nil || isLocalFile(next.url(initial))) {
                 let selection = source?.current == initial ? source?.visit.selection : nil
                 open(initial, asSource: selection != nil, selection: selection)
@@ -259,6 +265,9 @@ final class Workspace: NSObject, NSWindowDelegate {
                 ) { [weak self] in self?.create() }
                 view.show(path: "", view: placeholder, fileKind: .other, favorite: false)
                 window.title = next.root.lastPathComponent + " — Zirconia"
+                window.tab.title = blank ? "New Tab" : next.root.lastPathComponent
+                window.tab.toolTip = next.root.path
+                if blank { return true }
                 loading.async { [weak self] in
                     let candidates = try? next.entries(in: "")
                     let first = candidates?.first {
@@ -350,6 +359,8 @@ final class Workspace: NSObject, NSWindowDelegate {
         saveBlocked = false
         window.representedURL = url
         window.title = "\(url.lastPathComponent) — \(vault.root.lastPathComponent)"
+        window.tab.title = Entry(path: path).title
+        window.tab.toolTip = path
         updateHistoryButtons()
         nav.select(path)
         let kind = FileKind(path)

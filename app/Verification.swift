@@ -967,13 +967,53 @@ final class Verification {
                         && self.app.nav.icons["Fixtures"]?.symbol == "🎵",
                     "Restore custom file and folder icons after reopening a vault")
                 self.check(self.app.nav.favorites.contains("Created.md"), "Restore per-vault favorites")
-                self.testHistory()
+                self.testTabs()
             }
             if !self.app.use(self.app.fixture, path: "Created.md") {
                 self.check(false, "Reopen test folder")
                 self.finish()
             }
         }
+    }
+    private func testTabs() {
+        let old = editor.source
+        let range = old.ns.range(of: "First line")
+        editor.focus(range)
+        if let close = app.window.standardWindowButton(.closeButton) {
+            trace(
+                "Single window content \(app.window.contentLayoutRect), controls \(app.view.convert(close.bounds, from: close))"
+            )
+        }
+        guard performCommand("File", "New Tab"), let tab = app.manager.workspaces.last, tab !== app else {
+            check(false, "Create a native tab through the File menu")
+            testHistory()
+            return
+        }
+        check(
+            tab.current.isEmpty && tab.session === app.session && tab.window.tabGroup === app.window.tabGroup
+                && tab.window.tabGroup?.windows.count == 2, "Create an empty tab in the same window and folder")
+        tab.didLoad = {
+            tab.didLoad = nil
+            self.after(0.2) {
+                self.trace(
+                    "Tabbed content \(tab.window.contentLayoutRect), view \(tab.view.frame), tabs \(tab.window.tabGroup?.isTabBarVisible == true)"
+                )
+                self.check(
+                    tab.current == NotebookFixture.home && tab.window.tab.title == "The color of light"
+                        && tab.editor !== self.editor && self.editor.source == old
+                        && self.editor.sourceSelection == range,
+                    "Open a different note without changing the first tab's selection")
+                tab.window.performClose(nil)
+                self.after(0.2) {
+                    self.check(
+                        self.app.manager.workspaces.count == 1 && self.app.current == "Created.md"
+                            && self.app.window.isVisible,
+                        "Close one tab and preserve the original editor")
+                    self.testHistory()
+                }
+            }
+        }
+        tab.open(NotebookFixture.home)
     }
     private func testHistory() {
         guard let go = NSApp.mainMenu?.item(withTitle: "Go")?.submenu,

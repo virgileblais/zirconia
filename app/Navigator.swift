@@ -10,6 +10,21 @@ private final class TreeNode: NSObject {
 }
 
 private final class FileOutline: NSOutlineView {
+    var openTab: ((String) -> Void)?
+    private func tryOpenTab(_ event: NSEvent) -> Bool {
+        let i = row(at: convert(event.locationInWindow, from: nil))
+        guard i >= 0, let entry = (item(atRow: i) as? TreeNode)?.entry, !entry.directory else { return false }
+        openTab?(entry.path)
+        return true
+    }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command) && tryOpenTab(event) { return }
+        super.mouseDown(with: event)
+    }
+    override func otherMouseDown(with event: NSEvent) {
+        if event.buttonNumber == 2 && tryOpenTab(event) { return }
+        super.otherMouseDown(with: event)
+    }
     var context: ((Entry?) -> NSMenu?)?
     var onKey: ((UInt16) -> Bool)?
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -52,6 +67,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private var expand = Set<String>()
     private var revealing = false
     var openItem: ((String) -> Void)?
+    var openTab: ((String) -> Void)?
     var context: ((Entry?) -> NSMenu?)?
     var onSearchEnd: (() -> Void)?
     var icons = [String: FileIcon]() {
@@ -122,6 +138,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         tree.target = self
         tree.action = #selector(pick)
         tree.context = { [weak self] in self?.context?($0) }
+        tree.openTab = { [weak self] in self?.openTab?($0) }
         tree.setAccessibilityLabel("Files")
         tree.onKey = { [weak self] code in
             guard code == 36 || code == 76 else { return false }
