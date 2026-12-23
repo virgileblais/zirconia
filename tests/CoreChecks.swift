@@ -57,6 +57,13 @@ import Foundation
         precondition(Markdown.filename(for: "  CAFE\u{301} / 東京_2026.MDX  ", extension: "MDX") == "café-東京-2026.MDX")
         precondition(Markdown.filename(for: "../a :: b---c", extension: "md") == "a-b-c.md")
         precondition(Markdown.filename(for: "  ///...  ", extension: "md") == nil)
+        precondition(Markdown.applyingPrefix("- ", to: "  - [x] Done") == "  - Done")
+        precondition(Markdown.applyingPrefix("- [ ] ", to: "- [x] One\n2. Two") == "- [x] One\n- [ ] Two")
+        precondition(Markdown.applyingPrefix("1. ", to: "One\nTwo\n") == "1. One\n2. Two\n")
+        precondition(Markdown.applyingPrefix("1. ", to: "3. One\n4. Two") == "One\nTwo")
+        precondition(Markdown.applyingPrefix("> ", to: "## Title") == "> Title")
+        precondition(Markdown.applyingPrefix("", to: "> Text\n# Heading") == "Text\nHeading")
+        precondition(Markdown.applyingPrefix("- ", to: "") == "- ")
         let rendered = Projection(source: original, model: d, live: true, active: nil, folded: [])
         precondition(rendered.display.hasPrefix("💎 Test\n\nSee notes and waves."), rendered.display)
         for word in ["💎", "Test", "notes", "waves", "Hello"] {

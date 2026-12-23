@@ -1073,17 +1073,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
     func prefix(_ marker: String) {
         let r = source.ns.lineRange(for: sourceSelection)
-        let old = source.slice(r)
-        let clean = old.replacingOccurrences(
-            of: #"(?m)^(?:#{1,6} |[-*+] (?:\[[xX ]\] )?|\d+\. |> )"#,
-            with: "", options: .regularExpression)
-        var parts = clean.components(separatedBy: "\n")
-        let stop = parts.count - (clean.hasSuffix("\n") ? 1 : 0)
-        let remove = !marker.isEmpty && old.hasPrefix(marker)
-        if !remove {
-            for i in 0..<stop { parts[i] = (marker == "1. " ? "\(i+1). " : marker) + parts[i] }
-        }
-        let next = parts.joined(separator: "\n")
+        let next = Markdown.applyingPrefix(marker, to: source.slice(r))
         replace(
             r, with: next,
             select: NSRange(location: r.location + next.units - (next.hasSuffix("\n") ? 1 : 0), length: 0))
