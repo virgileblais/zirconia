@@ -490,12 +490,29 @@ final class Verification {
                 self.check(
                     self.app.nav.resultCount == 1 && self.app.nav.searchTerm == "In progress",
                     "Filter the sidebar by an exact property value")
+                self.testSearchOperators()
+            }
+        }
+    }
+
+    private func testSearchOperators() {
+        app.searchVault("\"light changes direction\" AND #optics NOT aurora after:01-01-2000")
+        after(0.45) {
+            self.check(self.app.nav.resultCount == 1, "Combine phrases, tags, exclusion and dates in the sidebar")
+            if let input = self.app.window.firstResponder as? NSTextView {
+                input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            }
+            self.after(0.45) {
+                self.check(
+                    self.app.current == "Research/Refraction.md"
+                        && self.editor.source.slice(self.editor.sourceSelection).lowercased()
+                            == "light changes direction",
+                    "Jump to the matching phrase when opening a Boolean result")
                 self.app.nav.endSearch(restoreFocus: true)
                 self.testWatching()
             }
         }
     }
-
     private func testWatching() {
         let file = app.fixture.appendingPathComponent("External.md")
         do {

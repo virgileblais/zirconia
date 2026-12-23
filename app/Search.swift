@@ -121,12 +121,15 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
         scroll.documentView = table
         scroll.pin(to: self)
         empty.alignment = .center
+        empty.usesSingleLineMode = false
+        empty.maximumNumberOfLines = 3
+        empty.lineBreakMode = .byWordWrapping
         addSubview(empty)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
-        empty.place(5, 36, bounds.width - 10, 20)
+        empty.place(5, 26, bounds.width - 10, 54)
         table.tableColumns[0].width = max(25, scroll.contentSize.width)
     }
     func discard() {

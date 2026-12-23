@@ -339,6 +339,7 @@ impl Vault {
             );
             CREATE INDEX IF NOT EXISTS files_by_stem ON files(stem);
             CREATE INDEX IF NOT EXISTS files_by_name ON files(folded);
+            CREATE INDEX IF NOT EXISTS files_by_date ON files(changed DESC, path);
             CREATE TABLE IF NOT EXISTS links (
                 source INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
                 name TEXT NOT NULL, target TEXT NOT NULL
@@ -827,6 +828,9 @@ impl Vault {
         let c = connect(&self.db)?;
         let limit = limit.clamp(1, 500);
         let key = query.trim().to_lowercase();
+        if !names_only && crate::query::has_operators(query) {
+            return crate::query::search(&c, query, limit);
+        }
         if !names_only {
             if let Some(tag) = key.strip_prefix("tag:").or_else(|| key.strip_prefix('#')) {
                 let tag = tag.trim().trim_start_matches('#');

@@ -108,7 +108,9 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         return current.parentPath
     }
     var expandedPaths: [String] { Array(expand) }
+    private var selectedHit: String?
     var searchTerm: String {
+        if let selectedHit { return selectedHit }
         let term = search.stringValue.trimmed
         let lower = term.lowercased()
         if lower.hasPrefix("tag:") { return String(term.dropFirst(4)).trimmed }
@@ -158,7 +160,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         search.font = .systemFont(ofSize: 13)
         clear.run = { [weak self] in self?.endSearch(restoreFocus: true) }
         search.setAccessibilityLabel("Search folder")
-        search.toolTip = "Search for words, phrases, or #tags"
+        search.toolTip = "Search with AND, OR, NOT, “exact phrases”, #tags, before:MM-DD-YYYY or after:MM-DD-YYYY"
         let column = NSTableColumn(identifier: .init("file"))
         column.resizingMask = .autoresizingMask
         column.minWidth = 80
@@ -201,7 +203,12 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         empty.alignment = .center
         results.isHidden = true
         results.icon = { [weak self] in self?.icons[$0] }
-        results.activated = { [weak self] entry in self?.openItem?(entry.path) }
+        results.activated = { [weak self] entry in
+            guard let self else { return }
+            self.selectedHit = entry.target.isEmpty ? nil : entry.target
+            self.openItem?(entry.path)
+            self.selectedHit = nil
+        }
         add(
             brand, folder, newNote, searchWell, magnifier, search, clear, favoritesTitle,
             favoritesView, filesTitle,
