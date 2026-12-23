@@ -310,8 +310,9 @@ final class WorkspaceView: Panel {
         var y: CGFloat = 59
         find.isHidden = !showFind || !editable
         if !find.isHidden {
-            find.place(left + 29, y + 4, area - 58, 38)
-            y += 47
+            let margin: CGFloat = area < 620 ? 12 : 24
+            find.place(left + margin, y + 4, area - 2 * margin, find.height)
+            y += find.height + 9
         }
         page.place(left, y, area, h - y - 38)
         bottomLine.place(left + 19, h - 38, w - left - 39, 1)
@@ -323,11 +324,13 @@ final class WorkspaceView: Panel {
     // Hold the last frame, including its toolbar and position, until the
     // destination has been read and parsed. No temporary blank document.
     func prepareForRead() {
+        find.cancelPending()
         if readShield.superview == nil { readShield.pin(to: page) }
         editor.text.isEditable = false
     }
 
     func show(path: String, view: NSView? = nil, fileKind: FileKind, favorite: Bool) {
+        find.cancelPending()
         readShield.removeFromSuperview()
         editor.text.isEditable = true
         viewer?.removeFromSuperview()
@@ -372,13 +375,15 @@ final class WorkspaceView: Panel {
         hideNotice = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.6, execute: work)
     }
-    func openFind() {
+    func openFind(replace: Bool = false) {
         guard editable else { return }
         showFind = true
         layoutSubtreeIfNeeded()
-        find.start()
+        find.start(replace: replace)
+        layoutSubtreeIfNeeded()
     }
     func closeFind() {
+        find.cancelPending()
         showFind = false
         window?.makeFirstResponder(editor.text)
     }

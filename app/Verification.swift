@@ -72,6 +72,8 @@ final class Verification {
                     self.testTreeEdits { self.finish() }
                 } else if CommandLine.arguments.contains("--model") {
                     self.testModel(only: true)
+                } else if CommandLine.arguments.contains("--find") {
+                    self.testReplacement { self.finish() }
                 } else if CommandLine.arguments.contains("--diagrams") {
                     self.testDiagrams { self.finish() }
                 } else {
@@ -818,7 +820,7 @@ final class Verification {
                     self.check(
                         self.editor.source == content && !self.app.edited,
                         "Resolving an embed leaves the note unchanged")
-                    self.testTreeEdits { self.testDiagrams { self.testNewNote() } }
+                    self.testTreeEdits { self.testDiagrams { self.testReplacement { self.testNewNote() } } }
                 }
             }
         }

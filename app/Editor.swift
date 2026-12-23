@@ -187,7 +187,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     private var editingLine: NSRange?
     private var updating = false
-    private var revision = 0
+    private(set) var revision = 0
     private var parsed = 0
     private var lastWidth: CGFloat = 0
     private var pendingChange: (NSRange, String)?

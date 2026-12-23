@@ -83,6 +83,11 @@ extension Workspace {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.separator()
         edit.command("Find in File…", "magnifyingglass", key: "f", when: hasFile) { $0.view.openFind() }
+        edit.command(
+            "Find and Replace…", "arrow.triangle.2.circlepath", key: "f", flags: [.command, .option], when: hasFile
+        ) {
+            $0.view.openFind(replace: true)
+        }
         edit.command("Find Next", key: "g", when: hasFile) { $0.view.find.move(1) }
         edit.command("Find Previous", key: "g", flags: [.command, .shift], when: hasFile) { $0.view.find.move(-1) }
         edit.command("Search Folder…", "text.magnifyingglass", key: "f", flags: [.command, .shift], when: hasVault) {
