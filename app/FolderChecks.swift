@@ -2,19 +2,20 @@ import AppKit
 
 extension Verification {
     func eventually(
-        _ name: String, attempts: Int = 100, _ condition: @escaping () -> Bool, then next: @escaping () -> Void
+        _ name: String, _ condition: @autoclosure @escaping () -> Bool, then next: @escaping () -> Void
     ) {
-        if condition() {
-            check(true, name)
-            next()
-            return
+        func poll(_ attempts: Int) {
+            if condition() {
+                check(true, name)
+                next()
+            } else if attempts == 0 {
+                check(false, name)
+                finish()
+            } else {
+                after(0.05) { poll(attempts - 1) }
+            }
         }
-        if attempts == 0 {
-            check(false, name)
-            finish()
-            return
-        }
-        after(0.05) { self.eventually(name, attempts: attempts - 1, condition, then: next) }
+        poll(100)
     }
     private func capture(_ sheet: NSView, as name: String) {
         sheet.layoutSubtreeIfNeeded()
@@ -57,15 +58,12 @@ extension Verification {
         sheet.preview.performClick(nil)
         eventually(
             "Stage exactly the included local files",
-            {
-                sheet.selected.count == 2 && sheet.detail.match?.replacement == "specimen-01" && sheet.apply.isEnabled
-            }
+            sheet.selected.count == 2 && sheet.detail.match?.replacement == "specimen-01" && sheet.apply.isEnabled
         ) {
             self.check(paths.indices.allSatisfy { read($0) == input }, "Leave every file unchanged during preview")
             sheet.detail.next.performClick(nil)
             self.eventually(
-                "Review the next occurrence without switching notes",
-                { sheet.detail.match?.replacement == "specimen-02" }
+                "Review the next occurrence without switching notes", sheet.detail.match?.replacement == "specimen-02"
             ) {
                 self.capture(sheet, as: "folder-find")
                 sheet.window?.setContentSize(NSSize(width: 660, height: 420))
@@ -83,9 +81,7 @@ extension Verification {
                     sheet.apply.performClick(nil)
                     self.eventually(
                         "Apply only the checked file and offer undo",
-                        {
-                            !sheet.writing && sheet.apply.title == "Undo Changes" && sheet.apply.isEnabled
-                        }
+                        !sheet.writing && sheet.apply.title == "Undo Changes" && sheet.apply.isEnabled
                     ) {
                         self.check(
                             read(0) == input.replacingOccurrences(of: "sample-", with: "specimen-")
@@ -93,13 +89,13 @@ extension Verification {
                             "Respect file globs, captures and unchecked files")
                         sheet.apply.performClick(nil)
                         self.eventually(
-                            "Finish undo before allowing another preview", { !sheet.writing && sheet.preview.isEnabled }
+                            "Finish undo before allowing another preview", !sheet.writing && sheet.preview.isEnabled
                         ) {
                             self.check(
                                 paths.indices.allSatisfy { read($0) == input } && self.app.pendingFileOperations == 0,
                                 "Restore all source bytes and release the window")
                             sheet.preview.performClick(nil)
-                            self.eventually("Refresh search after undo", { sheet.selected.count == 2 }) {
+                            self.eventually("Refresh search after undo", sheet.selected.count == 2) {
                                 sheet.replacement.stringValue = "Unreviewed"
                                 sheet.controlTextDidChange(
                                     Notification(name: NSControl.textDidChangeNotification, object: sheet.replacement))

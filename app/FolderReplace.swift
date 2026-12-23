@@ -361,7 +361,7 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
     }
     private func lockInputs(_ locked: Bool) {
         for control in inputs { control.isEnabled = !locked }
-        options.subviews.compactMap { $0 as? NSControl }.forEach { $0.isEnabled = !locked }
+        for case let control as NSControl in options.subviews { control.isEnabled = !locked }
         preview.isEnabled = !locked
     }
     private func commit() {
