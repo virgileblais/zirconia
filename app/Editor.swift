@@ -165,6 +165,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     private(set) var folds = Set<Int>()
     private(set) var large = false
     var fontSize: CGFloat = 16.5
+    var fullWidth = false { didSet { if oldValue != fullWidth { needsLayout = true } } }
     var sourceSelection: NSRange {
         let range = text.selectedRange().clamped(to: projection.display.units)
         return projection.editingRange(range).clamped(to: source.units)
@@ -313,7 +314,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     @discardableResult private func setInsets() -> Bool {
         let w = max(100, scroll.contentSize.width)
-        let horizontal = max(w < 560 ? 22 : 42, (w - (live ? 760 : 980)) / 2)
+        let horizontal = fullWidth ? 22 : max(w < 560 ? 22 : 42, (w - (live ? 760 : 980)) / 2)
         let next = max(60, w - 2 * horizontal)
         text.textContainerInset = NSSize(width: floor(horizontal), height: live ? 23 : 19)
         let changed = abs(lastWidth - next) > 1

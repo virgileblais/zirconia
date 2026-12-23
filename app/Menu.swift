@@ -131,6 +131,11 @@ extension Workspace {
             $0.toggleEditorMode()
         }
         display.command("Toggle Sidebar", "sidebar.left", key: "s", flags: [.command, .option]) { $0.toggleSidebar() }
+        display.command(
+            "Toggle Full Page Width", "arrow.left.and.right", key: "w", flags: [.control, .command], when: hasFile
+        ) {
+            $0.toggleWidth()
+        }
         display.command("Toggle Formatting Bar", "textformat", key: "t", flags: [.command, .shift]) {
             $0.view.formatVisible.toggle()
             $0.prefs.set(!$0.view.formatVisible, forKey: "hideToolbar")

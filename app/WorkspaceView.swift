@@ -55,6 +55,7 @@ final class FormattingBar: Panel {
     private let more = ActionButton("ellipsis", tip: "More formatting and embeds", size: 15)
     private let dot = Panel(fill: .systemYellow, radius: 1.5)
     private let insert = ActionButton("paperclip", tip: "Insert attachment or website", size: 14)
+    let widthButton = ActionButton("arrow.left.and.right", tip: "Use full page width", size: 14)
     var onLink: (() -> Void)?
     var onEmbed: (() -> Void)?
     var onWebsite: (() -> Void)?
@@ -78,16 +79,16 @@ final class FormattingBar: Panel {
         func line() { item(Panel(fill: .separatorColor), 12) }
         style.imagePosition = .imageTrailing
         style.image = symbol("chevron.down", 9, weight: .medium)
-        style.run = { [weak self] in self?.styleMenu() }
+        style.run = { [weak self] in if let self { self.styleMenu().show(below: self.style) } }
         item(style, 65)
         line()
         icon("bold", "Bold (⌘B)") { $0.wrap("**") }
         icon("italic", "Italic (⌘I)") { $0.wrap("*") }
-        icon("strikethrough", "Strikethrough (⌘⇧X)") { $0.wrap("~~") }
         highlight.run = { [weak self] in self?.editor?.highlight() }
         highlight.menu = colors()
         item(highlight)
         glass.content.addSubview(dot)
+        icon("strikethrough", "Strikethrough (⌘⇧X)") { $0.wrap("~~") }
         icon("chevron.left.forwardslash.chevron.right", "Inline code (⌘E)") { $0.wrap("`") }
         line()
         icon("link", "Insert link (⌘K)") { [weak self] _ in self?.onLink?() }
@@ -98,6 +99,7 @@ final class FormattingBar: Panel {
         insert.run = { [weak self] in self?.attachments() }
         item(insert)
         line()
+        item(widthButton)
         more.run = { [weak self] in self?.moreMenu() }
         item(more)
     }
@@ -105,11 +107,15 @@ final class FormattingBar: Panel {
 
     override func layout() {
         super.layout()
-        let maxWidth = bounds.width
+        let compact = bounds.width < 300
+        let slot: CGFloat = compact ? 29 : step
         var w: CGFloat = 18
         var positions = [(NSView, CGFloat, CGFloat)]()
-        for (view, width) in buttons {
-            if view !== more && w + width + step + (width == 12 ? step : 0) > maxWidth {
+        for (view, preferred) in buttons {
+            let width = preferred == step ? slot : preferred
+            if (compact && (view === style || width == 12))
+                || (view !== more && view !== widthButton && w + width + slot * (width == 12 ? 3 : 2) > bounds.width)
+            {
                 view.isHidden = true
                 continue
             }
@@ -125,7 +131,14 @@ final class FormattingBar: Panel {
         dot.place(highlight.frame.midX - 7, 30, 14, 3)
     }
 
-    private func styleMenu() {
+    func displayWidth(_ full: Bool) {
+        let title = full ? "Use reading width" : "Use full page width"
+        widthButton.toolTip = title
+        widthButton.setAccessibilityLabel(title)
+        widthButton.image = symbol(full ? "arrow.right.and.line.vertical.and.arrow.left" : "arrow.left.and.right", 14)
+        widthButton.resting = full ? NSColor.zircon.withAlphaComponent(0.13) : nil
+    }
+    private func styleMenu() -> NSMenu {
         let menu = NSMenu()
         menu.entry("Paragraph", "text.alignleft") { [weak self] in self?.editor?.prefix("") }
         for i in 1...6 {
@@ -134,7 +147,7 @@ final class FormattingBar: Panel {
         menu.separator()
         menu.entry("Block quote", "text.quote") { [weak self] in self?.editor?.prefix("> ") }
         menu.entry("Numbered list", "list.number") { [weak self] in self?.editor?.prefix("1. ") }
-        menu.show(below: style)
+        return menu
     }
     private func colors() -> NSMenu {
         let menu = NSMenu()
@@ -158,6 +171,19 @@ final class FormattingBar: Panel {
     }
     private func moreMenu() {
         let menu = NSMenu()
+        if style.isHidden {
+            menu.addItem(withTitle: "Paragraph Style", action: nil, keyEquivalent: "").submenu = styleMenu()
+        }
+        if buttons.contains(where: { $0.0.isHidden }) {
+            menu.entry("Bold", "bold") { [weak self] in self?.editor?.wrap("**") }
+            menu.entry("Italic", "italic") { [weak self] in self?.editor?.wrap("*") }
+            menu.entry("Strikethrough", "strikethrough") { [weak self] in self?.editor?.wrap("~~") }
+            menu.addItem(withTitle: "Highlight", action: nil, keyEquivalent: "").submenu = colors()
+            menu.entry("Inline Code", "chevron.left.forwardslash.chevron.right") { [weak self] in
+                self?.editor?.wrap("`")
+            }
+            menu.separator()
+        }
         menu.entry("Superscript", "textformat.superscript") { [weak self] in self?.editor?.wrap("^") }
         menu.entry("Subscript", "textformat.subscript") { [weak self] in self?.editor?.wrap("~") }
         menu.entry("Code Block", "chevron.left.forwardslash.chevron.right") { [weak self] in

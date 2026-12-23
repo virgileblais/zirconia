@@ -80,11 +80,13 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
         if let source {
             view.sidebarVisible = source.view.sidebarVisible
+            editor.fullWidth = source.editor.fullWidth
             view.formatVisible = source.view.formatVisible
             view.sidebarWidth = source.view.sidebarWidth
             editor.fontSize = source.editor.fontSize
         } else {
             view.sidebarVisible = !prefs.bool(forKey: "hideSidebar")
+            editor.fullWidth = prefs.bool(forKey: "fullWidth")
             view.formatVisible = !prefs.bool(forKey: "hideToolbar")
             if prefs.double(forKey: "sidebarWidth") > 0 {
                 view.sidebarWidth = CGFloat(prefs.double(forKey: "sidebarWidth"))
@@ -157,6 +159,8 @@ final class Workspace: NSObject, NSWindowDelegate {
             }
         }
         view.toolbar.onLink = { [weak self] in self?.insertLink() }
+        view.toolbar.widthButton.run = { [weak self] in self?.toggleWidth() }
+        view.toolbar.displayWidth(editor.fullWidth)
         view.toolbar.onEmbed = { [weak self] in self?.insertLink(embed: true) }
         view.toolbar.onWebsite = { [weak self] in self?.website() }
         view.toolbar.onImport = { [weak self] in self?.importFiles() }
@@ -189,6 +193,11 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
     }
 
+    func toggleWidth() {
+        editor.fullWidth.toggle()
+        view.toolbar.displayWidth(editor.fullWidth)
+        prefs.set(editor.fullWidth, forKey: "fullWidth")
+    }
     func toggleEditorMode() {
         setLive(current.supportsSourcePreview ? file != nil : !editor.live)
     }
@@ -213,6 +222,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         if !current.isEmpty && loaded { prefs.set(current, forKey: key + "file") }
         prefs.set(Double(view.sidebarWidth), forKey: "sidebarWidth")
         prefs.set(Double(editor.fontSize), forKey: "fontSize")
+        prefs.set(editor.fullWidth, forKey: "fullWidth")
         prefs.set(!view.sidebarVisible, forKey: "hideSidebar")
         prefs.set(!view.formatVisible, forKey: "hideToolbar")
         prefs.set(prefersRaw, forKey: "raw")

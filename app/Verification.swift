@@ -146,6 +146,15 @@ final class Verification {
         }
         snapshot("live")
         checkHeader(in: app)
+        let inset = editor.text.textContainerInset.width
+        app.view.toolbar.widthButton.performClick(nil)
+        app.view.layoutSubtreeIfNeeded()
+        check(
+            editor.fullWidth && editor.text.textContainerInset.width < inset
+                && app.view.toolbar.widthButton.image != nil, "Expand to full page width from the toolbar")
+        check(
+            performCommand("View", "Toggle Full Page Width") && !editor.fullWidth, "Restore reading width through View")
+        app.view.layoutSubtreeIfNeeded()
         app.window.appearance = NSAppearance(named: .darkAqua)
         after(0.45) {
             self.snapshot("dark")
@@ -154,6 +163,9 @@ final class Verification {
             self.after(0.25) {
                 self.snapshot("compact")
                 self.checkHeader(in: self.app)
+                self.check(
+                    !self.app.view.toolbar.widthButton.isHidden && !self.app.view.toolbar.highlight.isHidden,
+                    "Prioritize width and highlighting on compact screens")
                 self.check(self.editor.bounds.width > 440, "A compact window keeps a wide editor")
                 self.app.window.setContentSize(NSSize(width: 1300, height: 848))
                 self.after(0.25) { self.editing() }
