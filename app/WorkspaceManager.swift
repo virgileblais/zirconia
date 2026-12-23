@@ -109,8 +109,12 @@ final class WorkspaceManager {
                 workspaces.last?.show(AppError("Couldn’t find \(target.lastPathComponent)."))
                 continue
             }
-            if let existing = workspaces.last(where: {
-                $0.vault?.root.path == target.path || $0.window.representedURL?.path == target.path
+            // Match Finder requests from our document state. Setting a
+            // representedURL would also install a proxy icon in the title bar.
+            if let existing = workspaces.last(where: { workspace in
+                guard let vault = workspace.vault else { return false }
+                return vault.root.path == target.path
+                    || (!workspace.current.isEmpty && vault.url(workspace.current).path == target.path)
             }) {
                 existing.showWindow()
             } else if !directory.boolValue,

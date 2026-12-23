@@ -209,7 +209,8 @@ final class Verification {
         header.showParents(of: app.current)
         let actions = app.fileMenu(Entry(path: app.current))
         check(
-            app.window.titleVisibility == .hidden && actions.item(withTitle: "Rename") != nil
+            app.window.titleVisibility == .hidden && app.window.representedURL == nil
+                && actions.item(withTitle: "Rename") != nil
                 && actions.item(withTitle: "Copy File Link") != nil,
             "Keep document commands in the file tree and the filename out of the title bar")
         check(

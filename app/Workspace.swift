@@ -288,7 +288,6 @@ final class Workspace: NSObject, NSWindowDelegate {
                 open(initial, asSource: selection != nil, selection: selection)
             } else {
                 editor.load("", path: "", live: false)
-                window.representedURL = nil
                 let placeholder = EmptyPreview(
                     next.root.lastPathComponent,
                     detail: "Choose a file in the sidebar or press ⌘P to find one.", icon: "folder", button: "New Note"
@@ -390,7 +389,6 @@ final class Workspace: NSObject, NSWindowDelegate {
         loaded = false
         edited = false
         saveBlocked = false
-        window.representedURL = url
         window.title = url.lastPathComponent
         window.tab.title = Entry(path: path).title
         window.tab.toolTip = path
@@ -519,7 +517,6 @@ final class Workspace: NSObject, NSWindowDelegate {
                     file.retarget(url)
                     editor.retargetNote(current)
                     resetHeading(editor.currentHeading)
-                    window.representedURL = url
                     window.title = url.lastPathComponent
                     window.tab.title = Entry(path: current).title
                     window.tab.toolTip = current
