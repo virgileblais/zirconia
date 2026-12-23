@@ -423,12 +423,29 @@ pub fn parse(text: &str) -> Document {
             }
             Event::Start(Tag::Heading { level, .. }) => {
                 let n = level as usize;
-                let line = raw.lines().next().unwrap_or_default();
-                let title = line.trim_start_matches('#').trim_start();
-                let prefix = line.len() - title.len();
+                let (prefix, title) = if let Some((body, _)) = raw.rsplit_once('\n') {
+                    // A Setext heading can span multiple lines. Only hide
+                    // its underline, which may itself be exactly "==".
+                    excluded.push(a + body.len()..b);
+                    (0, body.trim_end_matches('\r'))
+                } else {
+                    let body = raw.trim_start_matches('#').trim_start();
+                    let prefix = raw.len() - body.len();
+                    let end = body.trim_end();
+                    let trimmed = end.trim_end_matches('#');
+                    // Preserve a literal final hash in headings like "C#".
+                    let title = if trimmed.len() < end.len()
+                        && (trimmed.is_empty() || trimmed.ends_with([' ', '\t']))
+                    {
+                        trimmed.trim_end()
+                    } else {
+                        end
+                    };
+                    (prefix, title)
+                };
                 span("heading", a, b, &n.to_string());
                 span("hide", a, a + prefix, "");
-                span("hide", a + line.len(), b, "");
+                span("hide", a + prefix + title.len(), b, "");
                 while let Some(&idx) = sections.last()
                     && doc.headings[idx].level >= n
                 {
@@ -441,7 +458,7 @@ pub fn parse(text: &str) -> Document {
                     body: pos.at(range.end),
                     end: pos.at(text.len()),
                     level: n,
-                    title: title.trim_end_matches('#').trim().to_owned(),
+                    title: title.trim().to_owned(),
                 });
             }
             Event::Start(Tag::CodeBlock(kind)) => {
@@ -811,6 +828,17 @@ mod tests {
         assert_eq!(doc.spans.iter().filter(|s| s.kind == "task").count(), 1);
     }
 
+    #[test]
+    fn heading_delimiters_stay_distinct_from_literal_hashes_and_highlights() {
+        let source = "### C# ###\n\nTitle\nand subtitle\n==\n\n==green:color\nand light==\n";
+        let doc = parse(source);
+        assert_eq!(doc.headings[0].title, "C#");
+        assert_eq!(doc.headings[1].title, "Title\nand subtitle");
+        let marks: Vec<_> = doc.spans.iter().filter(|s| s.kind == "highlight").collect();
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].arg, "green");
+        assert_eq!(marks[0].start, source.find("==green").unwrap());
+    }
     #[test]
     fn highlights_can_include_line_breaks_and_equations() {
         let text = "==blue:First 💎\nsecond = two\n\nlast== then ==more\nwords==\n\n`==code==`\n";

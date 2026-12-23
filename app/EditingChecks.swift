@@ -38,6 +38,34 @@ extension Verification {
         editor.setLive(true)
         editor.selectionSettled()
         check(editor.copySource() == "**bold**", "Preserve explicit source selection across mode changes")
+        for (markup, visible) in [
+            ("### C# ###", "C#"),
+            ("[[File#Heading|label]]", "label"),
+            ("[**bold link**](note.md)", "bold link"),
+            ("==blue:first\nsecond==", "first\nsecond"),
+            ("*one* and ~~two~~", "one and two"),
+            ("***💎***", "💎"),
+            ("Title\nand subtitle\n===", "Title\nand subtitle"),
+            ("```txt\nA\nB\n```", "A\nB"),
+        ] {
+            let prefix = "Prologue\n\n"
+            let suffix = "\n\nEpilogue"
+            let source = prefix + markup + suffix
+            editor.load(source, path: "Clipboard.md", live: true)
+            let selection = text.string.ns.range(of: visible)
+            guard selection.location != NSNotFound else {
+                check(false, "Render \(markup.debugDescription) for selection")
+                continue
+            }
+            text.setSelectedRange(selection)
+            editor.selectionSettled()
+            editor.transferSelection(to: board, cut: true)
+            check(
+                board.string(forType: .string) == markup && editor.source == prefix + suffix,
+                "Cut the visible content with its complete \(markup.debugDescription) source")
+            editor.undo.undo()
+            check(editor.source == source, "Restore \(markup.debugDescription) with Undo")
+        }
         for marker in ["**", "~~", "==", "__", "`", "^"] {
             editor.load("a 💎 b", path: "Wrap.mdx", live: true)
             editor.focus(editor.source.ns.range(of: "💎"))

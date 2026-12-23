@@ -44,6 +44,7 @@ import Foundation
         precondition(wrapped.slice(strong.rawRange(NSRange(location: 0, length: 4))) == "Only")
         for wrapper in [
             "**_word_**", "_word_", "~~word~~", "==green:word==", "[word](file.md)", "[[File|word]]",
+            "### word ###", "word\n====", "[**word**](notes.md)", "**==green:word==**",
             "^word^", "~word~", "`word`", "### word", "> word", "```text\nword\n```", "==pink:word\nword==",
         ] {
             let input = "Other\n\n" + wrapper + "\n\nAfter"
