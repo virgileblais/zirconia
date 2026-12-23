@@ -99,7 +99,7 @@ extension Workspace {
         action("Bold", "bold", "b") { $0.wrap("**") }
         action("Italic", "italic", "i") { $0.wrap("*") }
         action("Strikethrough", "strikethrough", "x", flags: [.command, .shift]) { $0.wrap("~~") }
-        action("Highlight", "highlighter", "h", flags: [.command, .shift]) { $0.wrap("==") }
+        action("Highlight", "highlighter", "h", flags: [.command, .shift]) { $0.highlight() }
         action("Inline Code", "chevron.left.forwardslash.chevron.right", "e") { $0.wrap("`") }
         action("Superscript", "textformat.superscript") { $0.wrap("^") }
         action("Subscript", "textformat.subscript") { $0.wrap("~") }

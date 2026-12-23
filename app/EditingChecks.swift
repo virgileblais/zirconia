@@ -58,6 +58,19 @@ extension Verification {
             text.doCommand(by: #selector(NSResponder.insertTab(_:)))
             check(editor.source == base + indent + "- [ ] Task", "Tab restores one list level")
         }
+        editor.load("One two three", path: "Color.md", live: true)
+        editor.focus(NSRange(location: 4, length: 3))
+        let highlight = app.view.toolbar.highlight
+        highlight.performClick(nil)
+        check(editor.source == "One ==two== three", "Apply yellow on the first highlighter click")
+        if let menu = highlight.menu, let index = menu.items.firstIndex(where: { $0.title == "Green" }) {
+            menu.performActionForItem(at: index)
+        }
+        check(editor.source == "One ==green:two== three", "Replace the existing color through the context menu")
+        editor.highlight("pink")
+        check(editor.source == "One ==pink:two== three", "Choose a second color without nesting markers")
+        editor.highlight(nil)
+        check(editor.source == "One two three", "Clear the highlight while keeping the text")
         editor.load("", path: "", live: false)
     }
 }

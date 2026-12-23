@@ -4,7 +4,7 @@ final class FormattingBar: Panel {
     private let glass = Glass(radius: 20)
     private var buttons = [(NSView, CGFloat)]()
     private let style = ActionButton("chevron.down", title: "Text ", tip: "Paragraph style", size: 12, weight: .medium)
-    private let highlight = ActionButton("highlighter", tip: "Highlight color", size: 14)
+    let highlight = ActionButton("highlighter", tip: "Highlight yellow (⇧⌘H). Right-click for colors.", size: 14)
     private let more = ActionButton("ellipsis", tip: "More formatting and embeds", size: 15)
     private let dot = Panel(fill: .systemYellow, radius: 1.5)
     private let insert = ActionButton("paperclip", tip: "Insert attachment or website", size: 14)
@@ -36,7 +36,8 @@ final class FormattingBar: Panel {
         icon("bold", "Bold (⌘B)") { $0.wrap("**") }
         icon("italic", "Italic (⌘I)") { $0.wrap("*") }
         icon("strikethrough", "Strikethrough (⌘⇧X)") { $0.wrap("~~") }
-        highlight.run = { [weak self] in self?.colors() }
+        highlight.run = { [weak self] in self?.editor?.highlight() }
+        highlight.menu = colors()
         item(highlight)
         glass.content.addSubview(dot)
         icon("chevron.left.forwardslash.chevron.right", "Inline code (⌘E)") { $0.wrap("`") }
@@ -87,17 +88,18 @@ final class FormattingBar: Panel {
         menu.entry("Numbered list", "list.number") { [weak self] in self?.editor?.prefix("1. ") }
         menu.show(below: style)
     }
-    private func colors() {
+    private func colors() -> NSMenu {
         let menu = NSMenu()
         for color in NSColor.colors {
             let entry = menu.entry(color.capitalized) { [weak self] in
-                self?.dot.fill = NSColor.named(color)
-                self?.editor?.wrap(color == "yellow" ? "==" : "==\(color):", "==")
+                self?.editor?.highlight(color)
             }
             entry.image = symbol("circle.fill", 13)?.withSymbolConfiguration(
                 .init(paletteColors: [NSColor.named(color)]))
         }
-        menu.show(below: highlight)
+        menu.separator()
+        menu.entry("Remove Highlight", "eraser") { [weak self] in self?.editor?.highlight(nil) }
+        return menu
     }
     private func attachments() {
         let menu = NSMenu()

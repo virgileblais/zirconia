@@ -950,6 +950,24 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         onParsed?()
     }
 
+    func highlight(_ color: String? = "yellow") {
+        let selection = sourceSelection
+        let prefix = color.map { $0 == "yellow" ? "==" : "==\($0):" } ?? ""
+        let suffix = color == nil ? "" : "=="
+        let current = parsed == revision ? model : (try? Markdown.parse(source)) ?? Markdown()
+        if let mark = current.spans.first(where: {
+            $0.kind == "highlight" && $0.start <= selection.location && $0.end >= selection.end
+        }), let opening = current.spans.first(where: { $0.kind == "hide" && $0.start == mark.start }) {
+            let content = source.slice(NSRange(location: opening.end, length: mark.end - opening.end - 2))
+            let value = prefix + content + suffix
+            if value == source.slice(mark.range) { return }
+            replace(
+                mark.range, with: value, select: NSRange(location: mark.start + prefix.units, length: content.units))
+        } else if color != nil {
+            wrap(prefix, suffix)
+        }
+    }
+
     func wrap(_ left: String, _ right: String? = nil, placeholder: String = "text") {
         let r = sourceSelection
         let end = right ?? left
