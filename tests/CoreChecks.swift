@@ -24,6 +24,10 @@ import Foundation
         precondition(properties.count == 2 && properties.allSatisfy(\.complex))
         precondition(metadata.slice(properties[1].range) == "parent:\n  child: text")
         let d = try Markdown.parse(original)
+        precondition(Markdown.filename(for: "Foo Bar", extension: "md") == "foo-bar.md")
+        precondition(Markdown.filename(for: "  CAFE\u{301} / 東京_2026.MDX  ", extension: "MDX") == "café-東京-2026.MDX")
+        precondition(Markdown.filename(for: "../a :: b---c", extension: "md") == "a-b-c.md")
+        precondition(Markdown.filename(for: "  ///...  ", extension: "md") == nil)
         let rendered = Projection(source: original, model: d, live: true, active: nil, folded: [])
         precondition(rendered.display.hasPrefix("💎 Test\n\nSee notes and waves."), rendered.display)
         for word in ["💎", "Test", "notes", "waves", "Hello"] {

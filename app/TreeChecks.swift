@@ -38,23 +38,37 @@ extension Verification {
                 exists(path) && (try? String(contentsOf: vault.url("Ideas/untitled-1.md"), encoding: .utf8)) == "keep",
                 "Skip a conflicting untitled name without overwriting it")
             self.after(0.35) {
+                let editor = self.app.editor
                 self.check(
-                    self.app.current == path && self.app.editor.source.isEmpty
-                        && self.app.nav.nameField?.currentEditor()?.selectedRange
-                            == NSRange(location: 0, length: "untitled-2".units),
-                    "Reveal a new note in a collapsed folder and select only the stem")
-                typeName("Light 💎")
-                self.check(
-                    exists("Ideas/Light 💎.md") && self.app.current == "Ideas/Light 💎.md",
-                    "Rename a note in the tree and keep its extension")
-                self.after(0.25) {
+                    self.app.current == path && editor.source == "# " && editor.text.string == "# "
+                        && editor.sourceSelection == NSRange(location: 2, length: 0)
+                        && self.app.window.firstResponder === editor.text && !self.app.nav.isRenaming
+                        && (try? String(contentsOf: vault.url(path), encoding: .utf8)) == "# ",
+                    "Put the new note's insertion point inside its empty H1")
+                for key in "Foo Bar" {
+                    editor.text.insertText(String(key), replacementRange: editor.text.selectedRange())
+                }
+                self.after(1) {
+                    let named = "Ideas/foo-bar.md"
+                    self.check(
+                        exists(named) && !exists(path) && self.app.current == named
+                            && (try? String(contentsOf: vault.url(named), encoding: .utf8)) == "# Foo Bar"
+                            && self.app.window.firstResponder === editor.text && editor.sourceSelection.location == 9,
+                        "Name the note from the typed H1 without leaving the editor")
                     self.app.beginRename(Entry(path: self.app.current))
-                    self.after(0.15) {
-                        typeName("Discarded", cancel: true)
+                    self.after(0.2) {
+                        typeName("Light 💎")
                         self.check(
-                            exists("Ideas/Light 💎.md") && !exists("Ideas/Discarded.md") && !self.app.nav.isRenaming,
-                            "Escape cancels an inline rename")
-                        self.testTreeMoves(done)
+                            exists("Ideas/Light 💎.md") && self.app.current == "Ideas/Light 💎.md",
+                            "Rename a note explicitly in the tree and keep its extension")
+                        self.app.beginRename(Entry(path: self.app.current))
+                        self.after(0.2) {
+                            typeName("Discarded", cancel: true)
+                            self.check(
+                                exists("Ideas/Light 💎.md") && !exists("Ideas/Discarded.md") && !self.app.nav.isRenaming,
+                                "Escape cancels an inline rename")
+                            self.testTreeMoves(done)
+                        }
                     }
                 }
             }
@@ -138,7 +152,7 @@ extension Verification {
         let editor = app.editor
         let old = app.current
         let content = "## Start\n\n# **Prism** / fire\n\n# Second\n\nBody 💎"
-        let name = "Prism - fire.md"
+        let name = "prism-fire.md"
         let selection = content.ns.range(of: "Body 💎")
         editor.replace(NSRange(location: 0, length: editor.source.units), with: content, select: selection)
         after(1) {
@@ -152,7 +166,8 @@ extension Verification {
                 "Keep the selection, undo history, and favorite after automatic naming")
             editor.replace(editor.source.ns.range(of: "Second"), with: "Changed")
             self.check(self.app.flush() && self.app.current == name, "Editing a later H1 leaves the filename alone")
-            let other = vault.url("Using Zirconia.md")
+            let other = vault.url("using-zirconia.md")
+            try? Data("Preserve this file".utf8).write(to: other, options: .withoutOverwriting)
             let original = try? Data(contentsOf: other)
             editor.replace(editor.source.ns.range(of: "**Prism** / fire"), with: "Using Zirconia")
             self.check(
@@ -162,18 +177,18 @@ extension Verification {
             editor.undo.undo()
             editor.replace(editor.source.ns.range(of: "**Prism** / fire"), with: "Spectrum")
             self.check(
-                self.app.flush() && self.app.current == "Spectrum.md",
+                self.app.flush() && self.app.current == "spectrum.md",
                 "Finish a pending title move before leaving a note")
             editor.undo.undo()
             self.check(self.app.flush() && self.app.current == name, "Undo the heading and filename together")
             editor.replace(editor.source.ns.range(of: "Prism"), with: "PRISM")
             self.check(
-                self.app.flush() && self.app.current == "PRISM - fire.md"
-                    && self.app.file?.url.lastPathComponent == "PRISM - fire.md",
-                "Retarget the active editor after a capitalization-only H1 edit")
+                self.app.flush() && self.app.current == name
+                    && self.app.file?.url.lastPathComponent == name,
+                "Keep the same filename on a capitalization-only H1 edit")
             editor.undo.undo()
-            self.check(self.app.flush() && self.app.current == name, "Undo a case-only file move")
-            let long = String(repeating: "💎", count: 200)
+            self.check(self.app.flush() && self.app.current == name, "Undo a capitalization change")
+            let long = String(repeating: "東", count: 200)
             self.check(
                 (Markdown.filename(for: long, extension: "md")?.utf8.count ?? 0) == 255
                     && Markdown.filename(for: "...", extension: "md") == nil,

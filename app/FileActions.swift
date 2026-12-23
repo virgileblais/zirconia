@@ -159,12 +159,16 @@ extension Workspace {
                     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
                 } else {
                     let content =
-                        title != nil && FileKind(name) == .markdown ? "# \(name.ns.deletingPathExtension)\n\n" : ""
+                        FileKind(name) == .markdown
+                        ? (title == nil ? "# " : "# \(name.ns.deletingPathExtension)\n\n") : ""
                     try Data(content.utf8).write(to: url, options: .withoutOverwriting)
                 }
                 session?.events([path])
-                if !folder { open(path, placeCaretAtEnd: title != nil) }
-                if title == nil { beginRename(Entry(path: path, directory: folder)) }
+                if !folder {
+                    open(path, placeCaretAtEnd: true)
+                } else if title == nil {
+                    beginRename(Entry(path: path, directory: true))
+                }
                 return
             } catch CocoaError.fileWriteFileExists where title == nil {
                 number += 1

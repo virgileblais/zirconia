@@ -9,7 +9,7 @@ AppKit draws the sidebar, window toolbar and [Find controls](docs/Find.png) with
 ## Start writing
 
 1. Open **Zirconia.app**. Choose **Open Folder** (⌘O) for a local, iCloud Drive or Dropbox folder, or **Open File** (⇧⌘O) for a single document.
-2. Press **⌘N**. Zirconia creates a file such as **untitled-1.md** immediately. Type a name in the file tree or press Return to start writing. Adding or editing the first top-level H1 names the note after that heading.
+2. Press **⌘N** and type a title directly in the new note’s first heading. Zirconia creates **untitled-1.md** or the next available name immediately. Typing **Foo Bar** names it **foo-bar.md**.
 3. Move the cursor onto a line in **Live** to see its Markdown. **⇧⌘E** toggles **Raw**. Select a word and type `**` to make it bold. Click the highlighter for yellow or right-click to choose a color.
 4. Use **⌘P** to open a file, **⌘T** for a tab and **⌥⌘N** for a window. Command-click or middle-click a file to open it in another tab.
 5. Press **⇧⌘F** to search the folder. Try `"red glass" AND #optics NOT draft`. Use **⌥⌘F** to replace text in the current file or **⇧⌥⌘F** to review replacements across files.

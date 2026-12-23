@@ -4,9 +4,9 @@ Choose **Open Folder** (⌘O) or **Open File** (⇧⌘O). You can use a local fo
 
 ## Names, folders and tabs
 
-**⌘N** creates `untitled-1.md` or the next unused number. **⇧⌘N** creates a folder the same way. The name is selected in the file tree, leaving the extension in place. Press Return to accept a name or Escape to keep the current one. The item already exists on disk. Use **Rename** in the context menu, **⌘R** for the current file, or **F2** on a selected row.
+**⌘N** creates `untitled-1.md` or the next available number and places the cursor after `# ` in the editor. Type a title, then press Return to continue writing. **⇧⌘N** creates a folder and selects its name in the file tree. Press Return to accept a folder name or Escape to keep the current one. To rename an existing item, use **Rename** in the context menu, **⌘R** for the current file, or **F2** on a selected row.
 
-Adding or changing the first top-level H1 in a Markdown or MDX file updates the filename after a short pause. For example, `# **Prism** / fire` becomes `Prism - fire.md`. Formatting is removed from the title and the extension is preserved. Headings inside quotes, lists and code blocks do not name the file. An empty first heading or an existing destination leaves the name unchanged. Opening a note, editing only its body or running folder replacement does not rename it.
+Adding or changing the first top-level H1 in a Markdown or MDX file updates the filename after a short pause. For example, `# **Prism** / fire` becomes `prism-fire.md`. Zirconia lowercases the heading, joins words with hyphens, and keeps the file extension. Headings inside quotes, lists and code blocks do not name the file. An empty first heading or an existing destination leaves the name unchanged. Opening a note, editing only its body or running folder replacement does not rename it.
 
 Drag a file or directory onto a folder to move it. Drop it on the background of the tree to return it to the root. Icons, favorites and navigation history follow the move. Links inside other files keep their original text. Right-click the item and choose **Change Icon** to pick a symbol, emoji, swatch or custom color. **Reset** restores the default. The sort button beside **Files** orders each directory by name, file type, date created or date modified. Choose the direction from the same menu.
 
