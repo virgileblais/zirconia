@@ -9,7 +9,7 @@ import WebKit
 /// the check log are written to the caller's output directory.
 final class Verification {
     let app: Workspace
-    private let directory: URL
+    let directory: URL
     private var failures = [String]()
     private var checks = 0
     private var log = ""
@@ -72,6 +72,8 @@ final class Verification {
                     self.testTreeEdits { self.finish() }
                 } else if CommandLine.arguments.contains("--model") {
                     self.testModel(only: true)
+                } else if CommandLine.arguments.contains("--diagrams") {
+                    self.testDiagrams { self.finish() }
                 } else {
                     self.initial()
                 }
