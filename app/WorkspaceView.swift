@@ -179,38 +179,30 @@ final class FormattingBar: Panel {
     }
 }
 
-private final class SidebarGrip: NSView {
-    private var start: CGFloat = 0
-    var onResize: ((CGFloat) -> Void)?
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
-    override func mouseDown(with event: NSEvent) { start = event.locationInWindow.x }
-    override func mouseDragged(with event: NSEvent) {
-        let p = event.locationInWindow.x
-        onResize?(p - start)
-        start = p
-    }
-}
-
 final class WorkspaceView: Panel {
+    weak var split: WorkspaceSplit?
+    private var restoreSidebar = true
     private(set) var welcome: WelcomeView?
     func showWelcome(folder: @escaping () -> Void, file: @escaping () -> Void) {
         dismissWelcome()
+        restoreSidebar = sidebarVisible
+        sidebarVisible = false
         let landing = WelcomeView(openFolder: folder, openFile: file)
         welcome = landing
         landing.pin(to: self)
         window?.makeFirstResponder(landing.open)
     }
     func dismissWelcome() {
-        welcome?.removeFromSuperview()
-        welcome = nil
+        guard let welcome else { return }
+        welcome.removeFromSuperview()
+        self.welcome = nil
+        sidebarVisible = restoreSidebar
     }
     let editor = SourceEditor()
     let sidebar = Navigator()
     let toolbar = FormattingBar()
     let find = FindBar()
     let page = Panel(fill: .page)
-    private let sidebarGlass = Glass(radius: 23)
-    private let resizeBar = SidebarGrip()
     let back = ActionButton("chevron.left", tip: "Go back (⌘[)", size: 14, weight: .medium, color: .mutedInk)
     let forward = ActionButton("chevron.right", tip: "Go forward (⌘])", size: 14, weight: .medium, color: .mutedInk)
     let showSidebar = ActionButton("sidebar.left", tip: "Toggle sidebar (⌘⌥S)", size: 16, color: .mutedInk)
@@ -239,58 +231,49 @@ final class WorkspaceView: Panel {
         super.init(frame: frame)
         fill = .page
         editor.pin(to: page)
-        sidebar.pin(to: sidebarGlass.content)
         toolbar.editor = editor
         find.editor = editor
         find.onClose = { [weak self] in self?.closeFind() }
         toast.alignment = .center
         toast.pin(to: toastGlass.content)
         toastGlass.isHidden = true
-        resizeBar.onResize = { [weak self] delta in
-            if let self { self.sidebarWidth = min(440, max(200, self.sidebarWidth + delta)) }
-        }
         add(
             page, toolbar, find, back, forward, mode, star, menuButton,
-            bottomLine, status, sidebarGlass, resizeBar, showSidebar, toastGlass)
+            bottomLine, status, showSidebar, toastGlass)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
         let w = bounds.width
         let h = bounds.height
-        let left = sidebarVisible ? min(sidebarWidth, w * 0.37) : 0
-        sidebarGlass.isHidden = !sidebarVisible
-        resizeBar.isHidden = !sidebarVisible
-        sidebarGlass.place(8, 6, left - 11, h - 14)
-        resizeBar.place(left - 4, 18, 7, h - 36)
-        showSidebar.place(left + 10, 15, 31, 30)
-        back.place(left + 45, 15, 28, 30)
-        forward.place(left + 74, 15, 28, 30)
+        showSidebar.place(10, 15, 31, 30)
+        back.place(45, 15, 28, 30)
+        forward.place(74, 15, 28, 30)
         menuButton.place(w - 45, 15, 31, 30)
         star.place(w - 78, 15, 30, 30)
         mode.place(w - 196, 12, 110, 36)
         mode.isHidden = !hasNote && !sourcePreview
-        let area = w - left
+        let area = w
         toolbar.isHidden = !hasNote || !formatVisible
         if !toolbar.isHidden {
-            let start = left + 106
+            let start: CGFloat = 106
             let end = mode.frame.minX - 5
             let width = min(toolbar.idealWidth, end - start)
-            let x = min(end - width, max(start, left + (area - width) / 2))
+            let x = min(end - width, max(start, (area - width) / 2))
             toolbar.place(x, 8, width, 44)
         }
         var y: CGFloat = 59
         find.isHidden = !showFind || !editable
         if !find.isHidden {
             let margin: CGFloat = area < 620 ? 12 : 24
-            find.place(left + margin, y + 4, area - 2 * margin, find.height)
+            find.place(margin, y + 4, area - 2 * margin, find.height)
             y += find.height + 9
         }
-        page.place(left, y, area, h - y - 38)
-        bottomLine.place(left + 19, h - 38, w - left - 39, 1)
-        status.place(left + 29, h - 28, w - left - 55, 17)
+        page.place(0, y, area, h - y - 38)
+        bottomLine.place(19, h - 38, w - 39, 1)
+        status.place(29, h - 28, w - 55, 17)
         let tw = min(area - 30, ceil(toast.intrinsicContentSize.width) + 38)
-        toastGlass.place(left + (area - tw) / 2, h - 94, tw, 36)
+        toastGlass.place((area - tw) / 2, h - 94, tw, 36)
     }
 
     // Hold the last frame, including its toolbar and position, until the

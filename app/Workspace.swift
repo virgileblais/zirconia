@@ -55,7 +55,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             : NSSize(width: min(1330, screen.width - 60), height: min(870, screen.height - 50))
         window = WorkspaceWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered,
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered,
             defer: false)
         view = WorkspaceView(frame: NSRect(origin: .zero, size: size))
         super.init()
@@ -69,7 +69,10 @@ final class Workspace: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.backgroundColor = .page
         window.contentMinSize = NSSize(width: 760, height: 540)
-        window.contentView = view
+        let split = WorkspaceSplit(view)
+        window.contentViewController = split
+        view.split = split
+        window.setContentSize(size)
         window.delegate = self
         if testing {
             window.setFrameOrigin(NSPoint(x: -6000, y: 50))

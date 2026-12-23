@@ -1081,13 +1081,21 @@ final class Verification {
     }
     private func checkHeader(in workspace: Workspace) {
         let view = workspace.view
-        view.layoutSubtreeIfNeeded()
+        workspace.window.contentView?.layoutSubtreeIfNeeded()
+        let sidebar = workspace.nav
+        let sidebarRect = sidebar.convert(sidebar.bounds, to: nil)
+        check(
+            workspace.window.contentViewController === view.split && view.split?.files.behavior == .sidebar
+                && view.split?.document.automaticallyAdjustsSafeAreaInsets == true
+                && view.split?.background.contentView === view && sidebar.search.window === workspace.window
+                && sidebarRect.maxX <= view.convert(view.bounds, to: nil).minX + 1,
+            "Let AppKit extend document edges under the system sidebar while keeping the editor clear")
         let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
         check(
             buttons.allSatisfy { type in
                 guard let button = workspace.window.standardWindowButton(type) else { return false }
-                return !view.bounds.intersects(view.convert(button.bounds, from: button))
-            }, "Reserve native title bar space above the sidebar")
+                return !sidebarRect.intersects(button.convert(button.bounds, to: nil))
+            }, "Keep the sidebar content below all three window buttons")
         check(
             !view.toolbar.isHidden && view.toolbar.frame.midY == view.mode.frame.midY
                 && view.toolbar.frame.maxX <= view.mode.frame.minX && view.toolbar.frame.minX >= view.forward.frame.maxX
