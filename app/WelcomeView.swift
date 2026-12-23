@@ -17,11 +17,7 @@ final class WelcomeView: Panel {
         detail.alignment = .center
         open.run = openFolder
         file.run = openFile
-        for button in [open, file] {
-            button.bezelStyle = .glass
-            button.isBordered = true
-            button.controlSize = .large
-        }
+        for button in [open, file] { button.useBezel(size: .large) }
         open.keyEquivalent = "\r"
         add(logo, title, detail, open, file)
     }

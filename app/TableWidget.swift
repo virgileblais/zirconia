@@ -246,7 +246,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
             active
             ? NSColor.zircon.withAlphaComponent(0.085)
             : color.isEmpty ? nil : NSColor.named(color).withAlphaComponent(0.14)
-        cell.stroke = active && selection == "cell" ? NSColor.zircon.withAlphaComponent(0.7) : nil
+        cell.stroke = active && selection == "cell" ? NSColor.labelColor.withAlphaComponent(0.55) : nil
         let value = c < 0 ? String(r + 1) : sheet.values[r][c]
         cell.value.stringValue = value
         let mono = c < 0 || (c >= 0 && sheet.rows[r][c].hasPrefix("="))

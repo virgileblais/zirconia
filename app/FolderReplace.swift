@@ -99,7 +99,6 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        fill = .windowBackgroundColor
         for control in inputs {
             configurePatternField(control)
             control.delegate = self
@@ -116,10 +115,7 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
             field.toolTip =
                 "Separate file patterns with commas. Use * for names, **/ for nested folders and ? for one character."
         }
-        for button in [preview, apply, close] {
-            button.isBordered = true
-            button.bezelStyle = .glass
-        }
+        for button in [preview, apply, close] { button.useBezel() }
         close.keyEquivalent = "\u{1b}"
         preview.keyEquivalent = "\r"
         preview.run = { [weak self] in self?.prepare() }
@@ -170,7 +166,8 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
         table.headerView = nil
         table.rowHeight = 46
         table.intercellSpacing = .zero
-        table.style = .plain
+        table.style = .inset
+        table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.backgroundColor = .clear
         table.focusRingType = .none
         table.delegate = self
@@ -191,8 +188,8 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
         let h = bounds.height
         let col = floor((w - 52) / 2)
         let fileWidth = floor((w - 52) * 0.36)
-        find.place(18, 12, w - 303, 28)
-        options.place(w - 280, 12, 148, 27)
+        find.place(18, 12, w - 323, 28)
+        options.place(w - 300, 12, 168, 27)
         preview.place(w - 122, 10, 104, 31)
         replacement.place(18, 47, w - 36, 27)
         includeLabel.place(20, 87, 55, 18)
@@ -205,7 +202,7 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
         nextPage.place(fileWidth - 10, 122, 24, 26)
         list.place(18, 154, fileWidth, h - 213)
         scroll.place(3, 5, fileWidth - 6, list.bounds.height - 10)
-        table.tableColumns[0].width = max(25, scroll.contentSize.width)
+        table.sizeLastColumnToFit()
         detail.place(fileWidth + 34, 122, w - fileWidth - 52, h - 181)
         hint.place(44, (h - 3) / 2, w - 88, 84)
         indicator.place(18, h - 38, 17, 17)
@@ -217,7 +214,6 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { files.count }
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SelectionRow() }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard files.indices.contains(row) else { return nil }
         let id = NSUserInterfaceItemIdentifier("folder-match")

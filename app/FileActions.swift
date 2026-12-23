@@ -39,8 +39,7 @@ extension Workspace {
         return menu
     }
 
-    func fileMenu(_ item: Entry?) -> NSMenu {
-        let menu = NSMenu()
+    @discardableResult func fileMenu(_ item: Entry?, into menu: NSMenu = NSMenu()) -> NSMenu {
         let parent = item?.directory == true ? item!.path : item?.path.parentPath ?? ""
         menu.entry("New Note", "square.and.pencil") { [weak self] in self?.create(in: parent) }
         menu.entry("New Folder", "folder.badge.plus") { [weak self] in self?.create(folder: true, in: parent) }
@@ -126,7 +125,8 @@ extension Workspace {
         if view.sidebarVisible, let rect = nav.anchor(for: item.path) {
             popover.show(relativeTo: rect, of: nav, preferredEdge: .maxX)
         } else {
-            popover.show(relativeTo: view.menuButton.bounds, of: view.menuButton, preferredEdge: .minY)
+            let anchor = NSRect(x: max(0, view.bounds.maxX - 48), y: 0, width: 34, height: 1)
+            popover.show(relativeTo: anchor, of: view, preferredEdge: .minY)
         }
         popover.contentViewController?.view.window?.makeFirstResponder(picker.search)
     }

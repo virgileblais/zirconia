@@ -92,7 +92,7 @@ final class OrientationCube: HoverPanel {
             let value = darkMode ? 0.26 + 0.17 * light : 0.8 + 0.19 * light
             NSColor(srgbRed: value - 0.035, green: value, blue: min(1, value + 0.04), alpha: 0.97).setFill()
             path.fill()
-            NSColor.zircon.withAlphaComponent(hovered ? 0.76 : 0.44).setStroke()
+            NSColor.labelColor.withAlphaComponent(hovered ? 0.76 : 0.44).setStroke()
             path.lineWidth = 0.85
             path.stroke()
             guard normal.z > 0.32 else { continue }

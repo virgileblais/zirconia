@@ -9,14 +9,13 @@ extension NSColor {
     static func adaptive(_ light: Int, _ dark: Int) -> NSColor {
         NSColor(name: nil) { a in .hex(a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light) }
     }
-    // White glass needs a darker edge against paper. Use the edge color for
-    // interactive text to keep links and carets legible in either appearance.
+    // A neutral accent for interactive text and symbols on light and dark paper.
     static let zircon = NSColor.adaptive(0x324F64, 0xEFF9FF)
     static let page = NSColor.adaptive(0xFFFFFF, 0x191B1E)
     static let ink = NSColor.adaptive(0x202428, 0xEBEFF2)
     static let mutedInk = NSColor.adaptive(0x616973, 0xB5BDC6)
     static let subtle = NSColor.adaptive(0xF3F6F8, 0x272C30)
-    static let hairline = NSColor.adaptive(0xE1E7EB, 0x383F46)
+    static let hairline = NSColor.separatorColor
     static let azure = NSColor.adaptive(0x2673CB, 0x79BCFF)
     static let colors = ["yellow", "orange", "pink", "purple", "blue", "green"]
     static func named(_ name: String) -> NSColor {
@@ -142,50 +141,19 @@ class HoverPanel: Panel {
     func hoverChanged() { needsDisplay = true }
 }
 
-/// Specular rim on the clear glass. Keep the dispersion on the edge so text
-/// always sits on a neutral surface, including with Reduce Transparency.
-final class Crystal: Panel {
-    var rimOnly = false
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func draw(_ dirtyRect: NSRect) {
-        Self.paint(bounds, radius: radius, dark: darkMode, rimOnly: rimOnly)
-    }
-    static func paint(_ bounds: NSRect, radius: CGFloat, dark: Bool, rimOnly: Bool = false) {
-        guard !bounds.isEmpty else { return }
-        let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
-        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        if !rimOnly {
-            let top = NSColor.hex(dark ? 0x59636C : 0xFFFFFF, alpha: opaque ? 1 : 0.96)
-            let bottom = NSColor.hex(dark ? 0x363D44 : 0xDEE8EE, alpha: opaque ? 1 : 0.91)
-            NSGradient(starting: top, ending: bottom)?.draw(in: path, angle: 80)
-        }
-        let edge: CGFloat = rimOnly ? 0.8 : 1.15
-        path.append(
-            NSBezierPath(
-                roundedRect: bounds.insetBy(dx: edge, dy: edge), xRadius: radius - edge, yRadius: radius - edge))
-        path.windingRule = .evenOdd
-        let alpha: CGFloat = rimOnly ? 0.35 : 0.72
-        let spectrum = [0x8195AE, 0x96E5FF, 0xFFFFFF, 0xFFCDB0, 0xFFFFFF, 0xAEBFCF, 0xFFFFFF, 0x85CEE4]
-        NSGradient(colors: spectrum.map { NSColor.hex($0, alpha: alpha) })?.draw(in: path, angle: -18)
-    }
-}
-
+/// The system owns the entire material. Keep the content transparent.
 final class Glass: NSGlassEffectView {
     let content = Panel()
-    init(radius: CGFloat, tint: NSColor? = nil) {
+    init(radius: CGFloat, interactive: Bool = false) {
         super.init(frame: .zero)
         cornerRadius = radius
-        tintColor = tint
         style = .regular
         contentView = content
+        #if compiler(>=6.4)
+            if #available(macOS 27, *) { effectIsInteractive = interactive }
+        #endif
     }
     required init?(coder: NSCoder) { fatalError() }
-    func addRim() {
-        let rim = Crystal()
-        rim.radius = cornerRadius
-        rim.rimOnly = true
-        rim.pin(to: content)
-    }
 }
 
 class ActionButton: NSButton {
@@ -193,7 +161,7 @@ class ActionButton: NSButton {
     private var hovering = false
     var run: (() -> Void)?
     var resting: NSColor? { didSet { updateBackground() } }
-    var hoverColor: NSColor = .labelColor.withAlphaComponent(0.075)
+    private let hoverColor: NSColor = .labelColor.withAlphaComponent(0.075)
     init(
         _ name: String = "", title text: String = "", tip: String = "", size: CGFloat = 14,
         weight: NSFont.Weight = .regular, color: NSColor = .labelColor, action: (() -> Void)? = nil
@@ -220,9 +188,21 @@ class ActionButton: NSButton {
         layer?.cornerCurve = .continuous
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    func useBezel(_ style: NSButton.BezelStyle = .glass, size: NSControl.ControlSize = .regular) {
+        isBordered = true
+        bezelStyle = style
+        controlSize = size
+        focusRingType = .default
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
+        if let tracking {
+            removeTrackingArea(tracking)
+            self.tracking = nil
+        }
+        guard !isBordered else { return }
         let area = NSTrackingArea(
             rect: .zero, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
             owner: self, userInfo: nil)
@@ -242,6 +222,7 @@ class ActionButton: NSButton {
         updateBackground()
     }
     private func updateBackground() {
+        guard !isBordered else { return }
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = (hovering && isEnabled ? hoverColor : resting)?.cgColor
         }

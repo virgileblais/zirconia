@@ -62,8 +62,7 @@ final class IconPicker: NSViewController, NSSearchFieldDelegate {
         view = root
         let name = label(item.title, 14, .semibold, .ink)
         let done = ActionButton(title: "Done", tip: "Done", size: 12, weight: .medium)
-        done.bezelStyle = .glass
-        done.isBordered = true
+        done.useBezel()
         done.run = { [weak self] in self?.close?() }
         preview.place(18, 15, 24, 24)
         name.place(51, 17, 196, 20)

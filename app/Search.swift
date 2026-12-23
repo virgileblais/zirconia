@@ -44,7 +44,7 @@ final class FileBadge: Panel {
 final class FileRow: NSTableCellView {
     let icon = FileBadge()
     let name = label("", 13, .regular, .ink)
-    let info = label("", 11.5, .regular, .mutedInk)
+    let info = label("", 11.5, .regular, .secondaryLabelColor)
     private var detail = false
     private var inset: CGFloat = 0
     override var isFlipped: Bool { true }
@@ -58,7 +58,7 @@ final class FileRow: NSTableCellView {
         inset = detail ? 10 : 1
         icon.apply(spec ?? .fallback(entry), size: detail ? 15 : 14)
         name.stringValue = entry.title
-        name.textColor = selected ? .zircon : .ink
+        name.textColor = .labelColor
         name.font = .systemFont(ofSize: detail ? 13.5 : 13, weight: selected || detail ? .medium : .regular)
         info.isHidden = !detail
         info.stringValue = entry.snippet.isEmpty ? entry.path : entry.snippet
@@ -74,14 +74,6 @@ final class FileRow: NSTableCellView {
         name.place(inset + 27, detail ? h / 2 - 18 : (h - 17) / 2, w - inset - 31, 18)
         info.place(inset + 27, h / 2 + 2, w - inset - 33, 16)
     }
-}
-
-final class SelectionRow: NSTableRowView {
-    override func drawSelection(in dirtyRect: NSRect) {
-        guard isSelected else { return }
-        Crystal.paint(bounds.insetBy(dx: 2, dy: 1), radius: 9, dark: darkMode)
-    }
-    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 }
 
 final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
@@ -104,7 +96,7 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
         table.headerView = nil
         table.rowHeight = 49
         table.intercellSpacing = .zero
-        table.style = .plain
+        table.style = .inset
         table.floatsGroupRows = false
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.backgroundColor = .clear
@@ -130,7 +122,7 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
     override func layout() {
         super.layout()
         empty.place(5, 26, bounds.width - 10, 54)
-        table.tableColumns[0].width = max(25, scroll.contentSize.width)
+        table.sizeLastColumnToFit()
     }
     func discard() {
         pending?.cancel()
@@ -185,7 +177,6 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
     }
     func numberOfRows(in tableView: NSTableView) -> Int { matches.count }
     func refreshIcons() { table.reloadData() }
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SelectionRow() }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let id = NSUserInterfaceItemIdentifier("match")
         let v = (table.makeView(withIdentifier: id, owner: self) as? FileRow) ?? FileRow()
@@ -235,7 +226,6 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
         field.place(17, 16, 536, 35)
         field.controlSize = .large
         field.font = .systemFont(ofSize: 16)
-        field.focusRingType = .none
         field.delegate = self
         divider.place(16, 61, 538, 1)
         results.place(11, 69, 548, 322)

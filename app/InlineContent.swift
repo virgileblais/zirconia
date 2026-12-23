@@ -16,7 +16,6 @@ final class CalloutWidget: InlineContent, NSTextViewDelegate {
         super.init(frame: .zero)
         radius = 12
         fill = color.withAlphaComponent(0.088)
-        stroke = color.withAlphaComponent(0.12)
         if let icon = symbol(block.icon, 17, weight: .medium) {
             mark.image = icon
             mark.contentTintColor = color
@@ -85,23 +84,10 @@ final class CalloutWidget: InlineContent, NSTextViewDelegate {
     }
 }
 
-private final class DragHandle: NSView {
+private final class DragHandle: ActionButton {
     var changed: ((CGSize, Bool) -> Void)?
     private var origin = NSPoint.zero
     override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.withAlphaComponent(0.36).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
-        NSColor.white.setStroke()
-        let path = NSBezierPath()
-        path.lineWidth = 1.6
-        path.lineCapStyle = .round
-        for i in [6, 11] {
-            path.move(to: NSPoint(x: i, y: 6))
-            path.line(to: NSPoint(x: 16, y: 22 - i))
-        }
-        path.stroke()
-    }
     override func mouseDown(with event: NSEvent) { origin = event.locationInWindow }
     override func mouseDragged(with event: NSEvent) { drag(event, done: false) }
     override func mouseUp(with event: NSEvent) { drag(event, done: true) }
@@ -123,13 +109,8 @@ final class EmbedWidget: InlineContent {
     private var missing = false
     private var retry = false
     private let container = Panel()
-    private let shade = Panel(fill: NSColor.black.withAlphaComponent(0.52), radius: 9)
-    private let open = ActionButton("arrow.up.right", tip: "Open separately", size: 13, color: .white)
-    private let resize = ActionButton(
-        "arrow.up.left.and.arrow.down.right", tip: "Size and clip settings", size: 12, color: .white)
-    private let reveal = ActionButton(
-        "chevron.left.forwardslash.chevron.right", tip: "Edit Markdown source", size: 12, color: .white)
-    private let grip = DragHandle()
+    private var tools: NSView?
+    private var grip: DragHandle?
     private var aspect: CGFloat = 16 / 9
     private var temporary: NSSize?
     private var dragStart: NSSize?
@@ -149,15 +130,8 @@ final class EmbedWidget: InlineContent {
         container.layer?.masksToBounds = true
         container.layer?.cornerRadius = 12
         container.layer?.cornerCurve = .continuous
-        container.fill = .subtle
-        shade.add(open, resize, reveal)
-        add(container, shade, grip)
-        open.run = { [weak self] in if let self { self.onOpen?(self.block.target) } }
-        reveal.run = { [weak self] in self?.onSource?() }
-        resize.run = { [weak self] in self?.configure() }
-        grip.changed = { [weak self] delta, done in self?.resizeEmbed(by: delta, done: done) }
-        grip.toolTip = "Drag to resize"
-        hoverChanged()
+        container.fill = kind == .audio ? nil : .subtle
+        addSubview(container)
     }
     required init?(coder: NSCoder) { fatalError() }
     // Reserve a slot immediately. Resolve paths and start native decoders
@@ -225,19 +199,75 @@ final class EmbedWidget: InlineContent {
             onHeightChange?()
         }
     }
+    // An attachment-heavy note only needs these views while the pointer
+    // is over a particular embed, or while its size is being dragged.
     override func hoverChanged() {
-        shade.isHidden = !hovered && dragStart == nil
-        grip.isHidden = shade.isHidden
+        guard hovered || dragStart != nil else {
+            tools?.removeFromSuperview()
+            grip?.removeFromSuperview()
+            tools = nil
+            grip = nil
+            return
+        }
+        guard tools == nil else { return }
+        let tools = kind == .audio ? audioActions() : attachmentActions()
+        let grip = DragHandle("arrow.down.right", tip: "Drag to resize", size: 11, weight: .medium) { [weak self] in
+            self?.configure()
+        }
+        if kind != .audio { grip.useBezel(size: .small) }
+        grip.changed = { [weak self] delta, done in self?.resizeEmbed(by: delta, done: done) }
+        self.tools = tools
+        self.grip = grip
+        add(tools, grip)
+        needsLayout = true
+    }
+
+    // The compact audio player already has its own glass. Keep the link
+    // and playback track accessible even at the minimum attachment width.
+    private func audioActions() -> NSView {
+        let more = ActionButton("ellipsis", tip: "Attachment actions")
+        let menu = NSMenu()
+        menu.entry("Open Separately", "arrow.up.right") { [weak self] in
+            if let self { self.onOpen?(self.block.target) }
+        }
+        menu.entry("Size and Clip Settings…", "arrow.up.left.and.arrow.down.right") { [weak self] in
+            self?.configure()
+        }
+        menu.entry("Edit Markdown Source", "chevron.left.forwardslash.chevron.right") { [weak self] in
+            self?.onSource?()
+        }
+        more.menu = menu
+        more.run = { [weak more] in if let more { menu.show(below: more) } }
+        return more
+    }
+
+    private func attachmentActions() -> NSView {
+        let tools = Glass(radius: 16, interactive: true)
+        let open = ActionButton("arrow.up.right", tip: "Open separately", size: 13) { [weak self] in
+            if let self { self.onOpen?(self.block.target) }
+        }
+        let resize = ActionButton("arrow.up.left.and.arrow.down.right", tip: "Size and clip settings", size: 12) {
+            [weak self] in self?.configure()
+        }
+        let reveal = ActionButton("chevron.left.forwardslash.chevron.right", tip: "Edit Markdown source", size: 12) {
+            [weak self] in self?.onSource?()
+        }
+        tools.content.add(open, resize, reveal)
+        open.place(4, 3, 28, 26)
+        resize.place(34, 3, 28, 26)
+        reveal.place(64, 3, 28, 26)
+        return tools
     }
     override func layout() {
         super.layout()
         let w = bounds.width
         container.frame = bounds
-        shade.place(w - 102, 8, 94, 30)
-        open.place(3, 2, 28, 26)
-        resize.place(33, 2, 28, 26)
-        reveal.place(63, 2, 28, 26)
-        grip.place(w - 27, bounds.height - 27, 22, 22)
+        if kind == .audio {
+            tools?.place(w - 72, bounds.midY - 32, 28, 28)
+        } else {
+            tools?.place(kind == .model ? 8 : w - 104, 8, 96, 32)
+        }
+        grip?.place(w - 36, bounds.height - 36, 28, 28)
     }
     override func preferredSize(width: CGFloat) -> NSSize {
         available = width
@@ -267,6 +297,7 @@ final class EmbedWidget: InlineContent {
         if done {
             temporary = nil
             dragStart = nil
+            hoverChanged()
             persist(width: Int(size.width), height: Int(size.height), destination: block.target)
         } else {
             temporary = size

@@ -22,7 +22,7 @@ final class EmptyPreview: Panel {
         detail.alignment = .center
         add(icon, title, detail, button)
         button.isHidden = caption.isEmpty
-        button.resting = NSColor.zircon.withAlphaComponent(0.09)
+        button.useBezel()
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {

@@ -4,6 +4,8 @@ Zirconia is a native Mac editor for folders of Markdown, code, documents, record
 
 ![Zirconia in Live mode with the file tree, editing controls, an embedded SVG, a callout and a table](docs/Zirconia.png)
 
+AppKit draws the sidebar, window toolbar and [Find controls](docs/Find.png) with the system’s Liquid Glass material. The formatting strip keeps its own glass surface. The faceted zirconia artwork appears on the app icon and beside the folder name. The screenshots show an inactive macOS 27 window, so the window buttons and some controls appear dimmed.
+
 ## Start writing
 
 1. Open **Zirconia.app**. Choose **Open Folder** (⌘O) for a local, iCloud Drive or Dropbox folder, or **Open File** (⇧⌘O) for a single document.
@@ -23,7 +25,7 @@ make package
 open build/release/Zirconia.app
 ```
 
-This builds for the host architecture and creates `build/release/Zirconia-2.0.0.zip` plus `Zirconia.zip` for compatibility. The package uses an ad hoc signature. Distribution to other Macs may require Developer ID signing and notarization.
+This builds for the host architecture and creates `build/release/Zirconia-2.0.0.zip`, its `.sha256` checksum and `Zirconia.zip` for compatibility. The package uses an ad hoc signature. Distribution to other Macs may require Developer ID signing and notarization.
 
 The 2.0.0 build was tested on Apple silicon with macOS 27.2.1, Xcode 27.3 and the official Rust 1.99.1 compiler and standard library. Use a Rust distribution whose standard library supports the macOS 26 deployment target. The build host's Homebrew Rust package targets macOS 27. Running on macOS 26 remains unverified.
 
@@ -32,11 +34,14 @@ The 2.0.0 build was tested on Apple silicon with macOS 27.2.1, Xcode 27.3 and th
 | `make debug` | Builds under `build/debug` |
 | `make check` | Checks formatting, Clippy diagnostics and Swift types |
 | `make test` | Runs Rust tests, Swift core checks and a native debug session |
-| `make verify` | Exercises the optimized app and writes screenshots to `build/release/verification` |
+| `make verify` | Exercises the optimized app and writes component snapshots to `build/release/verification` |
+| `make screenshots` | Captures the system-rendered test window and its sheets in `build/debug/verification` |
 | `make bench` | Measures indexing, a repeat scan, searches and a single-file refresh |
 | `make stress` | Opens, edits, switches and searches notes in a 100,000-file folder |
 
 The [performance report](docs/Performance.md) explains the workloads and results. Native checks require a graphical session. Optional `ffmpeg` and `cwebp` executables generate codec test files. The test notebook lives under `tests/` and stays out of the app bundle.
+
+The debug screenshot runner uses ScreenCaptureKit to capture only the current process’s sample window and its sheets. It exercises light and dark appearances, narrow layouts, search, and media controls. The release build excludes that runner.
 
 ## Files and privacy
 

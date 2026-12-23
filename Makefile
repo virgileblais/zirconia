@@ -17,7 +17,9 @@ ifeq ($(CONFIG),release)
     SWIFT_FLAGS += -O -whole-module-optimization -num-threads 6
     CARGO_FLAGS := --release
 else
-    SWIFT_FLAGS += -Onone -g -whole-module-optimization -num-threads 4
+    SWIFT += tests/WindowCapture.swift
+    SWIFT_FLAGS += -Onone -g -whole-module-optimization -num-threads 4 -D WINDOW_CAPTURES
+    LINK_FLAGS += -framework ScreenCaptureKit
 endif
 
 .PHONY: all debug run test verify bench check
@@ -45,9 +47,15 @@ $(EXE): $(LIB) $(SWIFT) app/Info.plist app/Bridge.h Makefile build/Zirconia.icns
 
 check:
 	cargo fmt --check
-	xcrun swift-format lint --strict --configuration .swift-format $(SWIFT) tests/CoreChecks.swift
+	xcrun swift-format lint --strict --configuration .swift-format app/*.swift tests/*.swift
 	cargo clippy --locked --all-targets -- -D warnings
 	swiftc $(SWIFT_FLAGS) -typecheck $(SWIFT)
+
+.PHONY: screenshots
+screenshots: debug
+	bash scripts/test-fixtures.sh build/debug/verification/fixtures
+	ditto tests/Notebook build/debug/verification/Notebook
+	"build/debug/$(APP_NAME).app/Contents/MacOS/$(APP_NAME)" --self-test "$(abspath build/debug)/verification" --glass
 
 run: all
 	open "$(APP)"
@@ -84,4 +92,5 @@ package: all
 	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "$(ARCHIVE)"
 	unzip -tq "$(ARCHIVE)"
 	@unzip -p "$(ARCHIVE)" "$(APP_NAME).app/Contents/Info.plist" | plutil -extract CFBundleShortVersionString raw -o - - | grep -Fqx "$(VERSION)"
+	cd "$(OUTPUT)" && shasum -a 256 "$(notdir $(ARCHIVE))" > "$(notdir $(ARCHIVE)).sha256"
 	cp -p "$(ARCHIVE)" "$(OUTPUT)/$(APP_NAME).zip"

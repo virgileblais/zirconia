@@ -41,14 +41,11 @@ private final class FileOutline: NSOutlineView {
     }
 }
 
-final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate {
+final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate {
     private let brand = NSImageView()
     private let folder = label("Zirconia", 15, .semibold, .ink)
     let newNote = ActionButton("square.and.pencil", tip: "New note (⌘N)", size: 16, color: .ink)
-    private let search = NSTextField()
-    private let magnifier = iconView("magnifyingglass", .mutedInk, 12)
-    private let clear = ActionButton("xmark.circle.fill", tip: "Clear search", size: 12, color: .secondaryLabelColor)
-    private let searchWell = Panel(fill: .adaptive(0xffffff, 0x303034), radius: 12, stroke: .hairline)
+    let search = NSSearchField()
     private let favoritesTitle = label("Favorites", 12, .semibold, .mutedInk)
     private let favoritesView = Panel()
     private let filesTitle = label("Files", 12, .semibold, .mutedInk)
@@ -146,19 +143,11 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         sort.run = { [weak self] in
             if let self { self.sortMenu().show(below: self.sort) }
         }
-        search.isBezeled = false
-        search.isBordered = false
-        search.drawsBackground = false
-        search.textColor = .ink
-        search.placeholderAttributedString = NSAttributedString(
-            string: "Search folder", attributes: [.foregroundColor: NSColor.mutedInk])
+        search.placeholderString = "Search folder"
         search.delegate = self
-        search.focusRingType = .none
-        search.controlSize = .regular
-        search.usesSingleLineMode = true
-        search.cell?.isScrollable = true
-        search.font = .systemFont(ofSize: 13)
-        clear.run = { [weak self] in self?.endSearch(restoreFocus: true) }
+        search.controlSize = .large
+        search.sendsSearchStringImmediately = true
+        search.sendsWholeSearchString = false
         search.setAccessibilityLabel("Search folder")
         search.toolTip = "Search with AND, OR, NOT, “exact phrases”, #tags, before:MM-DD-YYYY or after:MM-DD-YYYY"
         let column = NSTableColumn(identifier: .init("file"))
@@ -166,7 +155,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         column.minWidth = 80
         tree.addTableColumn(column)
         tree.outlineTableColumn = column
-        tree.style = .plain
+        tree.style = .sourceList
         tree.headerView = nil
         tree.backgroundColor = .clear
         tree.focusRingType = .none
@@ -210,7 +199,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
             self.selectedHit = nil
         }
         add(
-            brand, folder, newNote, searchWell, magnifier, search, clear, favoritesTitle,
+            brand, folder, newNote, search, favoritesTitle,
             favoritesView, filesTitle,
             sort, collapse, newFolder, scroll, empty, results, line, open, status, settings)
     }
@@ -223,11 +212,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         brand.place(11, 7, 35, 35)
         folder.place(50, 14, w - 97, 21)
         newNote.place(w - 43, 9, 31, 30)
-        searchWell.place(15, 53, w - 30, 30)
-        magnifier.place(23, 58, 17, 19)
-        search.place(44, 60, w - 87, 19)
-        clear.place(w - 40, 57, 22, 22)
-        clear.isHidden = search.stringValue.isEmpty
+        search.place(12, 52, w - 24, search.intrinsicContentSize.height)
         let active = !search.stringValue.trimmed.isEmpty
         let pinned = !favorites.isEmpty && !active
         favoritesTitle.isHidden = !pinned
@@ -246,8 +231,8 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         collapse.isHidden = active
         newFolder.isHidden = active
         let y = top + 25
-        scroll.place(8, y, w - 16, h - y - 51)
-        tree.tableColumns[0].width = max(40, scroll.contentSize.width)
+        scroll.place(0, y, w, h - y - 51)
+        tree.sizeLastColumnToFit()
         scroll.isHidden = active
         empty.place(12, y + 18, w - 24, 20)
         empty.isHidden = active || empty.stringValue.isEmpty
@@ -709,7 +694,6 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
         (item as? TreeNode)?.entry.directory == true
     }
-    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { SelectionRow() }
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? TreeNode else { return nil }
         let id = NSUserInterfaceItemIdentifier("file")
@@ -746,6 +730,14 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private func refreshSearch() {
         let q = search.stringValue.trimmed
         if !q.isEmpty, let vault { results.search(q, vault: vault, names: false) } else { results.discard() }
+    }
+    func controlTextDidBeginEditing(_ obj: Notification) {
+        if obj.object as? NSSearchField === search { preparePatternInput(search) }
+    }
+    func searchFieldDidEndSearching(_ sender: NSSearchField) {
+        guard sender === search && sender.stringValue.isEmpty else { return }
+        results.discard()
+        needsLayout = true
     }
     func controlTextDidChange(_ obj: Notification) {
         guard obj.object as? NSTextField === search else { return }

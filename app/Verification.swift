@@ -68,6 +68,12 @@ final class Verification {
             guard let self else { return }
             self.app.didLoad = nil
             self.after(0.9) {
+                #if WINDOW_CAPTURES
+                    if CommandLine.arguments.contains("--glass") {
+                        self.captureWindows()
+                        return
+                    }
+                #endif
                 if CommandLine.arguments.contains("--tree") {
                     self.testTreeEdits { self.finish() }
                 } else if CommandLine.arguments.contains("--model") {
@@ -89,7 +95,8 @@ final class Verification {
                 && NSApp.mainMenu?.item(withTitle: "Format")?.submenu?.item(withTitle: "Add Property…") == nil,
             "Expose link commands without a separate Links or properties menu")
         check(
-            app.vault == nil && app.view.welcome != nil && !fm.fileExists(atPath: app.fixture.path),
+            app.vault == nil && app.view.welcome != nil && !app.view.sidebarVisible && !app.view.header.bar.isVisible
+                && !fm.fileExists(atPath: app.fixture.path),
             "First launch offers Open Folder without creating sample notes")
         snapshot("welcome")
         do {
@@ -104,23 +111,24 @@ final class Verification {
             finish()
         }
     }
-    func snapshot(_ name: String) {
-        app.view.layoutSubtreeIfNeeded()
+    func snapshot(_ name: String, of component: Panel? = nil) {
+        let root = component ?? app.view
+        app.window.contentView?.layoutSubtreeIfNeeded()
         app.window.displayIfNeeded()
-        let area = app.view.bounds
-        guard let rep = app.view.bitmapImageRepForCachingDisplay(in: area) else {
+        let area = root.bounds
+        guard let rep = root.bitmapImageRepForCachingDisplay(in: area) else {
             check(false, "Create " + name)
             return
         }
-        // Glass clears its backdrop during offscreen caching. Render each
-        // top-level view independently, using its actual frame in the window.
+        // Component snapshots check content and layout. The debug window
+        // captures exercise actual glass compositing through WindowServer.
         guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
-        app.view.effectiveAppearance.performAsCurrentDrawingAppearance {
+        root.effectiveAppearance.performAsCurrentDrawingAppearance {
             NSColor.page.setFill()
             area.fill()
-            for view in app.view.subviews where !view.isHidden && !view.bounds.isEmpty {
+            for view in root.subviews where !view.isHidden && !view.bounds.isEmpty {
                 guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 var target = view.frame
@@ -155,11 +163,50 @@ final class Verification {
             let embed = editor.blockView(at: start) as? EmbedWidget
         {
             check(embed.preview?.content is NSImageView, "Render SVG in the note")
+            embed.hovered = true
+            embed.layoutSubtreeIfNeeded()
+            let surface = embed.subviews.compactMap { $0 as? Glass }.first
+            check(
+                surface?.content.subviews.compactMap { $0 as? NSButton }.count == 3 && surface?.tintColor == nil
+                    && surface?.content.stroke == nil && surface?.content.fill == nil,
+                "Present attachment actions on a single untinted glass surface")
+            embed.hovered = false
+            check(surface?.superview == nil, "Remove attachment controls when the pointer leaves")
         } else {
             check(false, "Image widget")
         }
         snapshot("live")
         checkHeader(in: app)
+        let scroll = editor.scroll
+        check(
+            scroll.contentInsets.top > 0 && abs(scroll.contentView.bounds.minY + scroll.contentInsets.top) < 1,
+            "Open the first line below the native toolbar")
+        let clip = scroll.contentView
+        let top = clip.bounds.origin
+        let bottom = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: editor.text.frame.height)).origin
+        clip.scroll(to: bottom)
+        if let block = editor.model.blocks.first(where: { $0.kind == "embed" }) {
+            editor.blockView(at: block.start)?.onHeightChange?()
+        }
+        check(
+            scroll.contentInsets.bottom > 0 && bottom.y > top.y && abs(clip.bounds.minY - bottom.y) < 1
+                && app.view.split?.document.bottomAlignedAccessoryViewControllers.first?.view === app.view.status,
+            "Keep the last line above the system status area when an embed redraws")
+        clip.scroll(to: top)
+        scroll.reflectScrolledClipView(clip)
+        let header = app.view.header
+        let actions = header.actions.menu
+        actions.delegate?.menuNeedsUpdate?(actions)
+        actions.update()
+        check(
+            header.actions.isEnabled && actions.item(withTitle: "Rename")?.isEnabled == true
+                && actions.item(withTitle: "Copy File Link") != nil,
+            "Build file actions for the current document in the native toolbar menu")
+        check(
+            performCommand("View", "Toggle Formatting Bar") && header.formatting.isHidden
+                && !header.modeItem.isHidden && performCommand("View", "Toggle Formatting Bar")
+                && !header.formatting.isHidden,
+            "Toggle the formatting strip independently of Live and Raw")
         let inset = editor.text.textContainerInset.width
         app.view.toolbar.widthButton.performClick(nil)
         app.view.layoutSubtreeIfNeeded()
@@ -192,8 +239,9 @@ final class Verification {
         check(performCommand("View", "Toggle Live/Raw"), "Route a menu command through the window responder chain")
         check(!editor.live && editor.text.string == initial, "Raw Markdown round trip")
         snapshot("raw")
-        app.view.mode.live.performClick(nil)
-        check(editor.live && app.view.mode.selectedSegment == 0, "Switch back to Live with the glass control")
+        app.view.mode.selectedSegment = 0
+        check(app.view.mode.sendAction(app.view.mode.action, to: app.view.mode.target), "Send the native mode action")
+        check(editor.live && app.view.mode.selectedSegment == 0, "Switch back to Live with the segmented control")
         let start = initial.ns.range(of: "A glass prism").location
         guard start != NSNotFound else {
             check(false, "Missing paragraph")
@@ -337,6 +385,10 @@ final class Verification {
                 let coverage = self.captureModel(canvas, name: "prism")
                 self.check(canvas.frames > 0, "Submit Metal model frame")
                 self.check(coverage > 0.02 && coverage < 0.9, "Read shaded OBJ geometry from the Metal drawable")
+                let buttons = canvas.superview?.subviews.compactMap { $0 as? NSButton } ?? []
+                self.check(
+                    buttons.count == 2 && buttons.allSatisfy { $0.isBordered && $0.bezelStyle == .glass },
+                    "Use native glass controls for Home and Fit")
                 self.snapshot("orientation")
                 let start = canvas.camera
                 let anchor = NSPoint(x: canvas.bounds.midX + 52, y: canvas.bounds.midY)
@@ -385,8 +437,9 @@ final class Verification {
                 }
                 canvas.home()
                 self.check(
-                    self.app.view.mode.live.title == "Live" && self.app.view.mode.raw.title == "Raw"
-                        && !self.app.view.mode.isHidden, "Use Live and Raw in the model viewer")
+                    self.app.view.mode.label(forSegment: 0) == "Live"
+                        && self.app.view.mode.label(forSegment: 1) == "Raw"
+                        && self.app.view.header.modeItem.isVisible, "Use Live and Raw in the model viewer")
             } else {
                 self.check(false, "Load Metal model")
             }
@@ -488,7 +541,7 @@ final class Verification {
         app.searchVault("#optics")
         after(0.45) {
             self.check(self.app.nav.resultCount == 3, "Filter the sidebar by a front matter tag")
-            self.snapshot("tag-search")
+            self.snapshot("tag-search", of: self.app.nav)
             self.app.searchVault("property:status=In progress")
             self.after(0.45) {
                 self.check(
@@ -638,6 +691,15 @@ final class Verification {
                 self.check(
                     abs(actual - second) < 0.05 && item?.forwardPlaybackEndTime.seconds == end,
                     "Seek and trim \(name)")
+                if kind == .audio {
+                    self.check(
+                        player?.subviews.compactMap { $0 as? Glass }.count == 1,
+                        "Group playback controls on a single glass surface")
+                } else {
+                    self.check(
+                        player?.subviews.contains { ($0 as? NSButton)?.bezelStyle == .glass } == true,
+                        "Use a glass button for the video timestamp link")
+                }
                 if name == "clip.m4a" { self.snapshot("audio") }
             default: break
             }
@@ -937,7 +999,7 @@ final class Verification {
         app.open(file)
         after(0.35) {
             self.check(
-                self.app.file == nil && self.app.preview?.kind == .image && !self.app.view.mode.isHidden,
+                self.app.file == nil && self.app.preview?.kind == .image && self.app.view.header.modeItem.isVisible,
                 "Offer Live and Raw on an SVG")
             self.app.didLoad = {
                 self.app.didLoad = nil
@@ -1073,18 +1135,32 @@ final class Verification {
     }
     private func checkHeader(in workspace: Workspace) {
         let view = workspace.view
-        view.layoutSubtreeIfNeeded()
+        workspace.window.contentView?.layoutSubtreeIfNeeded()
+        let sidebar = workspace.nav
+        let sidebarRect = sidebar.convert(sidebar.bounds, to: nil)
+        check(
+            workspace.window.contentViewController === view.split && view.split?.files.behavior == .sidebar
+                && view.split?.document.automaticallyAdjustsSafeAreaInsets == true
+                && view.split?.background.contentView === view && sidebar.search.window === workspace.window
+                && sidebarRect.maxX <= view.convert(view.bounds, to: nil).minX + 1,
+            "Let AppKit extend document edges under the system sidebar while keeping the editor clear")
         let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
         check(
             buttons.allSatisfy { type in
                 guard let button = workspace.window.standardWindowButton(type) else { return false }
-                return !view.bounds.intersects(view.convert(button.bounds, from: button))
-            }, "Reserve native title bar space above the sidebar")
+                return !sidebarRect.intersects(button.convert(button.bounds, to: nil))
+            }, "Keep the sidebar content below all three window buttons")
+        let formatting = view.toolbar.convert(view.toolbar.bounds, to: nil)
+        let mode = view.mode.convert(view.mode.bounds, to: nil)
         check(
-            !view.toolbar.isHidden && view.toolbar.frame.midY == view.mode.frame.midY
-                && view.toolbar.frame.maxX <= view.mode.frame.minX && view.toolbar.frame.minX >= view.forward.frame.maxX
-                && view.mode.glass.style == .clear && view.mode.live.title == "Live" && view.mode.raw.title == "Raw",
-            "Keep formatting and the glass Live/Raw control on one row")
+            workspace.window.toolbar === view.header.bar && view.header.formatting.isVisible
+                && !view.header.formatting.isBordered && view.header.modeItem.isVisible && view.mode.isEnabled
+                && view.header.actions.isVisible && view.star.isVisible && view.star.isEnabled
+                && view.back.isVisible && view.forward.isVisible && abs(formatting.midY - mode.midY) <= 2
+                && formatting.maxX <= mode.minX
+                && view.mode.trackingMode == .selectOne && view.mode.label(forSegment: 0) == "Live"
+                && view.mode.label(forSegment: 1) == "Raw",
+            "Keep formatting and the system Live/Raw control on one native toolbar row")
     }
     private func testTabs() {
         let old = editor.source
