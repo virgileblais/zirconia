@@ -4,6 +4,17 @@ extension Verification {
     func testSourceSelection() {
         let editor = app.editor
         let text = editor.text
+        let toolbar = app.view.toolbar
+        check(
+            toolbar.submenu(.text)?.items.map(\.title) == ["Paragraph"] + (1...6).map { "Heading \($0)" }
+                && toolbar.submenu(.list)?.items.map(\.title) == ["Bullet List", "Numbered List", "Checkbox List"],
+            "Separate text styles from a single list menu")
+        for (tool, expected) in [(FormattingTool.quote, "> x"), (.superscript, "^x^"), (.subscriptText, "~x~")] {
+            editor.load("x", path: "Formatting.md", live: true)
+            editor.focus(NSRange(location: 0, length: 1))
+            toolbar.buttons[tool]?.performClick(nil)
+            check(editor.source == expected, "Apply \(tool.title) from the main toolbar")
+        }
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let sample = "### Heading\n\nBefore **bold** and ==green:one\ntwo==.\n\n- Parent\n\t- Nested\n"

@@ -7,7 +7,21 @@ import Foundation
             exit(1)
         }
     }
+    private static func testFormattingLayout() {
+        let standard = FormattingTool.standard
+        let wide = FormattingLayout(tools: standard)
+        precondition(wide.slots.map(\.tool) == standard)
+        precondition(wide.overflow == [.callout, .codeBlock, .divider])
+        for available in 48...1000 {
+            let layout = FormattingLayout(tools: standard, available: CGFloat(available))
+            let all = layout.slots.map(\.tool) + layout.overflow
+            precondition(layout.width <= CGFloat(available))
+            precondition(Set(all) == Set(FormattingTool.allCases) && all.count == FormattingTool.allCases.count)
+            precondition(layout.slots.allSatisfy { $0.frame.maxX <= layout.more.minX })
+        }
+    }
     private static func run() throws {
+        testFormattingLayout()
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("ZirconiaCheck-\(UUID().uuidString)")
         let folder = path.appendingPathComponent("Workspace")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
