@@ -40,6 +40,17 @@ extension Verification {
             finish()
             return
         }
+        app.didLoad = {
+            self.app.didLoad = nil
+            self.app.editor.focus(input.ns.range(of: "Spectrometer"), edit: false)
+            self.reviewFolderReplacement(input, dir: dir, paths: paths, done)
+        }
+        app.open("Lab/\(paths[0])")
+    }
+
+    private func reviewFolderReplacement(_ input: String, dir: URL, paths: [String], _ done: @escaping () -> Void) {
+        let revised = input.replacingOccurrences(of: "sample-", with: "specimen-")
+        let selection = app.editor.sourceSelection
         func read(_ index: Int) -> String? {
             try? String(contentsOf: dir.appendingPathComponent(paths[index]), encoding: .utf8)
         }
@@ -80,16 +91,23 @@ extension Verification {
                     self.check(sheet.selected == [0], "Exclude a file using its checkbox")
                     sheet.apply.performClick(nil)
                     self.eventually(
-                        "Apply only the checked file and offer undo",
+                        "Refresh the checked file in the open editor and offer undo",
                         !sheet.writing && sheet.apply.title == "Undo Changes" && sheet.apply.isEnabled
+                            && self.app.loaded && self.app.editor.source == revised
                     ) {
                         self.check(
-                            read(0) == input.replacingOccurrences(of: "sample-", with: "specimen-")
-                                && read(1) == input && read(2) == input,
+                            read(0) == revised && read(1) == input && read(2) == input,
                             "Respect file globs, captures and unchecked files")
+                        self.check(
+                            self.app.editor.sourceSelection == selection
+                                && self.app.window.attachedSheet === sheet.window
+                                && !self.app.edited && self.app.current == "Lab/Calibration.md",
+                            "Preserve the open sheet, selection and file name while refreshing the note")
                         sheet.apply.performClick(nil)
                         self.eventually(
-                            "Finish undo before allowing another preview", !sheet.writing && sheet.preview.isEnabled
+                            "Show the undone text in the open editor",
+                            !sheet.writing && sheet.preview.isEnabled && self.app.loaded
+                                && self.app.editor.source == input
                         ) {
                             self.check(
                                 paths.indices.allSatisfy { read($0) == input } && self.app.pendingFileOperations == 0,
