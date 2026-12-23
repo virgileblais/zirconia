@@ -4,7 +4,7 @@ import AppKit
 /// editors share the same control (and the same keyboard shortcut).
 final class ModePicker: Panel {
     let glass = Glass(radius: 18)
-    private let lens = Panel(fill: .adaptive(0xffffff, 0x575d64), radius: 15, stroke: .hairline)
+    private let lens = Crystal(fill: nil, radius: 15)
     let live = ActionButton(title: "Live", tip: "Live (⇧⌘E)", size: 12)
     let raw = ActionButton(title: "Raw", tip: "Raw (⇧⌘E)", size: 12)
     var onChange: ((Bool) -> Void)?
@@ -14,6 +14,7 @@ final class ModePicker: Panel {
     override init(frame: NSRect) {
         super.init(frame: frame)
         glass.style = .clear
+        glass.addRim()
         glass.content.radius = 18
         glass.content.fill = NSColor.mutedInk.withAlphaComponent(0.10)
         glass.content.stroke = NSColor.labelColor.withAlphaComponent(0.06)
@@ -66,6 +67,7 @@ final class FormattingBar: Panel {
     override init(frame: NSRect) {
         super.init(frame: frame)
         addSubview(glass)
+        glass.addRim()
         func item(_ b: NSView, _ width: CGFloat = 32) {
             buttons.append((b, width))
             glass.content.addSubview(b)
@@ -232,7 +234,7 @@ final class WorkspaceView: Panel {
     let toolbar = FormattingBar()
     let find = FindBar()
     let page = Panel(fill: .page)
-    private let sidebarGlass = Glass(radius: 23, tint: NSColor.zircon.withAlphaComponent(0.027))
+    private let sidebarGlass = Glass(radius: 23, tint: NSColor.white.withAlphaComponent(0.035))
     private let resizeBar = SidebarGrip()
     let back = ActionButton("chevron.left", tip: "Go back (⌘[)", size: 14, weight: .medium, color: .mutedInk)
     let forward = ActionButton("chevron.right", tip: "Go forward (⌘])", size: 14, weight: .medium, color: .mutedInk)
@@ -262,6 +264,7 @@ final class WorkspaceView: Panel {
         super.init(frame: frame)
         fill = .page
         editor.pin(to: page)
+        sidebarGlass.addRim()
         sidebar.pin(to: sidebarGlass.content)
         toolbar.editor = editor
         find.editor = editor

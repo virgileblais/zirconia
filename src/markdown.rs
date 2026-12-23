@@ -268,10 +268,10 @@ fn callout(raw: &str) -> Option<Block> {
     let (default_icon, default_color) = match name.to_ascii_lowercase().as_str() {
         "warning" | "caution" => ("exclamationmark.triangle.fill", "orange"),
         "danger" | "error" => ("exclamationmark.octagon.fill", "red"),
-        "tip" | "idea" => ("lightbulb.fill", "purple"),
+        "tip" | "idea" => ("lightbulb.fill", "crystal"),
         "success" | "done" => ("checkmark.circle.fill", "green"),
         "question" => ("questionmark.circle.fill", "pink"),
-        _ => ("info.circle.fill", "blue"),
+        _ => ("info.circle.fill", "crystal"),
     };
     let attr = |i, default: &str| {
         header

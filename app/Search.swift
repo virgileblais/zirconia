@@ -5,11 +5,11 @@ struct FileIcon: Codable, Equatable {
     let color: String
     static func fallback(_ entry: Entry) -> FileIcon {
         let kind = FileKind(entry.path)
-        if entry.directory { return FileIcon(symbol: "folder", color: "blue") }
+        if entry.directory { return FileIcon(symbol: "folder", color: "crystal") }
         let color: String
         switch kind {
         case .image: color = "teal"
-        case .video, .audio: color = "purple"
+        case .video, .audio: color = "crystal"
         case .model: color = "blue"
         case .pdf: color = "red"
         default: color = "gray"
@@ -31,7 +31,7 @@ final class FileBadge: Panel {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     func apply(_ spec: FileIcon, size: CGFloat = 14, selected: Bool = false) {
         pictogram.image = symbol(spec.symbol, size, weight: .regular)
-        pictogram.contentTintColor = selected ? .zircon : .named(spec.color)
+        pictogram.contentTintColor = .named(spec.color)
         emoji.stringValue = pictogram.image == nil ? String(spec.symbol.prefix(1)) : ""
         emoji.font = .systemFont(ofSize: size + 1)
     }
@@ -79,8 +79,7 @@ final class FileRow: NSTableCellView {
 final class SelectionRow: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
         guard isSelected else { return }
-        NSColor.zircon.withAlphaComponent(darkMode ? 0.22 : 0.125).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 8, yRadius: 8).fill()
+        Crystal.paint(bounds.insetBy(dx: 2, dy: 1), radius: 9, dark: darkMode)
     }
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 }

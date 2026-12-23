@@ -1046,7 +1046,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             let input = prompt(
                 "Insert a callout", message: "Use an SF Symbol or emoji and a color name or hex value.",
                 fields: [
-                    PromptField("Title", "Note"), PromptField("Icon", "lightbulb.fill"), PromptField("Color", "purple"),
+                    PromptField("Title", "Note"), PromptField("Icon", "lightbulb.fill"),
+                    PromptField("Color", "crystal"),
                     PromptField("Message", chosen.isEmpty ? "A thought to remember." : chosen),
                 ], accept: "Insert")
         else { return }
