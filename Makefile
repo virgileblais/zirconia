@@ -1,6 +1,7 @@
 SHELL := /bin/bash
 APP_NAME := Zirconia
 VERSION := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' app/Info.plist)
+ICON_FILE := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' app/Info.plist)
 TARGET := $(shell uname -m)-apple-macosx26.0
 SDK := $(shell xcrun --sdk macosx --show-sdk-path)
 CONFIG ?= release
@@ -41,7 +42,7 @@ $(EXE): $(LIB) $(SWIFT) app/Info.plist app/Bridge.h Makefile build/Zirconia.icns
 	cp app/Info.plist "$(APP)/Contents/"
 	rsync -a --delete --delete-excluded --exclude=.DS_Store Resources/ "$(APP)/Contents/Resources/"
 	gzip -dc Vendor/Mermaid/mermaid.min.js.gz > "$(APP)/Contents/Resources/mermaid.min.js"
-	cp build/Zirconia.icns "$(APP)/Contents/Resources/"
+	cp build/Zirconia.icns "$(APP)/Contents/Resources/$(ICON_FILE)"
 	swiftc $(SWIFT_FLAGS) $(SWIFT) $(LIB) $(LINK_FLAGS) -o "$@"
 	codesign --force --sign - "$(APP)"
 

@@ -11,7 +11,7 @@ final class WelcomeView: Panel {
     init(openFolder: @escaping () -> Void, openFile: @escaping () -> Void) {
         super.init(frame: .zero)
         fill = .page
-        logo.image = Bundle.main.url(forResource: "Zirconia", withExtension: "icns").flatMap { NSImage(contentsOf: $0) }
+        logo.image = .zirconiaLogo
         logo.imageScaling = .scaleProportionallyDown
         title.alignment = .center
         detail.alignment = .center

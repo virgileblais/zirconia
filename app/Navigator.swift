@@ -134,9 +134,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        brand.image =
-            Bundle.main.url(forResource: "Zirconia", withExtension: "icns").flatMap { NSImage(contentsOf: $0) }
-            ?? NSApp.applicationIconImage
+        brand.image = .zirconiaLogo
         brand.imageScaling = .scaleProportionallyDown
         folder.alignment = .left
         collapse.run = { [weak self] in self?.collapseAll() }

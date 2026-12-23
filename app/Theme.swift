@@ -1,5 +1,16 @@
 import AppKit
 
+extension NSImage {
+    // The running Dock tile and in-app logo use the same multiresolution
+    // resource as Finder, including after upgrading from an older bundle.
+    static let zirconiaLogo: NSImage? = {
+        guard let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
+            let url = Bundle.main.url(forResource: name, withExtension: nil)
+        else { return nil }
+        return NSImage(contentsOf: url)
+    }()
+}
+
 extension NSColor {
     static func hex(_ rgb: Int, alpha: CGFloat = 1) -> NSColor {
         NSColor(

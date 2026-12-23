@@ -63,6 +63,9 @@ final class Verification {
             self.finish()
         }
         trace("Starting native checks…")
+        check(
+            NSImage.zirconiaLogo?.isValid == true && NSApp.applicationIconImage.isValid,
+            "Load the current bundled logo for the Dock and workspace")
         testSourceSelection()
         app.didLoad = { [weak self] in
             guard let self else { return }
