@@ -1217,11 +1217,13 @@ final class Verification {
                 && max(page.maxY, sidebarRect.maxY) <= workspace.window.contentLayoutRect.maxY + 1,
             "Keep editor and sidebar carets inside the content area with or without tabs")
         check(
-            workspace.window.contentViewController === view.split && view.split?.files.behavior == .sidebar
-                && view.split?.document.automaticallyAdjustsSafeAreaInsets == true
-                && view.split?.background.contentView === view && sidebar.search.window === workspace.window
-                && sidebarRect.maxX <= view.convert(view.bounds, to: nil).minX + 1,
-            "Let AppKit extend document edges under the system sidebar while keeping the editor clear")
+            workspace.window.contentViewController === view.split && view.split?.files.behavior != .sidebar
+                && sidebar.superview === view.split?.sidebarGlass.content
+                && view.split?.sidebarGlass.style == .regular && view.split?.sidebarGlass.tintColor == nil
+                && view.split?.sidebarGlass.cornerRadius == 22 && sidebar.search.window === workspace.window
+                && sidebarRect.minX >= WorkspaceSplit.gutter - 1 && sidebarRect.minY >= WorkspaceSplit.gutter - 1
+                && sidebarRect.maxX + WorkspaceSplit.gutter <= view.convert(view.bounds, to: nil).minX + 1,
+            "Inset one untinted native glass sidebar clear of the editor and window edges")
         let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
         check(
             buttons.allSatisfy { type in

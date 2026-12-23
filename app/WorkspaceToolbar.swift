@@ -20,6 +20,8 @@ final class ToolbarCommand: NSToolbarItem {
 /// formatting strip already has a glass surface and supplies its own view.
 final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
     let bar = NSToolbar(identifier: "Zirconia.Document")
+    weak var trackedSplit: NSSplitView?
+    private let boundary = NSToolbarItem.Identifier("Zirconia.ColumnBoundary")
     let back = ToolbarCommand("Back", symbol: "chevron.left", label: "Go back", navigation: true)
     let forward = ToolbarCommand("Forward", symbol: "chevron.right", label: "Go forward", navigation: true)
     let sidebar = ToolbarCommand("Sidebar", symbol: "sidebar.left", label: "Toggle Sidebar", navigation: true)
@@ -87,7 +89,7 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [
-            brand.itemIdentifier, sidebar.itemIdentifier, .sidebarTrackingSeparator,
+            brand.itemIdentifier, sidebar.itemIdentifier, boundary,
             back.itemIdentifier, forward.itemIdentifier, location.itemIdentifier,
             .flexibleSpace, formatting.itemIdentifier, .flexibleSpace, modeItem.itemIdentifier,
         ]
@@ -99,7 +101,18 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
         _ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
-        [brand, sidebar, back, forward, location, formatting, modeItem].first { $0.itemIdentifier == id }
+        if id == boundary, let trackedSplit {
+            return NSTrackingSeparatorToolbarItem(identifier: id, splitView: trackedSplit, dividerIndex: 0)
+        }
+        return [brand, sidebar, back, forward, location, formatting, modeItem].first { $0.itemIdentifier == id }
+    }
+
+    func stopTracking() {
+        // The tracking item retains the split view, which contains this header's owner.
+        if let index = bar.items.firstIndex(where: { $0.itemIdentifier == boundary }) {
+            bar.removeItem(at: index)
+        }
+        trackedSplit = nil
     }
 
     func showParents(of file: String) {

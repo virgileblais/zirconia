@@ -728,6 +728,7 @@ final class Workspace: NSObject, NSWindowDelegate {
 
     func shutdown() {
         iconPopover?.close()
+        view.header.stopTracking()
         resetHeading()
         readGeneration += 1
         pendingRead?.cancel()
