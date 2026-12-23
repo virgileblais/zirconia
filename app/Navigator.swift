@@ -6,7 +6,12 @@ private final class TreeNode: NSObject {
     var lookup = [String: TreeNode]()
     var loading = false
     var invalidated = false
-    init(_ entry: Entry) { self.entry = entry }
+    var order: FileOrder?
+    var time: Int64
+    init(_ entry: Entry) {
+        self.entry = entry
+        time = entry.time ?? 0
+    }
 }
 
 private final class FileOutline: NSOutlineView {
@@ -47,6 +52,9 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private let favoritesTitle = label("Favorites", 12, .semibold, .mutedInk)
     private let favoritesView = Panel()
     private let filesTitle = label("Files", 12, .semibold, .mutedInk)
+    let sort = ActionButton("arrow.up.arrow.down", tip: "Sort files", size: 12, color: .mutedInk)
+    private(set) var order = FileOrder()
+    var onSort: ((FileOrder) -> Void)?
     let newFolder = ActionButton("folder.badge.plus", tip: "New folder (⌘⇧N)", size: 13, color: .mutedInk)
     private let collapse = ActionButton(
         "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left", tip: "Collapse all folders", size: 12,
@@ -103,6 +111,11 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     }
     var resultCount: Int { results.matches.count }
     var displayedFileCount: Int { tree.numberOfRows }
+    func row(for path: String) -> Int? {
+        guard let node = find(path) else { return nil }
+        let row = tree.row(forItem: node)
+        return row < 0 ? nil : row
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -112,6 +125,9 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         brand.imageScaling = .scaleProportionallyDown
         folder.alignment = .left
         collapse.run = { [weak self] in self?.collapseAll() }
+        sort.run = { [weak self] in
+            if let self { self.sortMenu().show(below: self.sort) }
+        }
         search.isBezeled = false
         search.isBordered = false
         search.drawsBackground = false
@@ -173,7 +189,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         add(
             brand, folder, newNote, searchWell, magnifier, search, clear, favoritesTitle,
             favoritesView, filesTitle,
-            collapse, newFolder, scroll, empty, results, line, open, status, settings)
+            sort, collapse, newFolder, scroll, empty, results, line, open, status, settings)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -199,7 +215,9 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         for (i, row) in favoritesView.subviews.enumerated() { row.place(0, CGFloat(i) * 30, w - 22, 29) }
         let top: CGFloat = pinned ? 143 + pinnedHeight : 101
         filesTitle.stringValue = active ? "Search results" : "Files"
-        filesTitle.place(21, top, w - 94, 18)
+        filesTitle.place(21, top, w - (active ? 42 : 122), 18)
+        sort.place(w - 97, top - 5, 26, 26)
+        sort.isHidden = active
         newFolder.place(w - 68, top - 5, 26, 26)
         collapse.place(w - 39, top - 5, 26, 26)
         collapse.isHidden = active
@@ -238,8 +256,32 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         needsLayout = true
     }
 
-    func use(_ vault: Vault, expanded: [String]) {
+    func sortMenu() -> NSMenu {
+        let menu = NSMenu()
+        for key in FileOrder.Key.allCases {
+            menu.entry(key.title, checked: key == order.key) { [weak self] in
+                self?.setOrder(FileOrder(key: key, descending: key.isDate))
+            }
+        }
+        menu.separator()
+        for descending in [false, true] {
+            let name =
+                order.key.isDate ? (descending ? "Newest First" : "Oldest First") : (descending ? "Z to A" : "A to Z")
+            menu.entry(name, checked: order.descending == descending) { [weak self] in
+                if let self { self.setOrder(FileOrder(key: self.order.key, descending: descending)) }
+            }
+        }
+        return menu
+    }
+    func setOrder(_ next: FileOrder) {
+        guard order != next else { return }
+        order = next
+        onSort?(next)
+        refreshRoot()
+    }
+    func use(_ vault: Vault, expanded: [String], order: FileOrder) {
         cancelRename()
+        self.order = order
         self.vault = vault
         results.discard()
         folder.stringValue = vault.root.lastPathComponent
@@ -282,22 +324,72 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         // Don't enumerate a 100k-file folder or rebuild the outline on every edit.
         guard let vault else { return }
         let loadedRoot = root
+        let sort = order
         queue.async { [weak self, weak loadedRoot] in
-            let existence = paths.map { ($0, FileManager.default.fileExists(atPath: vault.url($0).path)) }
+            let existence = paths.map { path -> (String, Bool, Int64) in
+                var info = stat()
+                let exists = lstat(vault.url(path).path, &info) == 0
+                let date = sort.key == .created ? info.st_birthtimespec : info.st_mtimespec
+                return (path, exists, Int64(date.tv_sec) &* 1_000_000_000 &+ Int64(date.tv_nsec))
+            }
             DispatchQueue.main.async {
                 guard let self, self.root === loadedRoot else { return }
                 var parents = Set<String>()
-                for (path, exists) in existence {
+                for (path, exists, date) in existence {
                     let parent = path.parentPath
                     guard !parents.contains(parent), let node = self.find(parent), node.children != nil else {
                         continue
                     }
-                    if (node.lookup[path] != nil) != exists { parents.insert(parent) }
+                    if (node.lookup[path] != nil) != exists {
+                        parents.insert(parent)
+                    } else if sort.key.isDate, self.order == sort, let child = node.lookup[path], child.time != date {
+                        if self.isRenaming || paths.count > 64 || node.loading {
+                            parents.insert(parent)
+                        } else {
+                            self.updateTime(date, of: child, in: node)
+                        }
+                    }
                 }
                 for path in parents {
                     if let node = self.find(path) { self.request(node) }
                 }
             }
+        }
+    }
+    // Move one row on a date change. No directory walk, no read of sibling
+    // timestamps, and no rebuild of the outline while the user is typing.
+    private func updateTime(_ time: Int64, of item: TreeNode, in parent: TreeNode) {
+        guard parent.order == order, let children = parent.children else { return }
+        func before(_ a: TreeNode, _ b: TreeNode) -> Bool {
+            if a === b { return false }
+            if a.entry.directory != b.entry.directory { return a.entry.directory }
+            let less =
+                a.time == b.time ? a.entry.path.utf8.lexicographicallyPrecedes(b.entry.path.utf8) : a.time < b.time
+            return order.descending ? !less : less
+        }
+        func insertionPoint(skipping old: Int? = nil) -> Int {
+            var left = 0
+            var right = children.count - (old == nil ? 0 : 1)
+            while left < right {
+                let middle = (left + right) / 2
+                let index = middle >= (old ?? children.count) ? middle + 1 : middle
+                if before(children[index], item) { left = middle + 1 } else { right = middle }
+            }
+            return left
+        }
+        let old = insertionPoint()
+        guard old < children.count, children[old] === item else {
+            request(parent)
+            return
+        }
+        item.time = time
+        let position = insertionPoint(skipping: old)
+        guard position != old else { return }
+        parent.children?.remove(at: old)
+        parent.children?.insert(item, at: position)
+        if parent === root || tree.isItemExpanded(parent) {
+            let outlineParent = parent === root ? nil : parent
+            tree.moveItem(at: old, inParent: outlineParent, to: position, inParent: outlineParent)
         }
     }
     private func find(_ path: String) -> TreeNode? {
@@ -322,15 +414,18 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         }
         node.loading = true
         let path = node.entry.path
-        let old = node.lookup
+        let sort = order
+        let old = node.order == order ? node.lookup : [:]
         queue.async { [weak self, weak node] in
             let loaded = Result { () throws -> ([TreeNode], [String: TreeNode], [TreeNode]) in
-                let entries = try vault.entries(in: path)
+                let entries = try vault.entries(in: path, order: sort)
                 var index = [String: TreeNode](minimumCapacity: entries.count)
                 var folders = [TreeNode]()
                 let items = entries.map { entry in
                     let found = old[entry.path]
-                    let child = (found?.entry.directory == entry.directory ? found : nil) ?? TreeNode(entry)
+                    let child =
+                        (found?.entry.directory == entry.directory && found?.entry.time == entry.time ? found : nil)
+                        ?? TreeNode(entry)
                     index[entry.path] = child
                     if entry.directory { folders.append(child) }
                     return child
@@ -340,6 +435,11 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
             DispatchQueue.main.async {
                 guard let self, let node, self.vault === vault else { return }
                 node.loading = false
+                if self.order != sort {
+                    node.invalidated = false
+                    self.request(node)
+                    return
+                }
                 if self.nameField != nil {
                     self.deferredReloads.insert(path)
                     return
@@ -347,6 +447,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                 switch loaded {
                 case .success((let items, let index, let folders)):
                     let timing = PerformanceTrace()
+                    node.order = sort
                     node.lookup = index
                     node.children = items
                     if node === self.root {

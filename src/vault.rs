@@ -2,7 +2,7 @@
 //! placed inside the folder being indexed. Read connections don't wait for scans.
 use crate::markdown;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -55,6 +55,25 @@ pub struct Entry {
     pub directory: bool,
     pub snippet: String,
     pub target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SortKey {
+    #[default]
+    Name,
+    Type,
+    Modified,
+    Created,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct TreeOrder {
+    pub key: SortKey,
+    pub descending: bool,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
@@ -384,6 +403,10 @@ impl Vault {
     }
 
     pub fn list(&self, path: &str) -> Result<Vec<Entry>> {
+        self.list_sorted(path, TreeOrder::default())
+    }
+
+    pub fn list_sorted(&self, path: &str, order: TreeOrder) -> Result<Vec<Entry>> {
         let mut entries = Vec::new();
         for item in fs::read_dir(self.absolute(path)?)? {
             let Ok(item) = item else {
@@ -409,10 +432,49 @@ impl Vault {
             entries.push(Entry {
                 path: rel,
                 directory: t.is_dir(),
+                // Name/type listings use directory entries alone. Never open
+                // file data (including provider placeholders) for sorting.
+                time: match order.key {
+                    SortKey::Modified => item.metadata().ok().map(|m| stamp(&m).changed),
+                    SortKey::Created => item
+                        .metadata()
+                        .and_then(|m| m.created())
+                        .ok()
+                        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                        .map(|d| d.as_nanos() as i64),
+                    _ => None,
+                },
                 ..Default::default()
             });
         }
-        entries.sort_by_cached_key(|item| (!item.directory, item.path.to_lowercase()));
+        match order.key {
+            SortKey::Name => {
+                entries.sort_by_cached_key(|item| (!item.directory, item.path.to_lowercase()))
+            }
+            SortKey::Type => entries.sort_by_cached_key(|item| {
+                let extension = if item.directory {
+                    String::new()
+                } else {
+                    Path::new(&item.path)
+                        .extension()
+                        .and_then(|v| v.to_str())
+                        .unwrap_or("")
+                        .to_lowercase()
+                };
+                (!item.directory, extension, item.path.to_lowercase())
+            }),
+            SortKey::Modified | SortKey::Created => entries.sort_by(|a, b| {
+                b.directory
+                    .cmp(&a.directory)
+                    .then_with(|| a.time.cmp(&b.time))
+                    .then_with(|| a.path.cmp(&b.path))
+            }),
+        }
+        if order.descending {
+            let folders = entries.partition_point(|item| item.directory);
+            entries[..folders].reverse();
+            entries[folders..].reverse();
+        }
         Ok(entries)
     }
 
@@ -934,6 +996,38 @@ impl Vault {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+    #[test]
+    fn sort_tree_without_reading_files() -> Result<()> {
+        let t = tempdir()?;
+        let folder = t.path().join("Files");
+        fs::create_dir_all(folder.join("Second"))?;
+        fs::create_dir(folder.join("First"))?;
+        for (i, name) in ["A.txt", "Z.md", "B.MD"].iter().enumerate() {
+            fs::File::create(folder.join(name))?
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(i as u64 + 100))?;
+        }
+        let v = Vault::new(&folder, &t.path().join("cache"))?;
+        let order = |key, descending| -> Result<Vec<String>> {
+            Ok(v.list_sorted("", TreeOrder { key, descending })?
+                .into_iter()
+                .map(|e| e.path)
+                .collect())
+        };
+        assert_eq!(
+            order(SortKey::Name, true)?,
+            ["Second", "First", "Z.md", "B.MD", "A.txt"]
+        );
+        assert_eq!(
+            order(SortKey::Type, false)?,
+            ["First", "Second", "B.MD", "Z.md", "A.txt"]
+        );
+        assert_eq!(
+            &order(SortKey::Modified, true)?[2..],
+            ["B.MD", "Z.md", "A.txt"]
+        );
+        assert!(v.list("")?.iter().all(|e| e.time.is_none()));
+        Ok(())
+    }
     #[test]
     fn scan_reuse_query_links_delete() -> Result<()> {
         let t = tempdir()?;

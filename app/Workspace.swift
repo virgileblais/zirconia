@@ -144,6 +144,10 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
         nav.onRename = { [weak self] item, name in self?.rename(item, to: name) }
         nav.onMove = { [weak self] item, path in self?.relocate(item, to: path) ?? false }
+        nav.onSort = { [weak self] order in
+            guard let self else { return }
+            self.prefs.set(try? JSONEncoder().encode(order), forKey: self.key + "fileOrder")
+        }
         nav.onSearchEnd = { [weak self] in if let self { self.window.makeFirstResponder(self.editor.text) } }
         nav.newNote.run = { [weak self] in self?.create() }
         nav.newFolder.run = { [weak self] in self?.create(folder: true) }
@@ -259,7 +263,10 @@ final class Workspace: NSObject, NSWindowDelegate {
             nav.icons = icons ?? [:]
             nav.favorites = prefs.stringArray(forKey: key + "favorites") ?? []
             let expanded = prefs.stringArray(forKey: key + "expanded") ?? []
-            nav.use(next, expanded: expanded)
+            let order = prefs.data(forKey: key + "fileOrder").flatMap {
+                try? JSONDecoder().decode(FileOrder.self, from: $0)
+            }
+            nav.use(next, expanded: expanded, order: order ?? FileOrder())
             nextSession.attach(self)
             let initial = blank ? "" : path ?? source?.current ?? prefs.string(forKey: key + "file") ?? ""
             if !initial.isEmpty && (path != nil || isLocalFile(next.url(initial))) {

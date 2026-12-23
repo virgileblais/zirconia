@@ -94,8 +94,26 @@ struct Entry: Decodable {
     var directory = false
     var snippet = ""
     var target = ""
+    var time: Int64?
     var name: String { (path as NSString).lastPathComponent }
     var title: String { FileKind(path) == .markdown && !directory ? (name as NSString).deletingPathExtension : name }
+}
+
+struct FileOrder: Codable, Equatable {
+    enum Key: String, Codable, CaseIterable {
+        case name, type, modified, created
+        var title: String {
+            switch self {
+            case .name: return "Name"
+            case .type: return "File Type"
+            case .modified: return "Date Modified"
+            case .created: return "Date Created"
+            }
+        }
+        var isDate: Bool { self == .modified || self == .created }
+    }
+    var key: Key = .name
+    var descending = false
 }
 
 struct IndexState: Decodable {
@@ -183,7 +201,10 @@ final class Vault: @unchecked Sendable {
         guard path.hasPrefix(prefix) else { return nil }
         return String(path.dropFirst(prefix.count))
     }
-    func entries(in directory: String) throws -> [Entry] { try core("list", directory, vault: handle) }
+    func entries(in directory: String, order: FileOrder = FileOrder()) throws -> [Entry] {
+        let options = String(decoding: try JSONEncoder().encode(order), as: UTF8.self)
+        return try core("list", directory, options, vault: handle)
+    }
     func status() throws -> IndexState { try core("progress", vault: handle) }
     @discardableResult func scan() throws -> IndexState { try core("scan", vault: handle) }
     func refresh(_ paths: [String]) throws {

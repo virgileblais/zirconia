@@ -89,7 +89,44 @@ extension Verification {
                     nav.dropDestination("Journal", in: "Journal/Ideas") == nil,
                     "Reject moving a folder into a descendant")
                 self.check(nav.drop(destination, in: "") && self.app.current == "Light 💎.md", "Move a file to the root")
-                self.after(0.25) { done() }
+                self.after(0.25) { self.testSorting(done) }
+            }
+        }
+    }
+    private func testSorting(_ done: @escaping () -> Void) {
+        let nav = app.nav
+        let menu = nav.sortMenu()
+        let desired = FileOrder(key: .modified, descending: true)
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Date Modified"))
+        let value = app.prefs.data(forKey: app.key + "fileOrder")
+        check(
+            nav.order == desired && value.flatMap { try? JSONDecoder().decode(FileOrder.self, from: $0) } == desired,
+            "Remember date sorting for this folder")
+        after(0.35) {
+            let path = "Light 💎.md"
+            let other = "Using Zirconia.md"
+            let fm = FileManager.default
+            guard let vault = self.app.vault else {
+                self.finish()
+                return
+            }
+            try? fm.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: 1000)], ofItemAtPath: vault.url(path).path)
+            nav.refreshFolders(for: [path])
+            self.after(0.25) {
+                self.check(
+                    (nav.row(for: path) ?? -1) > (nav.row(for: other) ?? Int.max),
+                    "Reposition an older note without rebuilding the tree")
+                try? fm.setAttributes(
+                    [.modificationDate: Date().addingTimeInterval(300)], ofItemAtPath: vault.url(path).path)
+                nav.refreshFolders(for: [path])
+                self.after(0.25) {
+                    self.check(
+                        (nav.row(for: path) ?? Int.max) < (nav.row(for: other) ?? -1),
+                        "Raise the most recently modified note")
+                    nav.setOrder(FileOrder())
+                    self.after(0.2) { done() }
+                }
             }
         }
     }
