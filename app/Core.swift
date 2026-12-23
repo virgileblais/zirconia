@@ -135,6 +135,7 @@ struct FileOrder: Codable, Equatable {
 
 struct FileCandidates: Decodable {
     let paths: [String]
+    let next: String?
     let deferred, oversized: Int
 }
 

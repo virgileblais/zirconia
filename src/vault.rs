@@ -86,6 +86,7 @@ struct Stamp {
 #[derive(Default, Serialize)]
 pub struct Candidates {
     paths: Vec<String>,
+    next: Option<String>,
     deferred: usize,
     oversized: usize,
 }
@@ -841,14 +842,18 @@ impl Vault {
     /// thread. The editor rereads every candidate under file coordination
     /// before presenting changes. Never use a cached body to overwrite a file.
     pub fn candidates(&self, options: crate::find::Options) -> Result<Candidates> {
-        const MAX_FILES: usize = 1000;
+        const PAGE: usize = 500;
+        let after = options.after_path.clone();
         let filter = crate::find::FolderPattern::new(options)?;
         let c = connect(&self.db)?;
         let mut q = c.prepare(
+            // Seek from the last reviewed path. OFFSET would skip entries
+            // when the preceding page's edits remove matches from the index.
             "SELECT files.path,files.size,files.offline,search.body
-            FROM search JOIN files ON files.id=search.rowid",
+            FROM files CROSS JOIN search ON files.id=search.rowid
+            WHERE files.path > ?1 ORDER BY files.path",
         )?;
-        let mut rows = q.query([])?;
+        let mut rows = q.query([after])?;
         let mut result = Candidates::default();
         while let Some(row) = rows.next()? {
             if self.cancel.load(Ordering::Acquire) {
@@ -875,14 +880,12 @@ impl Vault {
                     continue;
                 }
             }
-            if result.paths.len() == MAX_FILES {
-                return Err(
-                    "Over 1,000 candidate files. Narrow the search or add a file filter.".into(),
-                );
+            if result.paths.len() == PAGE {
+                result.next = result.paths.last().cloned();
+                break;
             }
             result.paths.push(path.to_owned());
         }
-        result.paths.sort_unstable();
         Ok(result)
     }
 
@@ -1094,6 +1097,44 @@ mod tests {
         assert!(v.list("")?.iter().all(|e| e.time.is_none()));
         Ok(())
     }
+    #[test]
+    fn page_past_changed_matches_without_skipping_files() -> Result<()> {
+        let t = tempdir()?;
+        let root = t.path().join("Notes");
+        fs::create_dir(&root)?;
+        for n in 0..1125 {
+            fs::write(root.join(format!("{n:04}.md")), "review")?;
+        }
+        let v = Vault::new(&root, &t.path().join("cache"))?;
+        v.scan()?;
+        let page = |after: &str| {
+            v.candidates(serde_json::from_value(serde_json::json!({
+                "pattern":"review","afterPath":after
+            }))?)
+        };
+        let first = page("")?;
+        assert_eq!(first.paths.len(), 500);
+        assert_eq!(first.next.as_deref(), Some("0499.md"));
+        fs::write(root.join("0001.md"), "edited")?;
+        fs::write(root.join("0499.md"), "edited")?;
+        v.refresh(&["0001.md".into(), "0499.md".into()])?;
+        let second = page(&first.next.unwrap())?;
+        assert_eq!(second.paths.first().unwrap(), "0500.md");
+        let third = page(&second.next.unwrap())?;
+        assert!(third.next.is_none());
+        let all: Vec<_> = first
+            .paths
+            .into_iter()
+            .chain(second.paths)
+            .chain(third.paths)
+            .collect();
+        assert_eq!(
+            all,
+            (0..1125).map(|n| format!("{n:04}.md")).collect::<Vec<_>>()
+        );
+        Ok(())
+    }
+
     #[test]
     fn folder_search_filters_and_checks_index_limits() -> Result<()> {
         let t = tempdir()?;

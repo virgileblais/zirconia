@@ -19,6 +19,7 @@ pub struct Options {
     pattern: String,
     include: String,
     exclude: String,
+    pub(crate) after_path: String,
     mode: Mode,
     case_sensitive: bool,
     whole_word: bool,

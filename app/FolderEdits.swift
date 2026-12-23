@@ -12,23 +12,29 @@ struct FolderQuery: Equatable {
 
     /// Scan and stage on a worker. The index can rule files out. Only a
     /// coordinated read of an actual file can produce a writable preview.
-    func preview(in vault: Vault, progress: Progress) throws -> FolderPreview {
+    func preview(in vault: Vault, after: String = "", progress: Progress) throws -> FolderPreview {
         var options = search.options
         options["include"] = include
         options["exclude"] = exclude
         options["replacement"] = replacement
-        let index = try vault.scan()
+        options["afterPath"] = after
+        let index = after.isEmpty ? try vault.scan() : try vault.status()
         if progress.isCancelled { throw CancellationError() }
         let candidates = try vault.candidates(options)
         progress.totalUnitCount = Int64(candidates.paths.count)
         var result = FolderPreview()
+        result.next = candidates.next
         if index.failed > 0 { result.issues.append("\(index.failed) items could not be indexed.") }
         if candidates.deferred > 0 { result.issues.append("\(candidates.deferred) cloud files are offline.") }
         if candidates.oversized > 0 { result.issues.append("\(candidates.oversized) files exceed 16 MB.") }
         var bytes = 0
+        var last = after
         for path in candidates.paths {
             if progress.isCancelled { throw CancellationError() }
-            defer { progress.completedUnitCount += 1 }
+            defer {
+                last = path
+                progress.completedUnitCount += 1
+            }
             let url = vault.url(path)
             guard vault.relative(url) == path else {
                 result.issues.append("\(path) moved or is outside this folder.")
@@ -45,6 +51,11 @@ struct FolderQuery: Equatable {
                         throw AppError("Mixed line endings or encoding. Edit this file individually.")
                     }
                     let revised = edit.applying(to: original)
+                    if revised.utf8.count > 2 * 1024 * 1024,
+                        try file.decoded.data(revised).count > 16 * 1024 * 1024
+                    {
+                        throw AppError("The new text would exceed 16 MB.")
+                    }
                     let eligible = !revised.utf8.elementsEqual(original.utf8)
                     let input = (try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? original.utf8.count
                     bytes += original.utf8.count + revised.utf8.count + input
@@ -54,8 +65,11 @@ struct FolderQuery: Equatable {
                 result.issues.append("\(path) — \(error.localizedDescription)")
                 continue
             }
-            guard bytes <= 64 * 1024 * 1024 else {
-                throw AppError("This preview exceeds 64 MB. Narrow the search or add a file filter.")
+            if bytes > 64 * 1024 * 1024, !result.files.isEmpty {
+                // Reread the unreviewed file as the first item of the next
+                // page. Never split a document across two write operations.
+                result.next = last
+                break
             }
             if let change { result.files.append(change) }
         }
@@ -75,6 +89,7 @@ struct FolderChange {
 struct FolderPreview {
     var files = [FolderChange]()
     var issues = [String]()
+    var next: String?
 
     /// Return only files actually written. Undo is confined to this list,
     /// and checks the post-edit bytes exactly as the forward edit did.

@@ -105,9 +105,67 @@ extension Verification {
                                 sheet.close.performClick(nil)
                                 self.after(0.4) {
                                     self.check(self.app.window.attachedSheet == nil, "Close the search sheet")
-                                    done()
+                                    self.testFolderPages(done)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func testFolderPages(_ done: @escaping () -> Void) {
+        let folder = "Daily [logs]"
+        let dir = app.fixture.appendingPathComponent(folder)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for i in 0..<503 {
+                let name = String(format: "%03d.md", i)
+                try Data("Sample number \(i)\n".utf8).write(to: dir.appendingPathComponent(name))
+            }
+        } catch {
+            check(false, error.localizedDescription)
+            finish()
+            return
+        }
+        guard let sheet = app.findInFolder(folder) else {
+            check(false, "Open a scoped folder preview")
+            finish()
+            return
+        }
+        sheet.window?.setContentSize(NSSize(width: 660, height: 420))
+        sheet.find.stringValue = "Sample"
+        sheet.replacement.stringValue = "Reading"
+        sheet.preview.performClick(nil)
+        eventually(
+            "Limit the first preview page while finding further files",
+            sheet.files.count == 500 && sheet.nextPage.isEnabled && !sheet.previousPage.isEnabled
+                && sheet.detail.match != nil
+        ) {
+            self.capture(sheet, as: "folder-page")
+            sheet.nextPage.performClick(nil)
+            self.eventually(
+                "Load the rest of the results by path",
+                sheet.files.count == 3 && sheet.files.first?.path == "\(folder)/500.md" && !sheet.nextPage.isEnabled
+            ) {
+                sheet.apply.performClick(nil)
+                self.eventually("Apply just the reviewed page", sheet.apply.title == "Undo Changes" && !sheet.writing) {
+                    let last = try? String(contentsOf: dir.appendingPathComponent("502.md"), encoding: .utf8)
+                    let first = try? String(contentsOf: dir.appendingPathComponent("000.md"), encoding: .utf8)
+                    self.check(
+                        first == "Sample number 0\n" && last == "Reading number 502\n",
+                        "Never include files from another page")
+                    sheet.apply.performClick(nil)
+                    self.eventually(
+                        "Keep page controls available after undo", !sheet.writing && sheet.previousPage.isEnabled
+                    ) {
+                        sheet.previousPage.performClick(nil)
+                        self.eventually(
+                            "Return to the first results page", sheet.files.count == 500 && sheet.nextPage.isEnabled
+                        ) {
+                            sheet.close.performClick(nil)
+                            self.after(0.35, done)
                         }
                     }
                 }

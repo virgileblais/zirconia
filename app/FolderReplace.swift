@@ -68,6 +68,11 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
     private let issues = ActionButton("exclamationmark.triangle", title: "Details", tip: "Show skipped files", size: 12)
     private let status = label("", 12, .regular, .mutedInk)
     private let hint = label("", 13, .regular, .mutedInk)
+    let previousPage = ActionButton("chevron.left", tip: "Previous page of files", size: 12)
+    let nextPage = ActionButton("chevron.right", tip: "Next page of files", size: 12)
+    private let pageNumber = label("", 12, .medium, .mutedInk)
+    private var pageStarts = [""]
+    private var following: String?
     private let all = NSButton(checkboxWithTitle: "Select All", target: nil, action: nil)
     private let scroll = NSScrollView()
     private let list = Panel(fill: .page, radius: 10, stroke: .hairline)
@@ -147,8 +152,12 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
         all.target = self
         all.action = #selector(toggleAll)
         all.font = .systemFont(ofSize: 12, weight: .medium)
+        previousPage.run = { [weak self] in self?.changePage(back: true) }
+        nextPage.run = { [weak self] in self?.changePage(back: false) }
+        pageNumber.alignment = .center
         setupTable()
         add(
+            previousPage, pageNumber, nextPage,
             find, options, preview, replacement, includeLabel, include, excludeLabel, exclude, all, list, detail, hint,
             indicator, status, issues, close, apply)
         invalidate()
@@ -190,7 +199,10 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
         include.place(76, 82, col - 58, 26)
         excludeLabel.place(col + 36, 87, 53, 18)
         exclude.place(col + 92, 82, col - 58, 26)
-        all.place(26, 124, fileWidth - 15, 22)
+        all.place(26, 124, fileWidth - (previousPage.isHidden ? 15 : 112), 22)
+        previousPage.place(fileWidth - 89, 122, 24, 26)
+        pageNumber.place(fileWidth - 65, 126, 55, 18)
+        nextPage.place(fileWidth - 10, 122, 24, 26)
         list.place(18, 154, fileWidth, h - 213)
         scroll.place(3, 5, fileWidth - 6, list.bounds.height - 10)
         table.tableColumns[0].width = max(25, scroll.contentSize.width)
@@ -286,10 +298,39 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
         issues.toolTip = warnings.first
         needsLayout = true
     }
+    private func updatePages() {
+        let paged = pageStarts.count > 1 || following != nil
+        previousPage.isHidden = !paged
+        nextPage.isHidden = !paged
+        pageNumber.isHidden = !paged
+        pageNumber.stringValue = "Page \(pageStarts.count)"
+        previousPage.isEnabled = pageStarts.count > 1 && progress == nil
+        nextPage.isEnabled = following != nil && progress == nil
+        all.title = paged ? "This Page" : "Select All"
+        all.setAccessibilityLabel(paged ? "Select all changes on this page" : "Select all changes")
+        needsLayout = true
+    }
+    private func changePage(back: Bool) {
+        guard !writing, progress == nil else { return }
+        var starts = pageStarts
+        if back && starts.count > 1 {
+            starts.removeLast()
+        } else if !back, let following {
+            starts.append(following)
+        } else {
+            return
+        }
+        changed = []
+        lockInputs(false)
+        prepare(pages: starts)
+    }
     private func invalidate() {
         guard !writing, !undoing else { return }
         stopProgress()
         staged = nil
+        following = nil
+        pageStarts = [""]
+        updatePages()
         setRows([])
         present([])
         hint.textColor = .mutedInk
@@ -321,7 +362,7 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
         preview.isEnabled = !undoing && !writing
         needsLayout = true
     }
-    private func prepare() {
+    private func prepare(pages: [String] = [""]) {
         guard let vault = session?.vault, !writing, !undoing else { return }
         invalidate()
         let request = action
@@ -334,7 +375,7 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
         let progress = startProgress("Searching")
         worker.async { [weak self] in
             guard !progress.isCancelled else { return }
-            let result = Result { try request.preview(in: vault, progress: progress) }
+            let result = Result { try request.preview(in: vault, after: pages.last ?? "", progress: progress) }
             DispatchQueue.main.async {
                 guard let self, self.progress === progress else { return }
                 self.stopProgress()
@@ -345,10 +386,15 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
                 do {
                     let plan = try result.get()
                     self.staged = request
+                    self.pageStarts = pages
+                    self.following = plan.next
+                    self.updatePages()
                     self.present(plan.issues)
                     self.setRows(plan.files)
                     if plan.files.isEmpty {
-                        self.hint.stringValue = "No matches in the selected files."
+                        self.hint.stringValue =
+                            self.previousPage.isHidden
+                            ? "No matches in the selected files." : "No matches on this page."
                         self.message(plan.issues.isEmpty ? "No changes" : "Some files were skipped")
                     }
                 } catch {
@@ -382,6 +428,7 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
         let text = undo ? "Undoing changes" : "Applying changes"
         hint.stringValue = text + "…"
         let progress = startProgress(text)
+        updatePages()
         worker.async {
             let result = FolderPreview.write(changes, in: session.vault, undo: undo, busy: busy, progress: progress)
             DispatchQueue.main.async {
@@ -395,12 +442,15 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
                 self.apply.isEnabled = self.undoing
                 self.apply.title = self.undoing ? "Undo Changes" : "Replace"
                 self.apply.setAccessibilityLabel(self.undoing ? "Undo Changes" : "Replace matches in selected files")
+                self.updatePages()
                 self.present(result.issues)
                 let count = result.files.count
                 let verb = undo ? "Restored" : "Changed"
+                let availability =
+                    self.previousPage.isHidden ? "close this window" : "change pages or close this window"
                 self.hint.stringValue =
                     "\(verb) \(count) file\(count==1 ? "" : "s")."
-                    + (self.undoing ? "\nYou can undo these changes until you close this window." : "")
+                    + (self.undoing ? "\nYou can undo these changes until you \(availability)." : "")
                 let skipped = result.issues.count
                 self.message(
                     skipped == 0 ? "Finished" : "Skipped \(skipped) file\(skipped == 1 ? "" : "s"). See Details.")
