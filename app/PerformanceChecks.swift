@@ -136,7 +136,70 @@ final class PerformanceChecks {
                     found?.first?.name == "Card 99999.md"
                     && self.app.editor.source.contains(String(repeating: "a", count: 30))
                 self.trace(correct ? "Correct search result and 30 consecutive edits" : "Failed to verify the result")
-                self.finish(correct)
+                guard correct, self.app.flush() else { self.finish(false) }
+                self.switchNotes(in: vault)
+            }
+        }
+    }
+    private var switches = [Double]()
+    private func switchNotes(in vault: Vault) {
+        if switches.count == 30 {
+            let ordered = switches.sorted()
+            trace("30 note switches: median \(ms(ordered[15])), p95 \(ms(ordered[28])), worst \(ms(ordered[29]))")
+            trace("Kept the previous editor and status visible during all 30 reads")
+            checkFolderPreview(in: vault)
+            return
+        }
+        // Alternate between distant root rows and a new nested directory.
+        let i = switches.count
+        let number = i.isMultiple(of: 2) ? 1 + (i * 9029) % 24999 : total - 1 - (i * 1217)
+        let path = (number < 25000 ? "" : "Set \(number/250)/") + "Card \(number).md"
+        let prior = app.view.positionText
+        let text = app.editor.text.string
+        let begin = now
+        app.didLoad = {
+            self.app.didLoad = nil
+            guard
+                self.app.loaded && self.app.current == path && self.app.editor.source.contains("zircon\(number).")
+                    && self.app.editor.text.isEditable && !self.app.view.positionText.isEmpty
+            else {
+                self.trace("Wrong file or missing editor after switch \(i)")
+                self.finish(false)
+            }
+            self.switches.append(self.now - begin)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { self.switchNotes(in: vault) }
+        }
+        app.open(path)
+        guard
+            !app.loaded && !app.editor.isHidden && !app.editor.text.isEditable && app.editor.text.string == text
+                && !prior.isEmpty && app.view.positionText == prior
+        else {
+            trace("Transient empty content or status during switch \(i)")
+            finish(false)
+        }
+    }
+    private func checkFolderPreview(in vault: Vault) {
+        vault.searching.async {
+            let query = FolderQuery(
+                search: TextQuery(pattern: #"\bzircon(99999)\b"#, mode: .regex),
+                replacement: "sample$1", include: "**/*.md", exclude: "")
+            let begin = self.now
+            let result = Result { try query.preview(in: vault, progress: Progress()) }
+            let elapsed = self.now - begin
+            DispatchQueue.main.async {
+                do {
+                    let preview = try result.get()
+                    self.trace("Folder regex preview, including reconciliation: \(self.ms(elapsed))")
+                    guard preview.issues.isEmpty, preview.files.count == 1, let match = preview.files.first,
+                        match.path == "Set 399/Card 99999.md", match.revised.contains("sample99999."),
+                        try String(contentsOf: match.file.url, encoding: .utf8) == match.original
+                    else { throw AppError("Unexpected preview or disk change") }
+                    self.trace("Correct captures and file scope. Preview left the file untouched.")
+                    self.finish(true)
+                } catch {
+                    self.trace(error.localizedDescription)
+                    self.finish(false)
+                }
             }
         }
     }
