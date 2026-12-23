@@ -858,7 +858,7 @@ final class Verification {
             finish()
             return
         }
-        app.afterImports = {
+        app.afterFileOperations = {
             let text = self.editor.source
             let first = self.app.fixture.appendingPathComponent("Attachments/Wave #1.svg")
             let second = self.app.fixture.appendingPathComponent("Attachments/Wave #1 2.svg")
@@ -898,7 +898,7 @@ final class Verification {
             return
         }
         let original = editor.source
-        app.afterImports = {
+        app.afterFileOperations = {
             self.after(0.45) {
                 guard let block = self.editor.model.blocks.first(where: { $0.kind == "embed" }),
                     let image = self.editor.blockView(at: block.start) as? EmbedWidget,
@@ -926,7 +926,7 @@ final class Verification {
             && editor.text.readSelection(from: board, type: .png)
         check(accepted, "Accept a clipboard image without a file URL")
         if !accepted {
-            app.afterImports = nil
+            app.afterFileOperations = nil
             testPreviewSource()
         }
     }

@@ -200,7 +200,7 @@ extension Verification {
             other.attach([attachment])
             other.window.performClose(nil)
             self.check(
-                other.window.isVisible && other.importsInProgress == 1 && self.app.importsInProgress == 1,
+                other.window.isVisible && other.pendingFileOperations == 1 && self.app.pendingFileOperations == 1,
                 "A close request waits for the window’s pending attachment")
             let reply = self.app.manager.requestQuit { allowed in
                 let files = [first, vault.url(path)]

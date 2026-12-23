@@ -124,19 +124,19 @@ final class WorkspaceManager {
         }
     }
 
-    private var importing: Bool { workspaces.contains { $0.importsInProgress > 0 } }
+    private var hasPendingOperations: Bool { workspaces.contains { $0.pendingFileOperations > 0 } }
     var waitingToQuit: Bool { quitReply != nil }
 
     func requestQuit(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
-        if importing {
+        if hasPendingOperations {
             quitReply = reply
             return .terminateLater
         }
         return prepareToQuit() ? .terminateNow : .terminateCancel
     }
 
-    func importsFinished() {
-        guard let reply = quitReply, !importing else { return }
+    func fileOperationsFinished() {
+        guard let reply = quitReply, !hasPendingOperations else { return }
         quitReply = nil
         reply(prepareToQuit())
     }

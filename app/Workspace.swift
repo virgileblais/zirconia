@@ -39,8 +39,8 @@ final class Workspace: NSObject, NSWindowDelegate {
     private var future = [Visit]()
     private var savedOffsets = [String: Int]()
     let attachments = DispatchQueue(label: "Zirconia.attachments", qos: .userInitiated)
-    var importsInProgress = 0
-    var afterImports: (() -> Void)?
+    var pendingFileOperations = 0
+    var afterFileOperations: (() -> Void)?
     private let loading = DispatchQueue(label: "Zirconia.open", qos: .userInitiated)
     var didLoad: (() -> Void)?
     var key: String { "vault." + (vault?.id ?? "") + "." }
@@ -680,10 +680,19 @@ final class Workspace: NSObject, NSWindowDelegate {
             return false
         }
     }
+    func finishFileOperation() {
+        pendingFileOperations -= 1
+        if pendingFileOperations == 0 {
+            let action = afterFileOperations
+            afterFileOperations = nil
+            action?()
+            manager.fileOperationsFinished()
+        }
+    }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if importsInProgress > 0 {
-            view.notice("Finishing the file import before closing…")
-            afterImports = { [weak self] in
+        if pendingFileOperations > 0 {
+            view.notice("Finishing file operations before closing…")
+            afterFileOperations = { [weak self] in
                 // A subsequent Quit request now owns the save decision for all windows.
                 guard let self, !self.manager.waitingToQuit else { return }
                 self.window.performClose(nil)
@@ -709,7 +718,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         pendingRead = nil
         autoSave?.cancel()
         didLoad = nil
-        afterImports = nil
+        afterFileOperations = nil
         preview?.removeFromSuperview()
         session?.detach(self)
         session = nil

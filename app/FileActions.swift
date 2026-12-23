@@ -320,21 +320,13 @@ extension Workspace {
     func attach(_ items: [IncomingAttachment]) {
         guard let vault, let file, editor.markdown, !items.isEmpty else { return }
         let id = editor.markAttachmentPosition()
-        importsInProgress += 1
+        pendingFileOperations += 1
         view.notice("Preparing \(items.count) attachment\(items.count == 1 ? "" : "s")…")
         attachments.async { [weak self] in
             let results = items.map { item in Result { try AttachmentStore.store(item, into: vault) } }
             DispatchQueue.main.async {
                 guard let self else { return }
-                defer {
-                    self.importsInProgress -= 1
-                    if self.importsInProgress == 0 {
-                        let action = self.afterImports
-                        self.afterImports = nil
-                        action?()
-                        self.manager.importsFinished()
-                    }
-                }
+                defer { self.finishFileOperation() }
                 let paths = results.compactMap { try? $0.get() }
                 if self.vault === vault && !paths.isEmpty { self.session?.events(paths) }
                 if self.file === file {
