@@ -90,7 +90,7 @@ bench:
 .PHONY: core-test
 core-test: $(LIB)
 	mkdir -p $(OUTPUT)
-	swiftc $(SWIFT_FLAGS) app/Core.swift app/Storage.swift app/Projection.swift app/TextSearch.swift app/FolderEdits.swift app/FormattingLayout.swift app/TableNavigation.swift app/Theme.swift app/Styles.swift tests/TextKitChecks.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
+	swiftc $(SWIFT_FLAGS) app/Core.swift app/Storage.swift app/Projection.swift app/TextSearch.swift app/FolderEdits.swift app/FormattingLayout.swift app/NavigationHistory.swift app/TableNavigation.swift app/Theme.swift app/Styles.swift tests/TextKitChecks.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
 	$(OUTPUT)/CoreChecks
 
 .PHONY: stress

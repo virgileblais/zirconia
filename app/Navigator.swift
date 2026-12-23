@@ -484,6 +484,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         }
         let old = current
         current = path
+        if path.isEmpty { tree.deselectAll(nil) }
         if old != path {
             let visible = tree.rows(in: tree.visibleRect)
             if visible.location != NSNotFound {

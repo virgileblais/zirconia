@@ -47,7 +47,37 @@ import Foundation
             }
         }
     }
+    private static func testHistory() {
+        typealias Visit = NavigationHistory.Visit
+        let a = Visit(path: "A.md", selection: NSRange(location: 3, length: 7))
+        let b = Visit(path: "Folder/B.md", selection: nil)
+        let c = Visit(path: "C.md", selection: nil)
+        let blank = Visit(path: "", selection: nil)
+        let resolve: (String) -> URL? = { URL(fileURLWithPath: $0) }
+        var history = NavigationHistory()
+        history.record(leaving: a)
+        history.record(leaving: b)
+        precondition(history.move(back: true, leaving: c, resolve: resolve)?.0 == b)
+        precondition(history.update(b) { $0.hasPrefix("Folder/") ? nil : $0 } == nil)
+        precondition(history.canNavigate(back: true) && history.canNavigate(back: false))
+        precondition(history.move(back: true, leaving: blank, resolve: resolve)?.0 == a)
+        precondition(!history.canNavigate(back: true))
+        precondition(history.move(back: false, leaving: a, resolve: resolve)?.0 == c)
+        precondition(!history.canNavigate(back: false))
+        precondition(history.update(c) { $0 == c.path ? nil : "renamed.md" } == nil)
+        let restored = history.move(back: true, leaving: blank, resolve: resolve)?.0
+        precondition(restored == Visit(path: "renamed.md", selection: a.selection))
+        precondition(!history.canNavigate(back: false))
+        history.record(leaving: a)
+        history.record(leaving: b)
+        let skipped = history.move(back: true, leaving: c) { $0 == b.path ? nil : resolve($0) }
+        precondition(skipped?.0 == a)
+        history.record(leaving: blank)
+        precondition(!history.canNavigate(back: false) && !history.canNavigate(back: true))
+    }
+
     private static func run() throws {
+        testHistory()
         try TextKitChecks.run()
         testFormattingLayout()
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("ZirconiaCheck-\(UUID().uuidString)")
