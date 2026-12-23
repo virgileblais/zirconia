@@ -96,8 +96,8 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
     private var inputs: [NSTextField] { [find, replacement, include, exclude] }
     private var action: FolderQuery {
         FolderQuery(
-            search: options.query(find.stringValue), replacement: replacement.stringValue,
-            include: include.stringValue, exclude: exclude.stringValue)
+            search: options.query(find.liveValue), replacement: replacement.liveValue,
+            include: include.liveValue, exclude: exclude.liveValue)
     }
     private var eligible: IndexSet { IndexSet(files.indices.filter { files[$0].eligible }) }
     private var undoing: Bool { !changed.isEmpty }

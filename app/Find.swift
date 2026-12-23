@@ -59,6 +59,12 @@ final class FindOptions: Panel {
     }
 }
 
+extension NSTextField {
+    // During a change notification the shared field editor can already
+    // contain the next query while the control still holds its old value.
+    var liveValue: String { currentEditor()?.string ?? stringValue }
+}
+
 func configurePatternField(_ field: NSTextField) {
     field.usesSingleLineMode = true
     field.cell?.isScrollable = true
@@ -122,6 +128,8 @@ final class FindBar: Panel, NSSearchFieldDelegate {
             control.delegate = self
         }
         field.placeholderString = options.mode.hint
+        field.sendsSearchStringImmediately = true
+        field.sendsWholeSearchString = false
         field.setAccessibilityLabel("Find in file")
         replacement.placeholderString = "Replace with"
         replacement.setAccessibilityLabel("Replace with")
@@ -203,19 +211,17 @@ final class FindBar: Panel, NSSearchFieldDelegate {
         let request = generation
         showError()
         guard let editor else { return }
-        let query = options.query(field.stringValue)
+        let query = options.query(field.liveValue)
         let source = editor.source
         let revision = editor.revision
         let offset = cursor ?? editor.sourceSelection.location
-        let value = edit ? replacement.stringValue : nil
+        let value = edit ? replacement.liveValue : nil
         current = nil
         count.toolTip = nil
+        count.stringValue = ""
         replaceOne.isEnabled = false
         replaceAll.isEnabled = false
-        guard !query.pattern.isEmpty else {
-            count.stringValue = ""
-            return
-        }
+        guard !query.pattern.isEmpty else { return }
         let work = {
             Result { try query.match(in: source, cursor: offset, index: index, replacing: value, all: all) }
         }
@@ -284,6 +290,9 @@ final class FindBar: Panel, NSSearchFieldDelegate {
     }
     func controlTextDidBeginEditing(_ obj: Notification) {
         if let field = obj.object as? NSTextField { preparePatternInput(field) }
+    }
+    func searchFieldDidEndSearching(_ sender: NSSearchField) {
+        if sender === field && sender.liveValue.isEmpty { refresh() }
     }
     func controlTextDidChange(_ obj: Notification) {
         // Editing a template does not change the selected match. In

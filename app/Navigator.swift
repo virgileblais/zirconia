@@ -107,7 +107,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private var selectedHit: String?
     var searchTerm: String {
         if let selectedHit { return selectedHit }
-        let term = search.stringValue.trimmed
+        let term = results.request.query ?? ""
         let lower = term.lowercased()
         if lower.hasPrefix("tag:") { return String(term.dropFirst(4)).trimmed }
         if lower.hasPrefix("property:") {
@@ -210,7 +210,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         let w = bounds.width
         let h = bounds.height
         search.place(12, 10, w - 24, search.intrinsicContentSize.height)
-        let active = !search.stringValue.trimmed.isEmpty
+        let active = results.request.query != nil
         let pinned = !favorites.isEmpty && !active
         favoritesTitle.isHidden = !pinned
         favoritesView.isHidden = !pinned
@@ -290,7 +290,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         cancelRename()
         self.order = order
         self.vault = vault
-        results.discard()
+        results.request.discard()
         current = ""
         expand = Set(expanded)
         search.stringValue = ""
@@ -314,7 +314,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         status.stringValue = state.busy ? "Indexing \(state.visited.formatted())…" : "\(state.total.formatted()) files"
         status.toolTip = "\(state.indexed) indexed · \(state.deferred) cloud-only · \(state.failed) unreadable"
         if state.failed > 0 { status.stringValue += "  ·  \(state.failed) skipped" }
-        if !state.busy { refreshSearch() }
+        if !state.busy { results.request.refresh() }
     }
     func showError(_ error: Error) {
         status.stringValue = "Index unavailable"
@@ -713,34 +713,35 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         if let query {
             search.stringValue = query
             search.currentEditor()?.selectedRange = NSRange(location: query.units, length: 0)
-            refreshSearch()
-            needsLayout = true
+            updateSearch(query)
         } else {
             search.selectText(nil)
+            updateSearch(search.liveValue)
         }
     }
     func endSearch(restoreFocus: Bool) {
-        results.discard()
         search.stringValue = ""
-        needsLayout = true
+        updateSearch("")
         if restoreFocus { onSearchEnd?() }
     }
-    private func refreshSearch() {
-        let q = search.stringValue.trimmed
-        if !q.isEmpty, let vault { results.search(q, vault: vault, names: false) } else { results.discard() }
+    private func updateSearch(_ text: String) {
+        let query = text.trimmed
+        if !query.isEmpty, let vault {
+            results.request.search(query, vault: vault, names: false)
+        } else {
+            results.request.discard()
+        }
+        needsLayout = true
     }
     func controlTextDidBeginEditing(_ obj: Notification) {
         if obj.object as? NSSearchField === search { preparePatternInput(search) }
     }
     func searchFieldDidEndSearching(_ sender: NSSearchField) {
-        guard sender === search && sender.stringValue.isEmpty else { return }
-        results.discard()
-        needsLayout = true
+        if sender === search { updateSearch(sender.liveValue) }
     }
     func controlTextDidChange(_ obj: Notification) {
         guard obj.object as? NSTextField === search else { return }
-        refreshSearch()
-        needsLayout = true
+        updateSearch(search.liveValue)
     }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
         if control === nameField {
@@ -756,7 +757,9 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         case #selector(NSResponder.cancelOperation(_:)): endSearch(restoreFocus: true)
         case #selector(NSResponder.moveDown(_:)): results.select(1)
         case #selector(NSResponder.moveUp(_:)): results.select(-1)
-        case #selector(NSResponder.insertNewline(_:)): if !search.stringValue.isEmpty { results.openSelected() }
+        case #selector(NSResponder.insertNewline(_:)):
+            updateSearch(textView.string)
+            results.openSelected()
         default: return false
         }
         return true

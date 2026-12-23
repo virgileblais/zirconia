@@ -76,6 +76,43 @@ import Foundation
         precondition(!history.canNavigate(back: false) && !history.canNavigate(back: true))
     }
 
+    private static func testFileSearch(_ vault: Vault) throws {
+        let search = FileSearch()
+        func waitForResults() throws {
+            let deadline = Date().addingTimeInterval(4)
+            while search.isPending && deadline.timeIntervalSinceNow > 0 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            guard !search.isPending else { throw AppError("Search did not finish") }
+        }
+        var accepted = [String]()
+        search.onReturn = { [weak search] in accepted.append(search?.matches.first?.path ?? "") }
+        search.search("waves", vault: vault, names: false)
+        try waitForResults()
+        precondition(search.matches.map(\.path) == ["Test.md"])
+        search.search("no_such_match", vault: vault, names: false)
+        precondition(search.matches.isEmpty)
+        try waitForResults()
+        precondition(search.matches.isEmpty && search.message == "No matches")
+        search.search("after:99-99-0000", vault: vault, names: false)
+        try waitForResults()
+        precondition(search.matches.isEmpty && !search.message.isEmpty && search.message != "No matches")
+        search.search("waves", vault: vault, names: false)
+        search.accept()
+        search.search("testencoding3", vault: vault, names: false)
+        search.accept()
+        for _ in 0..<50 { search.refresh() }
+        try waitForResults()
+        precondition(accepted == ["50% [A|B] #2 💎.md"] && search.message.isEmpty)
+        search.discard()
+        precondition(search.matches.isEmpty && search.query == nil)
+        search.search("waves", vault: vault, names: false)
+        search.discard()
+        search.search("Test", vault: vault, names: true)
+        try waitForResults()
+        precondition(search.matches.map(\.path) == ["Test.md"] && accepted.count == 1)
+    }
+
     private static func run() throws {
         testHistory()
         try TextKitChecks.run()
@@ -231,6 +268,7 @@ import Foundation
             let indexed = try v.search("testencoding\(i)")
             precondition(indexed.first?.path == odd, "Unicode index \(i)")
         }
+        try testFileSearch(v)
         precondition(v.resolve(note.links[0].target, from: "Test.md") == odd, "Escaped Markdown destination")
         let script = folder.appendingPathComponent("script.py")
         try Data("#!/usr/bin/env python3\n".utf8).write(to: script)

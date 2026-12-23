@@ -603,7 +603,15 @@ final class Verification {
         after(0.45) {
             self.check(self.app.nav.resultCount == 3, "Filter the sidebar by a front matter tag")
             self.snapshot("tag-search", of: self.app.nav)
-            self.app.searchVault("property:status=In progress")
+            guard let input = self.app.nav.search.currentEditor() as? NSTextView else {
+                self.check(false, "Keep focus in Search after the first query")
+                self.testSearchOperators()
+                return
+            }
+            input.insertText("missing-query", replacementRange: NSRange(location: 0, length: input.string.units))
+            self.check(self.app.nav.resultCount == 0, "Clear old matches as the next search starts")
+            input.insertText("", replacementRange: NSRange(location: 0, length: input.string.units))
+            input.insertText("property:status=In progress", replacementRange: .init(location: 0, length: 0))
             self.after(0.45) {
                 self.check(
                     self.app.nav.resultCount == 1 && self.app.nav.searchTerm == "In progress",
