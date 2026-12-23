@@ -110,8 +110,72 @@ extension Verification {
         check(editor.source == "One ==pink:two== three", "Choose a second color without nesting markers")
         editor.highlight(nil)
         check(editor.source == "One two three", "Clear the highlight while keeping the text")
+        testTypingLayout()
         testSizingAfterEdits()
         editor.load("", path: "", live: false)
+    }
+
+    private func testTypingLayout() {
+        let editor = app.editor
+        let text = editor.text
+        func font(at index: Int) -> NSFont? {
+            guard let storage = text.textStorage, index >= 0 && index < storage.length else { return nil }
+            return storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont
+        }
+        func type(_ value: String) {
+            text.insertText(value, replacementRange: text.selectedRange())
+        }
+        func endOfTextY() -> CGFloat {
+            guard let layout = text.layoutManager, let container = text.textContainer else { return -1 }
+            layout.ensureLayout(for: container)
+            return layout.extraLineFragmentRect.minY
+        }
+        for level in 1...6 {
+            let marker = String(repeating: "#", count: level) + " "
+            editor.load(marker, path: "Heading.md", live: true)
+            editor.focus(NSRange(location: marker.units, length: 0))
+            let title = font(at: 0)
+            type("T")
+            let first = font(at: marker.units)
+            editor.focus(editor.sourceSelection)
+            type("e")
+            check(
+                title != nil && first == title && font(at: marker.units + 1) == title,
+                "Use H\(level) metrics on the insertion frame before and after parsing")
+        }
+        editor.load("", path: "Return.md", live: true)
+        editor.focus(NSRange(location: 0, length: 0))
+        for i in 1...3 {
+            text.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            let immediate = endOfTextY()
+            editor.focus(editor.sourceSelection)
+            let final = endOfTextY()
+            check(
+                immediate > 0 && abs(final - immediate) < 0.5,
+                "Return \(i) places the caret at the final baseline (\(immediate) → \(final))")
+        }
+        for key in ["#", " ", "T"] { type(key) }
+        let before = font(at: text.selectedRange().location - 1)
+        editor.focus(editor.sourceSelection)
+        check(
+            before == font(at: text.selectedRange().location - 1) && (before?.pointSize ?? 0) > editor.fontSize,
+            "Type a fresh H1 marker and title without waiting for a parse")
+        text.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        let y = endOfTextY()
+        editor.focus(editor.sourceSelection)
+        check(abs(endOfTextY() - y) < 0.5, "Return leaves the heading at its final line height")
+        type("B")
+        check(
+            font(at: text.selectedRange().location - 1)?.pointSize == editor.fontSize,
+            "Resume body text after a heading")
+        for (sample, live) in [("# Title", false), ("~~~md\n# Title", true)] {
+            editor.load(sample, path: "Literal.md", live: live)
+            editor.focus(NSRange(location: sample.units, length: 0))
+            type("s")
+            check(
+                (font(at: text.selectedRange().location - 1)?.pointSize ?? .infinity) <= editor.fontSize,
+                "Do not apply heading metrics inside \(live ? "a code fence" : "Raw mode")")
+        }
     }
 
     private func testSizingAfterEdits() {

@@ -66,6 +66,27 @@ struct EditorStyle {
         p.tabStops = []
         return [.font: body, .foregroundColor: NSColor.ink, .paragraphStyle: p]
     }
+    static let separator = NSFont.systemFont(ofSize: 7)
+    private static let blank = try! NSRegularExpression(pattern: "(?m)^\\n")
+    private static let atx = try! NSRegularExpression(pattern: #"^ {0,3}(#{1,6})(?=[ \t\r\n]|$)"#)
+
+    func heading(_ level: Int, first: Bool) -> [NSAttributedString.Key: Any] {
+        let scale: [CGFloat] = [2.03, 1.42, 1.2, 1.08, 1, 0.94]
+        let points = size * scale[min(5, max(0, level - 1))]
+        let p = NSMutableParagraphStyle()
+        p.paragraphSpacingBefore = first ? 0 : 5
+        p.paragraphSpacing = 3
+        return [
+            .font: NSFont.systemFont(ofSize: points, weight: level == 1 ? .bold : .semibold),
+            .kern: level == 1 ? -0.85 : -0.28, .paragraphStyle: p,
+        ]
+    }
+
+    static func headingLevel(in source: String, line: NSRange) -> Int? {
+        // Three spaces, six hashes, and the character following them.
+        let prefix = source.slice(NSRange(location: line.location, length: min(10, line.length)))
+        return atx.firstMatch(in: prefix, range: NSRange(location: 0, length: prefix.units))?.range(at: 1).length
+    }
 
     func styled(
         projection: Projection, model: Markdown, active: NSRange?, markdown: Bool,
@@ -88,9 +109,8 @@ struct EditorStyle {
         if live {
             // Markdown uses empty source lines as separators. Give those lines
             // a smaller rhythm, leaving authored line breaks untouched.
-            let blank = try! NSRegularExpression(pattern: "(?m)^\\n")
-            blank.enumerateMatches(in: rendered, range: all) { match, _, _ in
-                if let match { t.addAttribute(.font, value: NSFont.systemFont(ofSize: 7), range: match.range) }
+            Self.blank.enumerateMatches(in: rendered, range: all) { match, _, _ in
+                if let match { t.addAttribute(.font, value: Self.separator, range: match.range) }
             }
         }
         let fmt = NSFontManager.shared
@@ -109,15 +129,8 @@ struct EditorStyle {
             switch span.kind {
             case "heading":
                 if live {
-                    let level = Int(span.arg) ?? 1
-                    let scale: [CGFloat] = [2.03, 1.42, 1.2, 1.08, 1, 0.94]
-                    let points = size * scale[min(5, max(0, level - 1))]
-                    font(.systemFont(ofSize: points, weight: level == 1 ? .bold : .semibold))
-                    t.addAttribute(.kern, value: level == 1 ? -0.85 : -0.28, range: range)
-                    let p = NSMutableParagraphStyle()
-                    p.paragraphSpacingBefore = range.location + (visible?.location ?? 0) == 0 ? 0 : 5
-                    p.paragraphSpacing = 3
-                    t.addAttribute(.paragraphStyle, value: p, range: range)
+                    let first = range.location + (visible?.location ?? 0) == 0
+                    t.addAttributes(heading(Int(span.arg) ?? 1, first: first), range: range)
                 } else {
                     ink(.zircon)
                     trait(.boldFontMask)

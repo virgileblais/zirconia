@@ -397,8 +397,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         storage.beginEditing()
         for (range, content) in patches { storage.replaceCharacters(in: range, with: content) }
         storage.endEditing()
-        text.typingAttributes = style.typing
         text.setSelectedRange(next.visibleRange(selection).clamped(to: storage.length))
+        setTypingStyle(at: selection.location)
         return true
     }
 
@@ -484,9 +484,9 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         storage.setAttributedString(attributed)
         timing.mark("TextKit storage update")
-        text.typingAttributes = style.typing
         let shown = projection.visibleRange(raw).clamped(to: attributed.length)
         text.setSelectedRange(shown)
+        setTypingStyle(at: raw.location)
         // TextKit can lay out ordinary documents incrementally. Embedded views
         // need actual glyph positions, so complete layout only in that case.
         if !large, !placements.isEmpty, let manager = text.layoutManager, let container = text.textContainer {
@@ -568,6 +568,50 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     // MARK: Text input and source-level undo
 
+    private func setTypingStyle(at caret: Int) {
+        var attributes = style.typing
+        if live,
+            let heading = model.headings.first(where: {
+                $0.start <= caret && (caret < $0.body || (caret == $0.body && editingLine?.location == $0.start))
+            })
+        {
+            attributes.merge(style.heading(heading.level, first: projection.visibleOffset(heading.start) == 0)) {
+                _, new in new
+            }
+        }
+        text.typingAttributes = attributes
+    }
+
+    // The full parse runs off the input path. Give TextKit the same metrics
+    // for a newly typed marker or separator before it can draw the first frame.
+    private func updateTypingLayout(_ inserted: NSRange) {
+        guard live, let line = editingLine, !text.hasMarkedText() else { return }
+        updating = true
+        defer { updating = false }
+        let visible = projection.visibleRange(line).clamped(to: storage.length)
+        var next = style.typing
+        storage.beginEditing()
+        if let level = EditorStyle.headingLevel(in: source, line: line),
+            !model.spans.contains(where: { $0.kind == "codeblock" && $0.range.includes(line.location) })
+        {
+            let attributes = style.heading(level, first: visible.location == 0)
+            next.merge(attributes) { _, new in new }
+            // A new marker can change the level of the whole paragraph.
+            let changed = inserted.location <= visible.location + 9 ? visible : NSIntersectionRange(visible, inserted)
+            if changed.length > 0 { storage.addAttributes(attributes, range: changed) }
+        } else if visible.length > 0 && storage.attribute(.kern, at: visible.location, effectiveRange: nil) != nil {
+            storage.removeAttribute(.kern, range: visible)
+            storage.addAttributes(next, range: visible)
+        }
+        let string = storage.mutableString
+        for i in inserted.location..<min(inserted.end + 1, storage.length)
+        where string.character(at: i) == 10 && (i == 0 || string.character(at: i - 1) == 10) {
+            storage.addAttribute(.font, value: EditorStyle.separator, range: NSRange(location: i, length: 1))
+        }
+        storage.endEditing()
+        text.typingAttributes = next
+    }
+
     func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?)
         -> Bool
     {
@@ -629,6 +673,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         if sizeChanged && large {
             syncModel()
             redraw(selection: selection)
+        } else {
+            updateTypingLayout(NSRange(location: shown.location, length: inserted.units))
         }
         onChanged?(source)
         onPosition?()
