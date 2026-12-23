@@ -4,21 +4,10 @@ import ScreenCaptureKit
 // Only built into the debug test runner. Capture just our own synthetic window,
 // so WindowServer draws the backdrop, glass, title bar and controls together.
 extension Verification {
-    // Explicit opt-in for the short documentation run via Launch Services.
-    // Normal checks and "make screenshots" never take focus.
-    static var capturingActiveWindow: Bool {
-        let args = CommandLine.arguments
-        return args.dropFirst().first == "--self-test" && args.contains("--glass") && args.contains("--active")
-    }
-
     func captureWindows() {
         Task { @MainActor in
             do {
-                if Self.capturingActiveWindow { app.window.makeKeyAndOrderFront(nil) }
                 try await captureWindow("window-light")
-                if Self.capturingActiveWindow {
-                    check(NSApp.isActive && app.window.isKeyWindow, "Capture the frontmost test window")
-                }
                 if let block = app.editor.model.blocks.first(where: { $0.kind == "embed" }),
                     let widget = app.editor.blockView(at: block.start) as? EmbedWidget
                 {
@@ -29,7 +18,7 @@ extension Verification {
                 app.window.appearance = NSAppearance(named: .darkAqua)
                 try await captureWindow("window-dark")
                 app.window.appearance = NSAppearance(named: .aqua)
-                if !Self.capturingActiveWindow { try await captureNarrowLayouts() }
+                try await captureNarrowLayouts()
                 app.window.setContentSize(NSSize(width: 1300, height: 760))
                 let scroll = app.editor.scroll
                 scroll.contentView.scroll(to: NSPoint(x: 0, y: 210))
@@ -37,23 +26,21 @@ extension Verification {
                 try await captureWindow("window-scroll")
                 app.view.openFind(replace: true)
                 try await captureWindow("window-find")
-                if !Self.capturingActiveWindow {
-                    app.view.find.field.stringValue = "path"
-                    app.view.find.refresh()
-                    try await captureWindow("window-match")
-                    app.window.setContentSize(NSSize(width: 780, height: 600))
-                    app.view.sidebarWidth = 310
-                    try await captureWindow("window-narrow-find")
-                }
+                app.view.find.field.stringValue = "path"
+                app.view.find.refresh()
+                try await captureWindow("window-match")
+                app.window.setContentSize(NSSize(width: 780, height: 600))
+                app.view.sidebarWidth = 310
+                try await captureWindow("window-narrow-find")
                 app.view.closeFind()
-                if !Self.capturingActiveWindow { try await captureWindow("window-dismissed") }
+                try await captureWindow("window-dismissed")
                 app.view.sidebarWidth = 248
                 app.window.setContentSize(NSSize(width: 1300, height: 848))
                 app.nav.beginSearch("light")
                 try await captureWindow("window-search")
                 app.nav.endSearch(restoreFocus: false)
                 try await captureSheets()
-                if !Self.capturingActiveWindow { try await captureMedia() }
+                try await captureMedia()
             } catch {
                 check(false, "Capture the test window — \(error.localizedDescription)")
             }
@@ -156,7 +143,9 @@ extension Verification {
         diagram.cancel.performClick(nil)
     }
 
-    @MainActor private func captureWindow(_ name: String, sheet: NSWindow? = nil) async throws {
+    @MainActor private func captureWindow(_ name: String, sheet: NSWindow? = nil)
+        async throws
+    {
         guard app.testing, sheet == nil || sheet === app.window.attachedSheet else {
             throw AppError("Window captures require an isolated test window or its own sheet.")
         }

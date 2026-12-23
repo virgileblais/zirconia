@@ -54,10 +54,7 @@ let app = NSApplication.shared
 // New Window must stay independent even when the system prefers tabs.
 // Explicit New Tab commands use AppKit's native window groups.
 NSWindow.allowsAutomaticWindowTabbing = false
-var backgroundTest = CommandLine.arguments.contains { ["--self-test", "--stress-test"].contains($0) }
-#if WINDOW_CAPTURES
-    if Verification.capturingActiveWindow { backgroundTest = false }
-#endif
-app.setActivationPolicy(backgroundTest ? .accessory : .regular)
+app.setActivationPolicy(
+    CommandLine.arguments.contains(where: { ["--self-test", "--stress-test"].contains($0) }) ? .accessory : .regular)
 app.delegate = delegate
 app.run()

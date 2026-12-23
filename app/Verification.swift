@@ -111,23 +111,24 @@ final class Verification {
             finish()
         }
     }
-    func snapshot(_ name: String) {
-        app.view.layoutSubtreeIfNeeded()
+    func snapshot(_ name: String, of component: Panel? = nil) {
+        let root = component ?? app.view
+        app.window.contentView?.layoutSubtreeIfNeeded()
         app.window.displayIfNeeded()
-        let area = app.view.bounds
-        guard let rep = app.view.bitmapImageRepForCachingDisplay(in: area) else {
+        let area = root.bounds
+        guard let rep = root.bitmapImageRepForCachingDisplay(in: area) else {
             check(false, "Create " + name)
             return
         }
-        // Glass clears its backdrop during offscreen caching. Render each
-        // top-level view independently, using its actual frame in the window.
+        // Component snapshots check content and layout. The debug window
+        // captures exercise actual glass compositing through WindowServer.
         guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
-        app.view.effectiveAppearance.performAsCurrentDrawingAppearance {
+        root.effectiveAppearance.performAsCurrentDrawingAppearance {
             NSColor.page.setFill()
             area.fill()
-            for view in app.view.subviews where !view.isHidden && !view.bounds.isEmpty {
+            for view in root.subviews where !view.isHidden && !view.bounds.isEmpty {
                 guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 var target = view.frame
@@ -540,7 +541,7 @@ final class Verification {
         app.searchVault("#optics")
         after(0.45) {
             self.check(self.app.nav.resultCount == 3, "Filter the sidebar by a front matter tag")
-            self.snapshot("tag-search")
+            self.snapshot("tag-search", of: self.app.nav)
             self.app.searchVault("property:status=In progress")
             self.after(0.45) {
                 self.check(

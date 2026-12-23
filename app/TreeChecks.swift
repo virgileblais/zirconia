@@ -23,7 +23,7 @@ extension Verification {
             self.check(
                 self.app.nav.nameField?.currentEditor()?.selectedRange.length == "untitled-1".units,
                 "Select the new folder name in the outline")
-            self.snapshot("rename")
+            self.snapshot("rename", of: self.app.nav)
             typeName("Ideas")
             self.check(exists("Ideas") && !exists("untitled-1"), "Commit a folder name on Return")
             guard exists("Ideas") else {

@@ -35,7 +35,7 @@ extension Verification {
                         && find.glass.contentView === find.field.superview && find.glass.tintColor == nil
                         && find.bounds.height == find.height && frame.minY >= top,
                     "Keep the visible search result below the native glass find accessory")
-                self.snapshot("find")
+                self.snapshot("find", of: find.glass.content)
                 self.check(self.performCommand("Edit", "Find Previous"), "Navigate with the Edit menu")
                 self.after(0.15) {
                     self.check(editor.source.slice(editor.sourceSelection) == "Item-15", "Wrap to the last match")
