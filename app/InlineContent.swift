@@ -16,7 +16,6 @@ final class CalloutWidget: InlineContent, NSTextViewDelegate {
         super.init(frame: .zero)
         radius = 12
         fill = color.withAlphaComponent(0.088)
-        stroke = color.withAlphaComponent(0.12)
         if let icon = symbol(block.icon, 17, weight: .medium) {
             mark.image = icon
             mark.contentTintColor = color

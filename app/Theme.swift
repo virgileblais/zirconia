@@ -15,7 +15,7 @@ extension NSColor {
     static let ink = NSColor.adaptive(0x202428, 0xEBEFF2)
     static let mutedInk = NSColor.adaptive(0x616973, 0xB5BDC6)
     static let subtle = NSColor.adaptive(0xF3F6F8, 0x272C30)
-    static let hairline = NSColor.adaptive(0xE1E7EB, 0x383F46)
+    static let hairline = NSColor.separatorColor
     static let azure = NSColor.adaptive(0x2673CB, 0x79BCFF)
     static let colors = ["yellow", "orange", "pink", "purple", "blue", "green"]
     static func named(_ name: String) -> NSColor {
