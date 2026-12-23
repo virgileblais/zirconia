@@ -278,6 +278,11 @@ final class Verification {
                 "Fold headings")
             self.editor.foldAll(false)
             self.check(self.editor.text.string.contains("A glass prism"), "Unfold headings")
+            if let block = self.editor.model.blocks.first(where: { $0.kind == "table" }),
+                let unselected = self.editor.blockView(at: block.start) as? TableWidget
+            {
+                self.check(!unselected.isActive, "Start tables without a selected cell")
+            }
             self.editor.jump("table=1&cell=C2")
             guard let start = self.editor.model.blocks.first(where: { $0.kind == "table" })?.start,
                 let table = self.editor.blockView(at: start) as? TableWidget
@@ -286,15 +291,27 @@ final class Verification {
                 self.finish()
                 return
             }
-            self.check(table.row == 1 && table.col == 2, "Follow a table cell link")
+            self.check(table.isActive && table.row == 1 && table.col == 2, "Follow a table cell link")
+            self.check(
+                table.menuForSelection().item(withTitle: "Copy Cell Link") != nil
+                    && table.menuForSelection().item(withTitle: "Copy Row Link") == nil,
+                "Offer only the relevant link for a selected cell")
             self.snapshot("table")
+            self.check(
+                table.handleKey(36) && table.row == 2 && table.col == 2 && table.sheet.rows.count == 4,
+                "Return inserts a row beneath the selected cell")
+            self.check(
+                table.handleKey(48) && table.row == 3 && table.col == 0 && table.handleKey(48, shift: true)
+                    && table.row == 2 && table.col == 2, "Tab crosses rows in both directions")
+            table.apply("deleteRow")
             table.select(0, 1, edit: true)
             if let field = self.app.window.firstResponder as? NSTextView, field.isFieldEditor {
                 field.insertText("600", replacementRange: NSRange(location: 0, length: field.string.units))
                 self.app.window.makeFirstResponder(self.editor.text)
-                self.check(true, "Enter a value through the native formula field")
+                self.check(
+                    !table.isActive && table.selectedValues.isEmpty, "Leaving the inline field clears the selection")
             } else {
-                self.check(false, "Focus native formula field")
+                self.check(false, "Focus the editor inside the cell")
                 table.apply("set", value: "600")
             }
             self.check(self.editor.source.contains("| Red | 600 | =ROUND("), "Write one cell, retain formulas")

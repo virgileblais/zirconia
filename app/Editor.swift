@@ -440,8 +440,11 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             retained.insert(ObjectIdentifier(widget))
             if let table = widget as? TableWidget {
                 table.tableLink = "/\(path.wikiComponent)#table=\(tableIndex[b.start] ?? 1)"
-                if let old = previous[b.start] as? TableWidget, old !== table {
-                    table.select(old.row, old.col)
+                table.onExit = { [weak self, weak table] in
+                    guard let self, let table, let range = self.rangeFor(table) else { return }
+                    let after = min(range.end + 1, self.source.units)
+                    self.focus(NSRange(location: after, length: 0), edit: false)
+                    self.window?.makeFirstResponder(self.text)
                 }
             }
             if widget is EmbedWidget || widget is DiagramWidget { embeds.append(widget) }

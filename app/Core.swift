@@ -96,9 +96,11 @@ struct Markdown: Decodable {
 }
 
 struct Sheet: Decodable {
+    struct Rule: Decodable { let col: Int }
     let source: String
     let headers, alignment: [String]
     let rows, values, colors: [[String]]
+    let rules: [Rule]
     static func read(_ text: String, action: [String: Any] = [:]) throws -> Sheet {
         try core("sheet", text, encodeJSON(action))
     }
