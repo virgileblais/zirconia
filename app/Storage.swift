@@ -70,13 +70,31 @@ final class OpenFile: @unchecked Sendable {
     private var lastWritten: Data
     private var saved: String
 
-    init(url: URL) throws {
+    // Bulk edits may touch only the exact local, regular file in the preview.
+    // Revalidate inside coordination too, including on an attempted undo.
+    private let localOnly: Bool
+    private static func requireLocal(_ file: URL, expected: URL) throws {
+        var metadata = stat()
+        guard file.standardizedFileURL.resolvingSymlinksInPath().path == expected.path,
+            isLocalFile(file), lstat(file.path, &metadata) == 0, metadata.st_size <= 16 * 1024 * 1024
+        else { throw AppError("This path no longer identifies an eligible local file.") }
+    }
+    var canRoundTrip: Bool {
+        io.sync { (try? decoded.data(decoded.content)) == lastWritten }
+    }
+
+    init(url: URL, localOnly: Bool = false) throws {
         self.url = url
+        self.localOnly = localOnly
+        if localOnly { try Self.requireLocal(url, expected: url) }
         // File coordination gives providers a chance to materialize a requested file.
         var error: NSError?
         var read: Result<Data, Error>?
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { file in
-            read = Result { try Data(contentsOf: file) }
+            read = Result {
+                if localOnly { try Self.requireLocal(file, expected: url) }
+                return try Data(contentsOf: file)
+            }
         }
         if let error { throw error }
         guard let data = try read?.get() else { throw StorageIssue.missing }
@@ -89,11 +107,16 @@ final class OpenFile: @unchecked Sendable {
         // Swift String equality folds canonically equivalent Unicode. Source
         // files must preserve exact bytes, including normalization changes.
         if !overwrite && saved.utf8.elementsEqual(content.utf8) { return }
+        if localOnly { try Self.requireLocal(url, expected: url) }
         let bytes = try decoded.data(content)
+        if localOnly && bytes.count > 16 * 1024 * 1024 {
+            throw AppError("The new text would exceed 16 MB.")
+        }
         var error: NSError?
         var writeError: Error?
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { path in
             do {
+                if localOnly { try Self.requireLocal(path, expected: url) }
                 if !overwrite {
                     guard FileManager.default.fileExists(atPath: path.path) else { throw StorageIssue.missing }
                     guard try Data(contentsOf: path) == lastWritten else { throw StorageIssue.conflict }

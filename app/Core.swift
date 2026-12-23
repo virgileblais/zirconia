@@ -133,6 +133,11 @@ struct FileOrder: Codable, Equatable {
     var descending = false
 }
 
+struct FileCandidates: Decodable {
+    let paths: [String]
+    let deferred, oversized: Int
+}
+
 struct IndexState: Decodable {
     let busy: Bool
     let visited, indexed, failed, deferred, total: Int
@@ -230,6 +235,9 @@ final class Vault: @unchecked Sendable {
     }
     func search(_ query: String, names: Bool = false, limit: Int = 100) throws -> [Entry] {
         try core(names ? "names" : "search", query, String(limit), vault: handle)
+    }
+    func candidates(_ options: [String: Any]) throws -> FileCandidates {
+        try core("candidates", "", encodeJSON(options), vault: handle)
     }
     func resolve(_ target: String, from source: String) -> String? {
         try? core("resolve", source, target, vault: handle) as String?
