@@ -12,12 +12,27 @@ import Foundation
         let wide = FormattingLayout(tools: standard)
         precondition(wide.slots.map(\.tool) == standard)
         precondition(wide.overflow == [.callout, .codeBlock, .divider])
+        let first = wide.destination(at: CGPoint(x: 2, y: 10))
+        let end = wide.destination(at: CGPoint(x: wide.width - 1, y: 12))
+        let outside = wide.destination(at: CGPoint(x: 42, y: 80))
+        precondition(wide.placing(.width, at: first) == [.width] + standard.dropLast())
+        precondition(wide.placing(.text, at: end) == standard.dropFirst() + [.text])
+        precondition(wide.placing(.italic, at: outside) == standard.filter { $0 != .italic })
+        let saved = wide.placing(.divider, at: first)
+        precondition(FormattingTool.restore(saved.map(\.rawValue) + ["removed", "divider"]) == saved)
+        precondition(FormattingTool.restore([]) == [] && FormattingTool.restore(nil) == standard)
+        let hidden = FormattingLayout(tools: [], available: 65)
+        precondition(hidden.slots.isEmpty && hidden.width <= 65)
         for available in 48...1000 {
             let layout = FormattingLayout(tools: standard, available: CGFloat(available))
             let all = layout.slots.map(\.tool) + layout.overflow
             precondition(layout.width <= CGFloat(available))
             precondition(Set(all) == Set(FormattingTool.allCases) && all.count == FormattingTool.allCases.count)
             precondition(layout.slots.allSatisfy { $0.frame.maxX <= layout.more.minX })
+            for (index, slot) in layout.slots.enumerated() {
+                precondition(layout.placing(slot.tool, at: .insert(index)) == standard)
+                precondition(layout.placing(slot.tool, at: .insert(index + 1)) == standard)
+            }
         }
     }
     private static func run() throws {

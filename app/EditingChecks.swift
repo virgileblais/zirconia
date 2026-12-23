@@ -9,6 +9,17 @@ extension Verification {
             toolbar.submenu(.text)?.items.map(\.title) == ["Paragraph"] + (1...6).map { "Heading \($0)" }
                 && toolbar.submenu(.list)?.items.map(\.title) == ["Bullet List", "Numbered List", "Checkbox List"],
             "Separate text styles from a single list menu")
+        if let options = toolbar.moreMenu().item(withTitle: "Customize Toolbar")?.submenu {
+            options.performActionForItem(at: options.indexOfItem(withTitle: "Bold"))
+            let saved = app.prefs.stringArray(forKey: "formattingToolbarItems")
+            check(
+                !toolbar.tools.contains(.bold) && FormattingTool.restore(saved) == toolbar.tools,
+                "Removing a formatting tool updates its persisted order")
+            options.performActionForItem(at: options.indexOfItem(withTitle: "Restore Defaults"))
+            check(toolbar.tools == FormattingTool.standard, "Restore all default tools")
+        } else {
+            check(false, "Offer toolbar customization even if all buttons are removed")
+        }
         for (tool, expected) in [(FormattingTool.quote, "> x"), (.superscript, "^x^"), (.subscriptText, "~x~")] {
             editor.load("x", path: "Formatting.md", live: true)
             editor.focus(NSRange(location: 0, length: 1))

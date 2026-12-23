@@ -10,6 +10,12 @@ enum FormattingTool: String, CaseIterable {
         .link, .quote, .list, .table, .attachment, .width,
     ]
 
+    static func restore(_ saved: [String]?) -> [Self] {
+        guard let saved else { return standard }
+        var seen = Set<Self>()
+        return saved.compactMap(Self.init(rawValue:)).filter { seen.insert($0).inserted }
+    }
+
     var title: String {
         switch self {
         case .text: return "Paragraph Style"
@@ -60,6 +66,11 @@ struct FormattingLayout {
         let tool: Tool
         let frame: CGRect
     }
+    enum Destination: Equatable {
+        case insert(Int)
+        case remove
+    }
+    let tools: [Tool]
     let slots: [Slot]
     let separators: [CGFloat]
     let more: CGRect
@@ -67,6 +78,7 @@ struct FormattingLayout {
     var width: CGFloat { more.maxX + 8 }
 
     init(tools: [Tool], available: CGFloat = .greatestFiniteMagnitude) {
+        self.tools = tools
         let compact = available < 320
         let step: CGFloat = compact ? 29 : 32
         var x: CGFloat = 8
@@ -95,5 +107,20 @@ struct FormattingLayout {
         overflow =
             Array(tools.dropFirst(visible.count))
             + Tool.allCases.filter { !Tool.standard.contains($0) && !tools.contains($0) }
+    }
+
+    func destination(at point: CGPoint) -> Destination {
+        let bounds = CGRect(x: 0, y: 0, width: width, height: 40)
+        guard bounds.insetBy(dx: -6, dy: -6).contains(point) else { return .remove }
+        return .insert(slots.firstIndex(where: { point.x < $0.frame.midX }) ?? slots.count)
+    }
+
+    func placing(_ tool: Tool, at destination: Destination) -> [Tool] {
+        var result = tools.filter { $0 != tool }
+        if case .insert(let gap) = destination {
+            let index = tools.prefix(gap).filter { $0 != tool }.count
+            result.insert(tool, at: index)
+        }
+        return result
     }
 }
