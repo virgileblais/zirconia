@@ -86,7 +86,14 @@ final class WorkspaceView: Panel {
         find.editor = editor
         find.onClose = { [weak self] in self?.closeFind() }
         toast.alignment = .center
-        toast.pin(to: toastGlass.content)
+        toast.translatesAutoresizingMaskIntoConstraints = false
+        let content = toastGlass.content
+        content.addSubview(toast)
+        NSLayoutConstraint.activate([
+            toast.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            toast.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            toast.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -32),
+        ])
         toastGlass.isHidden = true
         add(page, toastGlass)
     }
@@ -135,6 +142,7 @@ final class WorkspaceView: Panel {
     func notice(_ message: String) {
         hideNotice?.cancel()
         toast.stringValue = message
+        toast.toolTip = message
         toastGlass.isHidden = false
         needsLayout = true
         let work = DispatchWorkItem { [weak self] in self?.toastGlass.isHidden = true }
