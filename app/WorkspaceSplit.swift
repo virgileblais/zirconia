@@ -1,12 +1,13 @@
 import AppKit
 
-/// AppKit supplies the floating sidebar, its material and the resize boundary.
+/// AppKit supplies the sidebar, its material and the resize boundary.
 /// The editor remains inside the safe area of the adjacent pane. Only AppKit's
 /// extension of the document edges may pass underneath the file tree.
 final class WorkspaceSplit: NSSplitViewController {
     let files: NSSplitViewItem
     let document: NSSplitViewItem
     let find = NSSplitViewItemAccessoryViewController()
+    let status = NSSplitViewItemAccessoryViewController()
     let background: NSBackgroundExtensionView
     private let preferredWidth: NSLayoutConstraint
 
@@ -54,6 +55,9 @@ final class WorkspaceSplit: NSSplitViewController {
         find.isHidden = true
         workspace.find.isHidden = true
         document.topAlignedAccessoryViewControllers = [find]
+        status.view = workspace.status
+        status.isHidden = true
+        document.bottomAlignedAccessoryViewControllers = [status]
 
         super.init(nibName: nil, bundle: nil)
         splitView.isVertical = true

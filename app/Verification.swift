@@ -180,6 +180,19 @@ final class Verification {
         check(
             scroll.contentInsets.top > 0 && abs(scroll.contentView.bounds.minY + scroll.contentInsets.top) < 1,
             "Open the first line below the native toolbar")
+        let clip = scroll.contentView
+        let top = clip.bounds.origin
+        let bottom = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: editor.text.frame.height)).origin
+        clip.scroll(to: bottom)
+        if let block = editor.model.blocks.first(where: { $0.kind == "embed" }) {
+            editor.blockView(at: block.start)?.onHeightChange?()
+        }
+        check(
+            scroll.contentInsets.bottom > 0 && bottom.y > top.y && abs(clip.bounds.minY - bottom.y) < 1
+                && app.view.split?.document.bottomAlignedAccessoryViewControllers.first?.view === app.view.status,
+            "Keep the last line above the system status area when an embed redraws")
+        clip.scroll(to: top)
+        scroll.reflectScrolledClipView(clip)
         let header = app.view.header
         let actions = header.actions.menu
         actions.delegate?.menuNeedsUpdate?(actions)

@@ -221,10 +221,9 @@ final class WorkspaceView: Panel {
     var star: ToolbarCommand { header.star }
     let find = FindBar()
     let page = Panel(fill: .page)
-    private let status = label("", 11.5, .regular, .mutedInk)
+    let status = label("", 11.5, .regular, .labelColor)
     private let readShield = Panel()
     var positionText: String { status.stringValue }
-    private let bottomLine = Panel(fill: NSColor.hairline.withAlphaComponent(0.7))
     private let toast = label("", 12.5, .medium, .ink)
     private let toastGlass = Glass(radius: 15)
     private var hideNotice: DispatchWorkItem?
@@ -261,21 +260,18 @@ final class WorkspaceView: Panel {
         toast.alignment = .center
         toast.pin(to: toastGlass.content)
         toastGlass.isHidden = true
-        add(page, bottomLine, status, toastGlass)
+        add(page, toastGlass)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
         let w = bounds.width
         let h = bounds.height
-        let area = w
         header.fit(in: window, width: w, sidebarVisible: sidebarVisible)
         let y = editable ? 0 : safeAreaInsets.top
-        page.place(0, y, area, h - y - 38)
-        bottomLine.place(19, h - 38, w - 39, 1)
-        status.place(29, h - 28, w - 55, 17)
-        let tw = min(area - 30, ceil(toast.intrinsicContentSize.width) + 38)
-        toastGlass.place((area - tw) / 2, h - 94, tw, 36)
+        page.place(0, y, w, h - y - (editable ? 0 : safeAreaInsets.bottom))
+        let tw = min(w - 30, ceil(toast.intrinsicContentSize.width) + 38)
+        toastGlass.place((w - tw) / 2, h - safeAreaInsets.bottom - 56, tw, 36)
     }
 
     // Hold the last frame, including its toolbar and position, until the
@@ -299,6 +295,7 @@ final class WorkspaceView: Panel {
         editable = view == nil
         editor.isHidden = !editable
         hasFile = !path.isEmpty
+        split?.status.isHidden = !hasFile
         star.isEnabled = hasFile
         hasNote = editable && fileKind == .markdown
         sourcePreview = path.supportsSourcePreview

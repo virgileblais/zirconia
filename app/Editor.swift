@@ -199,7 +199,9 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     private var embeds = [InlineContent]()
     private var lastBlockSource = [Int: String]()
     private var selectionTick = 0
-    private var visualHeight: CGFloat = 0
+    private var viewportHeight: CGFloat {
+        max(1, scroll.contentSize.height - scroll.contentInsets.top - scroll.contentInsets.bottom)
+    }
     private var parseQueue = DispatchQueue(label: "Zirconia.parse", qos: .userInitiated)
     private var observer: NSObjectProtocol?
     private var visibleStyled: NSRange?
@@ -315,10 +317,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             repaint = job
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.035, execute: job)
         }
-        if visualHeight != bounds.height {
-            visualHeight = bounds.height
-            text.minSize.height = max(1, bounds.height)
-        }
+        let height = viewportHeight
+        if text.minSize.height != height { text.minSize.height = height }
     }
 
     @discardableResult private func setInsets() -> Bool {
@@ -494,7 +494,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             timing.mark("Layout text")
             let height = ceil(manager.usedRect(for: container).maxY + 2 * text.textContainerInset.height + 44)
             text.setFrameSize(
-                NSSize(width: max(1, scroll.contentSize.width), height: max(height, scroll.contentSize.height)))
+                NSSize(width: max(1, scroll.contentSize.width), height: max(height, viewportHeight)))
             for (i, widget, size) in placements {
                 let glyph = manager.glyphIndexForCharacter(at: i)
                 let rect = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
@@ -505,9 +505,12 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         timing.mark("Place AppKit blocks")
         if keepScroll {
-            let maxY = max(0, text.bounds.height - scroll.contentSize.height)
-            scroll.contentView.scroll(to: NSPoint(x: 0, y: min(oldOrigin.y, maxY)))
-            scroll.reflectScrolledClipView(scroll.contentView)
+            // The clip view accounts for the toolbar and both split item
+            // accessories, including changes to the height of Find.
+            let clip = scroll.contentView
+            let target = NSRect(origin: oldOrigin, size: clip.bounds.size)
+            clip.scroll(to: clip.constrainBoundsRect(target).origin)
+            scroll.reflectScrolledClipView(clip)
         }
         if !embeds.isEmpty { DispatchQueue.main.async { [weak self] in self?.updateEmbeds() } }
         if large {
