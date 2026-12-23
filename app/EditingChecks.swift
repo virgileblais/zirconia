@@ -38,6 +38,26 @@ extension Verification {
         editor.setLive(true)
         editor.selectionSettled()
         check(editor.copySource() == "**bold**", "Preserve explicit source selection across mode changes")
+        for marker in ["**", "~~", "==", "__", "`", "^"] {
+            editor.load("a 💎 b", path: "Wrap.mdx", live: true)
+            editor.focus(editor.source.ns.range(of: "💎"))
+            for key in marker { text.insertText(String(key), replacementRange: text.selectedRange()) }
+            check(
+                editor.source == "a \(marker)💎\(marker) b" && editor.source.slice(editor.sourceSelection) == "💎",
+                "Enclose a Unicode selection with \(marker)")
+        }
+        for (indent, remaining) in [("\t\t", "\t"), ("    ", "  ")] {
+            let base = "- Item\n  - Child\n"
+            editor.load(base + indent + "- [ ] Task", path: "Tasks.md", live: true)
+            editor.focus(NSRange(location: base.units + indent.units + 6, length: 0))
+            text.doCommand(by: #selector(NSResponder.insertBacktab(_:)))
+            check(
+                editor.source == base + remaining + "- [ ] Task"
+                    && editor.sourceSelection.location == editor.source.ns.range(of: "Task").location,
+                "Shift-Tab removes one list level and preserves the insertion point")
+            text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+            check(editor.source == base + indent + "- [ ] Task", "Tab restores one list level")
+        }
         editor.load("", path: "", live: false)
     }
 }

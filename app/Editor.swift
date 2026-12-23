@@ -57,6 +57,17 @@ final class NoteTextView: NSTextView {
         }
         editor.transferSelection(to: .general, cut: true)
     }
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let selected = selectedRange()
+        if selected.length > 0, !hasMarkedText(),
+            replacementRange.location == NSNotFound || replacementRange == selected,
+            let token = (string as? String) ?? (string as? NSAttributedString)?.string,
+            editor?.surroundSelection(with: token) == true
+        {
+            return
+        }
+        super.insertText(string, replacementRange: replacementRange)
+    }
     private func attachments(from board: NSPasteboard) -> [IncomingAttachment] {
         guard editor?.markdown == true, let type = board.availableType(from: Self.attachmentTypes) else { return [] }
         if type == .fileURL {
@@ -85,7 +96,7 @@ final class NoteTextView: NSTextView {
             return
         }
         if let string = NSPasteboard.general.string(forType: .string) {
-            insertText(
+            super.insertText(
                 string.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\0", with: ""),
                 replacementRange: selectedRange())
         } else {
@@ -815,6 +826,10 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if markdown && !text.hasMarkedText() {
+            if commandSelector == #selector(NSResponder.insertBacktab(_:)) { return indentList(outdent: true) }
+            if commandSelector == #selector(NSResponder.insertTab(_:)) { return indentList(outdent: false) }
+        }
         guard commandSelector == #selector(NSResponder.insertNewline(_:)), !text.hasMarkedText() else { return false }
         let cursor = sourceSelection
         if cursor.length != 0 { return false }
@@ -848,6 +863,71 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
 
     // MARK: Markdown operations
+
+    // Keep the original text selected, so two separate '*' keystrokes
+    // produce **bold** and a second '=' completes a highlight.
+    func surroundSelection(with token: String) -> Bool {
+        guard markdown, token.utf8.count <= 3 else { return false }
+        let closing: String
+        switch token {
+        case "*", "**", "***", "_", "__", "___", "~", "~~", "^", "=", "==", "`", "``", "```":
+            closing = token
+        case "[": closing = "]"
+        case "[[": closing = "]]"
+        default: return false
+        }
+        let range = projection.rawRange(text.selectedRange()).clamped(to: source.units)
+        guard range.length > 0 else { return false }
+        replace(
+            range, with: token + source.slice(range) + closing,
+            select: NSRange(location: range.location + token.units, length: range.length))
+        return true
+    }
+
+    private func indentList(outdent: Bool) -> Bool {
+        let selection = sourceSelection
+        let range = source.ns.lineRange(for: selection)
+        var lines = source.slice(range).components(separatedBy: "\n")
+        let pattern = #"^[ \t]*(?:[-+*]|\d+[.)])(?:[ \t]+|$)"#
+        guard let first = lines.first, first.range(of: pattern, options: .regularExpression) != nil else {
+            return false
+        }
+        let prefix = first.prefix { $0 == " " || $0 == "\t" }
+        if outdent && prefix.isEmpty { return true }
+        var step = "\t"
+        if prefix.last == " " {
+            // Follow the indentation of the closest shallower list item.
+            var width = min(prefix.count, 2)
+            var position = range.location
+            for _ in 0..<128 where position > 0 {
+                let previous = source.line(at: position - 1)
+                let line = source.slice(previous)
+                position = previous.location
+                let count = line.prefix { $0 == " " || $0 == "\t" }.count
+                if count < prefix.count && line.range(of: pattern, options: .regularExpression) != nil {
+                    width = min(4, prefix.count - count)
+                    break
+                }
+            }
+            step = String(repeating: " ", count: width)
+        }
+        var start = selection.location
+        var end = selection.end
+        var offset = range.location
+        for i in lines.indices {
+            let line = lines[i]
+            defer { offset += line.units + 1 }
+            guard !line.isEmpty else { continue }
+            let removed = outdent ? line.prefix(step.units).prefix { $0 == " " || $0 == "\t" }.count : 0
+            let insert = outdent ? "" : step
+            lines[i] = insert + line.dropFirst(removed)
+            if offset <= selection.location { start += insert.units - min(removed, selection.location - offset) }
+            if offset <= selection.end { end += insert.units - min(removed, selection.end - offset) }
+        }
+        replace(
+            range, with: lines.joined(separator: "\n"), select: NSRange(location: start, length: max(0, end - start)))
+        return true
+    }
 
     func toggle(_ heading: Heading) {
         let cursor = sourceSelection
