@@ -86,6 +86,17 @@ extension Verification {
             text.doCommand(by: #selector(NSResponder.insertTab(_:)))
             check(editor.source == base + indent + "- [ ] Task", "Tab restores one list level")
         }
+        editor.load("- First level", path: "Nested.md", live: true)
+        editor.focus(NSRange(location: editor.source.units, length: 0))
+        text.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        check(
+            editor.source == "- First level\n\t- " && text.string == "• First level\n\t- "
+                && editor.model.headings.isEmpty,
+            "Return then Tab keeps the parent visible as a list while the child is empty")
+        text.insertText("S", replacementRange: text.selectedRange())
+        editor.focus(editor.sourceSelection)
+        check(text.string == "• First level\n\t- S", "Keep the bullet after the first child letter")
         editor.load("One two three", path: "Color.md", live: true)
         editor.focus(NSRange(location: 4, length: 3))
         let highlight = app.view.toolbar.highlight
