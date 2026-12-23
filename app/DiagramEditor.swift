@@ -13,8 +13,9 @@ final class DiagramEditor: Panel, NSTextViewDelegate {
     let done = ActionButton(title: "Done", tip: "Apply diagram changes (⌘↩)", size: 13, weight: .medium)
     let cancel = ActionButton(title: "Cancel", tip: "Cancel", size: 13, weight: .medium)
     private let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    private var commit: ((String) -> Bool)?
 
-    @discardableResult static func show(in window: NSWindow, source: String, commit: @escaping (String) -> Void)
+    @discardableResult static func show(in window: NSWindow, source: String, commit: @escaping (String) -> Bool)
         -> DiagramEditor?
     {
         guard window.attachedSheet == nil else { return nil }
@@ -26,12 +27,11 @@ final class DiagramEditor: Panel, NSTextViewDelegate {
         panel.title = "Mermaid Diagram"
         panel.isReleasedWhenClosed = false
         panel.contentView = editor
+        editor.commit = commit
         editor.code.string = source
         editor.refresh()
         panel.initialFirstResponder = editor.code
-        window.beginSheet(panel) { response in
-            if response == .OK { commit(editor.code.string) }
-        }
+        window.beginSheet(panel)
         panel.makeFirstResponder(editor.code)
         return editor
     }
@@ -77,8 +77,24 @@ final class DiagramEditor: Panel, NSTextViewDelegate {
         add(sourceLabel, previewLabel, well, preview, hint, cancel, done)
     }
     required init?(coder: NSCoder) { fatalError() }
-    private func end(_ code: NSApplication.ModalResponse) {
-        if let window { window.sheetParent?.endSheet(window, returnCode: code) }
+    private func end(_ response: NSApplication.ModalResponse) {
+        guard let window, let parent = window.sheetParent else { return }
+        // A sibling tab or a sync provider may have replaced the editor's
+        // source. Validate and apply together before dismissing the draft.
+        if response == .OK && commit?(code.string) != true {
+            commit = nil
+            hint.stringValue = "The note changed. Copy your draft before closing."
+            hint.textColor = .systemOrange
+            done.title = "Copy Draft"
+            done.toolTip = "Copy Mermaid source (⌘↩)"
+            done.run = { [weak self] in
+                if let self { copyString(self.code.string) }
+            }
+            cancel.title = "Close"
+            return
+        }
+        commit = nil
+        parent.endSheet(window, returnCode: response)
     }
     func textDidChange(_ notification: Notification) { refresh() }
     private func refresh() {
@@ -104,7 +120,7 @@ final class DiagramEditor: Panel, NSTextViewDelegate {
         code.setFrameSize(
             NSSize(width: scroll.contentSize.width, height: max(scroll.contentSize.height, code.frame.height)))
         preview.place(right, 38, bounds.width - right - 18, height)
-        hint.place(20, bounds.height - 42, 170, 19)
+        hint.place(20, bounds.height - 42, bounds.width - 236, 19)
         cancel.place(bounds.width - 210, bounds.height - 50, 92, 33)
         done.place(bounds.width - 110, bounds.height - 50, 92, 33)
     }

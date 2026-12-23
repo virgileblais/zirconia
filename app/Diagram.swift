@@ -126,8 +126,10 @@ final class DiagramWidget: InlineContent {
     @discardableResult func openEditor() -> DiagramEditor? {
         guard let window else { return nil }
         return DiagramEditor.show(in: window, source: source) { [weak self] updated in
-            guard let self, updated != self.source else { return }
-            self.onChange?(DiagramFence.wrap(updated, original: self.original))
+            guard let self, let change = self.onChange, (self.superview as? NoteTextView)?.isEditable == true
+            else { return false }
+            if updated != self.source { change(DiagramFence.wrap(updated, original: self.original)) }
+            return true
         }
     }
     override func mouseDown(with event: NSEvent) {
@@ -154,10 +156,14 @@ final class DiagramWidget: InlineContent {
 extension SourceEditor {
     func insertDiagram() {
         guard let window else { return }
-        let chosen = source.slice(sourceSelection)
+        let stamp = revision
+        let range = sourceSelection
+        let chosen = source.slice(range)
         let input = chosen.isEmpty ? "flowchart LR\n    A[Idea] --> B[Note]" : chosen
         DiagramEditor.show(in: window, source: input) { [weak self] text in
-            self?.insertBlock(DiagramFence.wrap(text))
+            guard let self, self.revision == stamp, self.text.isEditable else { return false }
+            self.insertBlock(DiagramFence.wrap(text), at: range)
+            return true
         }
     }
 }

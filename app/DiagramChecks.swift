@@ -102,7 +102,7 @@ extension Verification {
                                 self.check(
                                     editor.source == original && self.app.window.attachedSheet == nil,
                                     "Cancel insertion without modifying the note")
-                                done()
+                                self.testDiagramConflict(path: path, block: block.start, draft: changed, done)
                             }
                         }
                     }
@@ -110,5 +110,49 @@ extension Verification {
             }
         }
         app.open(path)
+    }
+
+    private func testDiagramConflict(path: String, block: Int, draft: String, _ done: @escaping () -> Void) {
+        let editor = app.editor
+        guard let widget = editor.blockView(at: block) as? DiagramWidget, let sheet = widget.openEditor() else {
+            check(false, "Reopen the diagram before an external change")
+            finish()
+            return
+        }
+        sheet.code.insertText(draft, replacementRange: NSRange(location: 0, length: sheet.code.string.units))
+        let updated = "# Project flow\n\nAnother tab removed the diagram.\n"
+        do {
+            try Data(updated.utf8).write(to: app.fixture.appendingPathComponent(path), options: .atomic)
+        } catch {
+            check(false, error.localizedDescription)
+            finish()
+            return
+        }
+        app.checkExternalChange()
+        eventually("Reload an external change while editing a diagram", editor.source == updated && self.app.loaded) {
+            sheet.done.performClick(nil)
+            self.check(
+                self.app.window.attachedSheet?.contentView === sheet && sheet.code.string == draft
+                    && sheet.done.title == "Copy Draft" && editor.source == updated,
+                "Preserve a detached diagram draft without overwriting the newer note")
+            sheet.cancel.performClick(nil)
+            self.after(0.35) {
+                editor.insertDiagram()
+                guard let insertion = self.app.window.attachedSheet?.contentView as? DiagramEditor else {
+                    self.check(false, "Open a new diagram for insertion")
+                    self.finish()
+                    return
+                }
+                let initial = insertion.code.string
+                editor.replace(NSRange(location: updated.units, length: 0), with: "New text\n")
+                insertion.done.performClick(nil)
+                self.check(
+                    insertion.code.string == initial && insertion.done.title == "Copy Draft"
+                        && editor.source == updated + "New text\n",
+                    "Keep a new diagram draft when its insertion range goes stale")
+                insertion.cancel.performClick(nil)
+                self.after(0.35, done)
+            }
+        }
     }
 }
