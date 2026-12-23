@@ -4,21 +4,22 @@ private final class FolderMatchRow: NSTableCellView {
     let toggle = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     let file = label("", 13, .medium, .ink)
     let folder = label("", 11.5, .regular, .mutedInk)
-    let count = label("", 12, .medium, .zircon)
+    let count = label("", 12, .medium, .secondaryLabelColor)
     override var isFlipped: Bool { true }
     override init(frame: NSRect) {
         super.init(frame: frame)
         count.alignment = .right
+        count.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         folder.lineBreakMode = .byTruncatingMiddle
         add(toggle, file, folder, count)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
-        toggle.place(8, 13, 21, 22)
+        toggle.place(8, bounds.midY - 11, 21, 22)
         file.place(36, 5, bounds.width - 105, 18)
-        folder.place(36, 24, bounds.width - 52, 16)
-        count.place(bounds.width - 69, 6, 56, 17)
+        folder.place(36, 24, bounds.width - 105, 16)
+        count.placeCount(bounds.width - 69, centerY: bounds.midY, width: 56)
     }
 }
 
@@ -29,6 +30,9 @@ extension Workspace {
             x: 0, y: 0, width: min(840, window.frame.width - 42), height: min(575, window.frame.height - 95))
         let panel = NSPanel(contentRect: area, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.titlebarAppearsTransparent = true
         panel.title = "Find and Replace in \(session.vault.root.lastPathComponent)"
         panel.contentMinSize = NSSize(width: 660, height: 420)
         let search = FolderReplace(frame: area)
@@ -53,6 +57,7 @@ extension Workspace {
 /// Preview and apply are separate actions. A change to any input discards
 /// the entire pending preview. An edit is never written from a stale query.
 final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTableViewDataSource {
+    let glass = Glass(radius: 20, interactive: true)
     weak var workspace: Workspace?
     weak var session: VaultSession?
     let options = FindOptions()
@@ -75,7 +80,7 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
     private var following: String?
     private let all = NSButton(checkboxWithTitle: "Select All", target: nil, action: nil)
     private let scroll = NSScrollView()
-    private let list = Panel(fill: .page, radius: 10, stroke: .hairline)
+    private let list = Panel()
     let table = NSTableView()
     let detail = ChangePreview()
     private let indicator = NSProgressIndicator()
@@ -99,8 +104,10 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        glass.pin(to: self)
         for control in inputs {
             configurePatternField(control)
+            control.bezelStyle = .roundedBezel
             control.delegate = self
         }
         find.placeholderString = "Find in folder"
@@ -152,7 +159,7 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
         nextPage.run = { [weak self] in self?.changePage(back: false) }
         pageNumber.alignment = .center
         setupTable()
-        add(
+        glass.content.add(
             previousPage, pageNumber, nextPage,
             find, options, preview, replacement, includeLabel, include, excludeLabel, exclude, all, list, detail, hint,
             indicator, status, issues, close, apply)
@@ -198,7 +205,7 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
         exclude.place(col + 92, 82, col - 58, 26)
         all.place(26, 124, fileWidth - (previousPage.isHidden ? 15 : 112), 22)
         previousPage.place(fileWidth - 89, 122, 24, 26)
-        pageNumber.place(fileWidth - 65, 126, 55, 18)
+        pageNumber.placeCount(fileWidth - 65, centerY: 135, width: 55)
         nextPage.place(fileWidth - 10, 122, 24, 26)
         list.place(18, 154, fileWidth, h - 213)
         scroll.place(3, 5, fileWidth - 6, list.bounds.height - 10)
@@ -207,7 +214,7 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
         hint.place(44, (h - 3) / 2, w - 88, 84)
         indicator.place(18, h - 38, 17, 17)
         let left: CGFloat = progress == nil ? 20 : 43
-        status.place(left, h - 39, w - left - (issues.isHidden ? 280 : 367), 20)
+        status.placeCount(left, centerY: h - 29.5, width: w - left - (issues.isHidden ? 280 : 367))
         issues.place(w - 364, h - 44, 83, 29)
         close.place(w - 273, h - 46, 91, 33)
         apply.place(w - 173, h - 46, 155, 33)

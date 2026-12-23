@@ -1,6 +1,7 @@
 SHELL := /bin/bash
 APP_NAME := Zirconia
 VERSION := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' app/Info.plist)
+ICON_FILE := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' app/Info.plist)
 TARGET := $(shell uname -m)-apple-macosx26.0
 SDK := $(shell xcrun --sdk macosx --show-sdk-path)
 CONFIG ?= release
@@ -22,7 +23,7 @@ else
     LINK_FLAGS += -framework ScreenCaptureKit
 endif
 
-.PHONY: all debug run test verify bench check
+.PHONY: all debug run test test-headless verify bench check
 all: $(EXE)
 
 debug:
@@ -41,7 +42,7 @@ $(EXE): $(LIB) $(SWIFT) app/Info.plist app/Bridge.h Makefile build/Zirconia.icns
 	cp app/Info.plist "$(APP)/Contents/"
 	rsync -a --delete --delete-excluded --exclude=.DS_Store Resources/ "$(APP)/Contents/Resources/"
 	gzip -dc Vendor/Mermaid/mermaid.min.js.gz > "$(APP)/Contents/Resources/mermaid.min.js"
-	cp build/Zirconia.icns "$(APP)/Contents/Resources/"
+	cp build/Zirconia.icns "$(APP)/Contents/Resources/$(ICON_FILE)"
 	swiftc $(SWIFT_FLAGS) $(SWIFT) $(LIB) $(LINK_FLAGS) -o "$@"
 	codesign --force --sign - "$(APP)"
 
@@ -55,20 +56,33 @@ check:
 screenshots: debug
 	bash scripts/test-fixtures.sh build/debug/verification/fixtures
 	ditto tests/Notebook build/debug/verification/Notebook
+	@touch build/debug/verification/started
 	"build/debug/$(APP_NAME).app/Contents/MacOS/$(APP_NAME)" --self-test "$(abspath build/debug)/verification" --glass
+	$(call check-result,build/debug/verification)
 
 run: all
 	open "$(APP)"
 
-test:
+test-headless:
 	cargo test --locked
 	$(MAKE) core-test CONFIG=debug
+
+test: test-headless
 	$(MAKE) verify CONFIG=debug
+
+# Closing the app early can return a successful process status. Only a
+# complete harness run writes a new report with a passing total.
+define check-result
+	@test "$(1)/checks.txt" -nt "$(1)/started" && grep -Eq '^[0-9]+/[0-9]+ checks passed$$' "$(1)/checks.txt" || \
+		{ echo "Zirconia exited before the checks finished" >&2; exit 1; }
+endef
 
 verify: all
 	bash scripts/test-fixtures.sh $(OUTPUT)/verification/fixtures
 	ditto tests/Notebook $(OUTPUT)/verification/Notebook
+	@touch $(OUTPUT)/verification/started
 	"$(EXE)" --self-test "$(abspath $(OUTPUT))/verification"
+	$(call check-result,$(OUTPUT)/verification)
 
 bench:
 	cargo run --release --locked --example benchmark -- 100000
@@ -76,7 +90,7 @@ bench:
 .PHONY: core-test
 core-test: $(LIB)
 	mkdir -p $(OUTPUT)
-	swiftc $(SWIFT_FLAGS) app/Core.swift app/Storage.swift app/Projection.swift app/TextSearch.swift app/FolderEdits.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
+	swiftc $(SWIFT_FLAGS) app/Core.swift app/Storage.swift app/Projection.swift app/TextSearch.swift app/FolderEdits.swift app/FormattingLayout.swift app/TableNavigation.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
 	$(OUTPUT)/CoreChecks
 
 .PHONY: stress

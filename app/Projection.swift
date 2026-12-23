@@ -1,6 +1,43 @@
 import Foundation
 
 extension Markdown {
+    private static let linePrefix = try! NSRegularExpression(
+        pattern:
+            #"^([ \t]*)(#{1,6}(?:[ \t]+|$)|[-*+](?:[ \t]+|$)(?:\[[xX ]\](?:[ \t]+|$))?|\d+[.)](?:[ \t]+|$)|>[ \t]*)?"#)
+
+    /// Match the complete marker, so choosing Bullets on a checkbox
+    /// converts its type instead of toggling the shared dash off.
+    static func applyingPrefix(_ marker: String, to source: String) -> String {
+        var lines = source.components(separatedBy: "\n")
+        let count = lines.count - (source.hasSuffix("\n") ? 1 : 0)
+        let parts = lines.prefix(count).map { line -> (indent: String, kind: String, content: String, checked: Bool) in
+            let match = linePrefix.firstMatch(in: line, range: NSRange(location: 0, length: line.units))!
+            let indent = line.slice(match.range(at: 1))
+            let content = line.ns.substring(from: match.range.end)
+            guard match.range(at: 2).location != NSNotFound else { return (indent, "", content, false) }
+            let previous = line.slice(match.range(at: 2)).trimmed
+            if previous.contains("[") { return (indent, "- [ ] ", content, previous.lowercased().contains("[x]")) }
+            if previous.first?.isNumber == true { return (indent, "1. ", content, false) }
+            if ["+", "*", "-"].contains(previous) { return (indent, "- ", content, false) }
+            return (indent, previous + " ", content, false)
+        }
+        let remove = marker.isEmpty || parts.allSatisfy { $0.kind == marker }
+        for (i, part) in parts.enumerated() {
+            let prefix: String
+            if remove {
+                prefix = ""
+            } else if marker == "1. " {
+                prefix = "\(i+1). "
+            } else if marker == "- [ ] " && part.checked {
+                prefix = "- [x] "
+            } else {
+                prefix = marker
+            }
+            lines[i] = part.indent + prefix + part.content
+        }
+        return lines.joined(separator: "\n")
+    }
+
     // Copy an entire Markdown construct with its delimiters when all of its
     // content is selected. Process inner spans first so **_words_** keeps
     // both wrappers. A partial word or a selection of just a marker is exact.

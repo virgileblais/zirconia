@@ -4,11 +4,13 @@ Choose **Open Folder** (⌘O) or **Open File** (⇧⌘O). You can use a local fo
 
 ## Names, folders and tabs
 
-**⌘N** creates `untitled-1.md` or the next unused number. **⇧⌘N** creates a folder the same way. The name is selected in the file tree, leaving the extension in place. Press Return to accept a name or Escape to keep the current one. The item already exists on disk. Use **Rename** in the context menu, **⌘R** for the current file, or **F2** on a selected row.
+**⌘N** creates `untitled-1.md` or the next available number and places the cursor after `# ` in the editor. Type a title, then press Return to continue writing. **⇧⌘N** creates a folder and selects its name in the file tree. Press Return to accept a folder name or Escape to keep the current one. To rename an existing item, use **Rename** in the context menu, **⌘R** for the current file, or **F2** on a selected row.
 
-Adding or changing the first top-level H1 in a Markdown or MDX file updates the filename after a short pause. For example, `# **Prism** / fire` becomes `Prism - fire.md`. Formatting is removed from the title and the extension is preserved. Headings inside quotes, lists and code blocks do not name the file. An empty first heading or an existing destination leaves the name unchanged. Opening a note, editing only its body or running folder replacement does not rename it.
+Adding or changing the first top-level H1 in a Markdown or MDX file updates the filename after a short pause. For example, `# **Prism** / fire` becomes `prism-fire.md`. Zirconia lowercases the heading, joins words with hyphens, and keeps the file extension. Headings inside quotes, lists and code blocks do not name the file. An empty first heading or an existing destination leaves the name unchanged. Opening a note, editing only its body or running folder replacement does not rename it.
 
-Drag a file or directory onto a folder to move it. Drop it on the background of the tree to return it to the root. Icons, favorites and navigation history follow the move. Links inside other files keep their original text. Right-click the item and choose **Change Icon** to pick a symbol, emoji, swatch or custom color. **Reset** restores the default. The sort button beside **Files** orders each directory by name, file type, date created or date modified. Choose the direction from the same menu.
+Drag a file or directory onto a folder to move it. Drop it on the background of the tree to return it to the root. Icons, favorites and navigation history follow the move. Links inside other files keep their original text. Right-click the item and choose **Change Icon…** to pick a symbol, emoji or color. Use **Choose Image…** for an SVG, PNG, or another image supported by macOS. Zirconia keeps a small copy in this Mac’s preferences. Moving the original image leaves your icon intact. **Reset** restores the default. The sort button beside **Files** orders each directory by name, file type, date created or date modified. Choose the direction from the same menu.
+
+Click a folder in the top-left breadcrumb trail to reveal it in the sidebar. The trail contains only parent folders inside the open folder, so it stays empty for files at the root. To pin a file, right-click it and choose **Add to Favorites** or press **⌘D** while reading it.
 
 Command-click or middle-click a file in the tree to open it in a new tab. **⌘T** creates a blank tab in the same folder. Use **Window → Move Tab to New Window** to split a tab out. **⌥⌘N** duplicates the current view in a second window. Each tab keeps its own selection, navigation and undo history. Use **⌘O** to change folders in the active tab.
 
@@ -17,6 +19,10 @@ When two tabs show the same note, changes automatically appear in a clean tab. I
 ## Editing
 
 **Live** shows formatted Markdown and reveals the source on the active line. **Raw** shows all the source, including YAML front matter. SVG, text OBJ, text STL and RTF files use the same switch between the rendered view and source. Binary files stay in Live. MDX components remain text. Documents above 1 MiB use Raw with visible-range coloring.
+
+The **Text** menu switches between a paragraph and six heading levels. Block Quote has its own button. The list menu offers bullet, numbered and checkbox lists. The toolbar also includes superscript and subscript.
+
+Drag a button along the formatting bar to reposition it. Drag it off the bar to remove it. Under **… → Customize Toolbar**, check a tool to add it or choose **Restore Defaults**. The layout applies across windows on this Mac. When space is tight, the **…** menu holds commands that no longer fit.
 
 - Copy or cut a complete formatted span in Live to include its delimiters. Selecting just part of a word copies that part. Select the `###` on an active line to copy the literal markers. Raw always copies the selected source.
 - Select text, then type `**`, `_`, `~~`, `==`, `^`, `~` or a backtick to wrap it. Write `H~2~O` for a subscript and `x^2^` for a superscript.
@@ -84,8 +90,6 @@ For multiple files, press **⇧⌥⌘F** or right-click a directory and choose *
 1. Choose a content mode. Use comma-separated file globs in **Include** and **Exclude**. A bare `*.md` matches any depth. A slash anchors the mask at the open folder, as in `Research/**/*.md`. Use `Archive/` to omit a root directory or `**/draft*` for drafts anywhere.
 2. Choose **Preview**. Check and uncheck files, then use the arrows beside the path to review individual matches. The open button jumps to the match. An empty replacement removes matched text.
 3. Apply the checked files on this page. A page holds up to 500 candidates and aims to keep staged text and original bytes within 64 MiB. The arrows above the file list move between pages. **Undo Changes** is available until you change pages or close the sheet.
-
-![A regex replacement preview with individually selectable files and before and after text](FolderSearch.png)
 
 Each write rechecks the on-disk bytes. This also applies to Undo. Conflicting files, mixed line endings, cloud-only files and files above 16 MiB are skipped. Click **Details** to review issues. Edits apply to each file independently.
 
@@ -161,7 +165,12 @@ The optional fields after the type specify an SF Symbol or emoji, then a color. 
 
 ## Tables
 
-Click a cell to see its source in the formula field. Double-click or start typing to edit. Press Return to calculate. Select a cell and press **⌘V** to paste a rectangular block of tab-separated data, including spreadsheet formulas. The table expands to fit. **⌘C** copies calculated values for the selected cell, row or column. Choose **Copy Table Values** in the table menu to include all data and headings. The first data row is row 1. The header row holds names only. Column headers open a menu for sorting, filling down, conditional formatting, and copying links. Use the plus controls under a table to add rows or columns.
+Double-click a cell or press **F2** to edit its value or formula in place. Typing with a cell selected replaces its contents. Double-click a column heading to edit its name. The first data row is row 1.
+
+- **Return** commits the cell and inserts a row below it. **Tab** moves forward and adds a row after the last cell. **Shift-Tab** moves back. Use the arrow keys to move between cells.
+- **Escape** cancels an edit. Press it again to leave the table. Clicking elsewhere ends the selection.
+- Drag a row number or column heading to reorder the table. Direct formula references follow the moved cells. Right-click the row, column or cell for commands such as inserting, deleting, sorting, filling or copying a link.
+- **⌘V** pastes a rectangular block of tab-separated data, including spreadsheet formulas. The table expands to fit. **⌘C** copies calculated values for the selected cell, row or column.
 
 ```markdown
 | Item | Count | Price | Total |

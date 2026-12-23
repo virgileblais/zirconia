@@ -60,6 +60,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         view = WorkspaceView(frame: NSRect(origin: .zero, size: size))
         super.init()
         window.title = "Zirconia"
+        window.titleVisibility = .hidden
         window.tabbingIdentifier = "Zirconia"
         window.tab.title = "New Tab"
         window.isReleasedWhenClosed = false
@@ -163,11 +164,19 @@ final class Workspace: NSObject, NSWindowDelegate {
         updateHistoryButtons()
         view.back.run = { [weak self] in self?.navigate(back: true) }
         view.forward.run = { [weak self] in self?.navigate(back: false) }
-        view.star.run = { [weak self] in if let self { self.favorite(self.current) } }
-        view.mode.onChange = { [weak self] live in self?.setLive(live) }
-        view.header.populateMenu = { [weak self] menu in
+        view.header.sidebar.run = { [weak self] in self?.toggleSidebar() }
+        view.header.onFolder = { [weak self] path in
             guard let self else { return }
-            self.fileMenu(self.current.isEmpty ? nil : Entry(path: self.current), into: menu)
+            if !self.view.sidebarVisible { self.toggleSidebar() }
+            self.nav.select(path)
+        }
+        view.mode.onChange = { [weak self] live in self?.setLive(live) }
+        let toolbarKey = "formattingToolbarItems"
+        view.toolbar.restore(prefs.stringArray(forKey: toolbarKey))
+        view.toolbar.onCustomize = { [weak manager] items in
+            guard let manager else { return }
+            manager.prefs.set(items, forKey: toolbarKey)
+            for workspace in manager.workspaces { workspace.view.toolbar.restore(items) }
         }
         view.toolbar.onLink = { [weak self] in self?.insertLink() }
         view.toolbar.widthButton.run = { [weak self] in self?.toggleWidth() }
@@ -177,10 +186,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         view.toolbar.onImport = { [weak self] in self?.importFiles() }
         editor.onSearch = { [weak self] in self?.searchVault($0) }
         editor.onChanged = { [weak self] text in self?.didEdit(text) }
-        editor.onParsed = { [weak self] in
-            self?.view.updatePosition()
-        }
-        editor.onPosition = { [weak self] in self?.view.updatePosition() }
+        editor.onModeChanged = { [weak self] live in self?.view.mode.selectedSegment = live ? 0 : 1 }
         editor.onOpen = { [weak self] in self?.follow($0) }
         editor.onAttachments = { [weak self] items in self?.attach(items) }
         editor.onWiki = { [weak self] range in self?.insertLink(range: range) }
@@ -214,6 +220,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         setLive(current.supportsSourcePreview ? file != nil : !editor.live)
     }
     func setLive(_ on: Bool) {
+        commitFieldEdit()
         if current.supportsSourcePreview && loaded {
             if on != (file == nil) { open(current, record: false, asSource: !on) }
             view.mode.selectedSegment = file == nil ? 0 : 1
@@ -281,12 +288,11 @@ final class Workspace: NSObject, NSWindowDelegate {
                 open(initial, asSource: selection != nil, selection: selection)
             } else {
                 editor.load("", path: "", live: false)
-                window.representedURL = nil
                 let placeholder = EmptyPreview(
                     next.root.lastPathComponent,
                     detail: "Choose a file in the sidebar or press ⌘P to find one.", icon: "folder", button: "New Note"
                 ) { [weak self] in self?.create() }
-                view.show(path: "", view: placeholder, fileKind: .other, favorite: false)
+                view.show(path: "", view: placeholder, fileKind: .other)
                 window.title = next.root.lastPathComponent + " — Zirconia"
                 window.tab.title = blank ? "New Tab" : next.root.lastPathComponent
                 window.tab.toolTip = next.root.path
@@ -383,7 +389,6 @@ final class Workspace: NSObject, NSWindowDelegate {
         loaded = false
         edited = false
         saveBlocked = false
-        window.representedURL = url
         window.title = url.lastPathComponent
         window.tab.title = Entry(path: path).title
         window.tab.toolTip = path
@@ -395,15 +400,13 @@ final class Workspace: NSObject, NSWindowDelegate {
             guard let self, readGeneration == token && self.vault === vault else { return }
             timing.mark("Await note")
             let doc = item?.0
-            let favorite = nav.favorites.contains(path)
             pendingSelection = nil
             file = doc
             if let doc {
-                view.show(path: path, fileKind: kind, favorite: favorite)
+                view.show(path: path, fileKind: kind)
                 view.layoutSubtreeIfNeeded()
                 editor.load(doc.decoded.content, path: path, live: !prefersRaw, prepared: item?.1)
                 headingOnDisk = editor.model.title
-                view.updatePosition()
                 if placeCaretAtEnd {
                     editor.focus(NSRange(location: editor.source.units, length: 0))
                 } else if !fragment.isEmpty {
@@ -425,7 +428,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                     self?.view.notice("Timestamp link copied")
                 }
                 preview = media
-                view.show(path: path, view: media, fileKind: kind, favorite: favorite)
+                view.show(path: path, view: media, fileKind: kind)
                 if let model = media.content as? ModelView { window.makeFirstResponder(model.canvas) }
                 if requestSource {
                     view.notice("This file is binary or has an unsupported encoding. Showing its preview.")
@@ -466,7 +469,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                                 "Couldn’t open this file", detail: error.localizedDescription,
                                 icon: "exclamationmark.triangle", button: "Try Again"
                             ) { [weak self] in self?.open(path, record: false) },
-                            fileKind: kind, favorite: self.nav.favorites.contains(path))
+                            fileKind: kind)
                         self.nav.revealPendingSelection()
                         self.show(error)
                     }
@@ -514,12 +517,10 @@ final class Workspace: NSObject, NSWindowDelegate {
                     file.retarget(url)
                     editor.retargetNote(current)
                     resetHeading(editor.currentHeading)
-                    window.representedURL = url
                     window.title = url.lastPathComponent
                     window.tab.title = Entry(path: current).title
                     window.tab.toolTip = current
                     nav.select(current, reveal: false)
-                    view.setStar(nav.favorites.contains(current))
                 } else {
                     open(next.path, record: false, asSource: next.selection != nil, selection: next.selection)
                 }

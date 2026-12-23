@@ -1,6 +1,7 @@
 import AppKit
 
 private final class GridHeader: NSTableHeaderCell {
+    var dataIndex = -1
     var letter = ""
     var selected = false
     override func draw(withFrame frame: NSRect, in controlView: NSView) {
@@ -29,25 +30,56 @@ private final class GridHeader: NSTableHeaderCell {
     }
 }
 
+private final class GridHeaderView: NSTableHeaderView {
+    var menuForColumn: ((Int) -> NSMenu?)?
+    var selectColumn: ((Int, Bool) -> Void)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let i = column(at: convert(event.locationInWindow, from: nil))
+        return i > 0 ? menuForColumn?(i - 1) : nil
+    }
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let i = column(at: point)
+        if i > 0 && headerRect(ofColumn: i).insetBy(dx: 4, dy: 0).contains(point) {
+            // Finish a pending cell edit in its original column before
+            // AppKit begins tracking the drag and reorders its views.
+            let edit = event.clickCount == 2
+            selectColumn?(i - 1, edit)
+            if edit { return }
+        }
+        super.mouseDown(with: event)
+    }
+}
+
 private final class GridTable: NSTableView {
     var select: ((Int, Int, Bool) -> Void)?
     var menuFor: ((Int, Int) -> NSMenu?)?
+    var onBlur: (() -> Void)?
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        onBlur?()
+        return true
+    }
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         let row = row(at: p)
         let col = column(at: p)
-        if row >= 0 && col >= 0 {
-            window?.makeFirstResponder(self)
-            select?(row, col - 1, event.clickCount == 2)
+        if col >= 0 && (row >= 0 || numberOfRows == 0) {
+            select?(max(0, row), col - 1, col > 0 && event.clickCount == 2)
+            // The gutter starts an AppKit row drag. Inside a data cell
+            // the same gesture is reserved for the inline editor.
+            if col == 0 && row >= 0 { super.mouseDown(with: event) }
         } else {
             super.mouseDown(with: event)
         }
     }
     override func menu(for event: NSEvent) -> NSMenu? {
         let p = convert(event.locationInWindow, from: nil)
-        return menuFor?(row(at: p), column(at: p) - 1)
+        let i = column(at: p)
+        return i < 0 ? nil : menuFor?(max(0, row(at: p)), i - 1)
     }
-    var key: ((UInt16) -> Bool)?
+    var key: ((UInt16, Bool) -> Bool)?
     var copyCells: (() -> String)?
     var pasteCells: ((String) -> Void)?
     var startTyping: ((NSEvent) -> Void)?
@@ -58,7 +90,11 @@ private final class GridTable: NSTableView {
         if let value = NSPasteboard.general.string(forType: .string) { pasteCells?(value) }
     }
     override func keyDown(with event: NSEvent) {
-        if key?(event.keyCode) == true { return }
+        if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+            key?(event.keyCode, event.modifierFlags.contains(.shift)) == true
+        {
+            return
+        }
         if event.modifierFlags.intersection([.command, .control, .function]).isEmpty,
             let chars = event.characters, !chars.isEmpty, chars.rangeOfCharacter(from: .controlCharacters) == nil
         {
@@ -86,17 +122,15 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
     private(set) var sheet: Sheet
     private let scroll = NSScrollView()
     private let grid = GridTable()
-    private let address = label("A1", 11.5, .semibold, .zircon)
-    private let formula = NSTextField()
-    private let fx = iconView("function", .secondaryLabelColor, 12)
-    private let addRow = ActionButton("plus", title: " Row", tip: "Add a row", size: 11.5, color: .mutedInk)
-    private let addColumn = ActionButton("plus", title: " Column", tip: "Add a column", size: 11.5, color: .mutedInk)
-    private let actions = ActionButton("ellipsis.circle", tip: "Table actions")
-    private let reveal = ActionButton(
-        "chevron.left.forwardslash.chevron.right", tip: "Edit Markdown source", size: 12, color: .mutedInk)
-    private let line = Panel(fill: .hairline)
+    private static let rowType = NSPasteboard.PasteboardType("com.virgileblais.Zirconia.table-row")
+    private let input = NSTextField()
+    private let editorBox = Panel(fill: .textBackgroundColor, stroke: .keyboardFocusIndicatorColor)
+    private enum Selection { case cell, row, column }
     private(set) var row = 0, col = 0
-    private var selection: String = "cell"
+    private var selection: Selection?
+    var isActive: Bool { selection != nil }
+    private var editing: Selection?
+    var onExit: (() -> Void)?
     var tableLink = ""
     var onNotice: ((String) -> Void)?
     private var gridWidth: CGFloat = 0
@@ -113,7 +147,13 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         stroke = .hairline
         grid.dataSource = self
         grid.delegate = self
-        grid.headerView = NSTableHeaderView(frame: NSRect(x: 0, y: 0, width: 1, height: 31))
+        let header = GridHeaderView(frame: NSRect(x: 0, y: 0, width: 1, height: 31))
+        header.menuForColumn = { [weak self] c in
+            self?.select(-1, c)
+            return self?.menuForSelection()
+        }
+        header.selectColumn = { [weak self] c, edit in self?.select(-1, c, edit: edit) }
+        grid.headerView = header
         grid.rowHeight = 30
         grid.style = .plain
         grid.intercellSpacing = .zero
@@ -121,7 +161,10 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         grid.backgroundColor = .page
         grid.gridStyleMask = [.solidHorizontalGridLineMask, .solidVerticalGridLineMask]
         grid.gridColor = .hairline
-        grid.allowsColumnReordering = false
+        grid.allowsColumnReordering = true
+        grid.registerForDraggedTypes([Self.rowType])
+        grid.setDraggingSourceOperationMask(.move, forLocal: true)
+        grid.setDraggingSourceOperationMask([], forLocal: false)
         grid.columnAutoresizingStyle = .noColumnAutoresizing
         grid.allowsColumnResizing = true
         grid.allowsMultipleSelection = false
@@ -133,52 +176,30 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         }
         grid.copyCells = { [weak self] in self?.selectedValues ?? "" }
         grid.pasteCells = { [weak self] in self?.apply("paste", value: $0) }
+        grid.onBlur = { [weak self] in
+            if self?.editing == nil { self?.deactivate() }
+        }
         grid.startTyping = { [weak self] event in
-            guard let self, !self.sheet.rows.isEmpty else { return }
-            self.select(self.row, self.col, edit: true)
-            self.formula.currentEditor()?.keyDown(with: event)
+            self?.startEditing()
+            self?.input.currentEditor()?.keyDown(with: event)
         }
-        grid.key = { [weak self] code in
-            guard let self else { return false }
-            switch code {
-            case 36, 76: self.select(self.row, self.col, edit: true)
-            case 123: self.select(self.row, max(0, self.col - 1))
-            case 124, 48: self.select(self.row, min(self.sheet.headers.count - 1, self.col + 1))
-            case 125: self.select(min(self.sheet.rows.count - 1, self.row + 1), self.col)
-            case 126: self.select(max(0, self.row - 1), self.col)
-            case 51, 117: self.apply("set")
-            default: return false
-            }
-            return true
-        }
+        grid.key = { [weak self] code, shift in self?.handleKey(code, shift: shift) ?? false }
         scroll.hasHorizontalScroller = true
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.borderType = .noBorder
         scroll.documentView = grid
-        formula.isBordered = false
-        formula.focusRingType = .none
-        formula.drawsBackground = false
-        formula.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        formula.cell?.isScrollable = true
-        formula.usesSingleLineMode = true
-        formula.placeholderString = "Enter a value or formula"
-        formula.delegate = self
-        formula.setAccessibilityLabel("Selected cell value or formula")
-        formula.target = self
-        formula.action = #selector(commit)
-        address.alignment = .center
-        actions.run = { [weak self] in
-            guard let self else { return }
-            self.menuForSelection().show(below: self.actions)
-        }
-        reveal.run = { [weak self] in self?.onSource?() }
-        addRow.run = { [weak self] in self?.apply("row") }
-        addColumn.run = { [weak self] in self?.apply("column") }
-        add(scroll, line, address, formula, fx, actions, addRow, addColumn, reveal)
+        input.isBordered = false
+        input.focusRingType = .none
+        input.drawsBackground = false
+        input.font = .systemFont(ofSize: 13)
+        input.cell?.isScrollable = true
+        input.usesSingleLineMode = true
+        input.delegate = self
+        editorBox.addSubview(input)
+        addSubview(scroll)
         buildColumns()
-        select(0, 0)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -188,6 +209,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         for i in -1..<sheet.headers.count {
             let column = NSTableColumn(identifier: .init(String(i)))
             let head = GridHeader(textCell: i < 0 ? "" : sheet.headers[i])
+            head.dataIndex = i
             head.letter = i < 0 ? "" : NoteAnchor.column(i)
             column.headerCell = head
             column.minWidth = i < 0 ? 38 : 95
@@ -199,14 +221,14 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
     }
 
     override func preferredSize(width: CGFloat) -> NSSize {
-        NSSize(width: width, height: CGFloat(max(1, min(sheet.rows.count, 9))) * 30 + 70)
+        NSSize(width: width, height: CGFloat(max(1, min(sheet.rows.count, 9))) * 30 + 33)
     }
 
     override func layout() {
         super.layout()
         let w = bounds.width
         let h = bounds.height
-        scroll.place(1, 1, w - 2, h - 38)
+        scroll.place(1, 1, w - 2, h - 2)
         if gridWidth != w {
             gridWidth = w
             let columns = CGFloat(sheet.headers.count)
@@ -215,38 +237,27 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
                 column.width = i == grid.tableColumns.count - 1 ? max(96, w - 40 - width * (columns - 1)) : width
             }
         }
-        line.place(0, h - 37, w, 1)
-        let y = h - 33
-        address.place(3, y + 7, 44, 17)
-        fx.place(46, y + 4, 16, 20)
-        addColumn.isHidden = w < 450
-        addRow.isHidden = w < 385
-        let extra: CGFloat = w >= 450 ? 130 : w >= 385 ? 54 : 0
-        formula.place(69, y + 5, w - 141 - extra, 20)
-        addRow.place(w - 69 - extra, y, 54, 28)
-        addColumn.place(w - 144, y, 75, 28)
-        reveal.place(w - 66, y, 29, 28)
-        actions.place(w - 35, y, 29, 28)
+        positionInput()
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { sheet.rows.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row r: Int) -> NSView? {
-        guard let tableColumn, let c = Int(tableColumn.identifier.rawValue), c >= -1, c < sheet.headers.count,
+        guard let c = (tableColumn?.headerCell as? GridHeader)?.dataIndex, c >= -1, c < sheet.headers.count,
             sheet.rows.indices.contains(r)
         else { return nil }
         let id = NSUserInterfaceItemIdentifier("Cell")
         let cell = (grid.makeView(withIdentifier: id, owner: self) as? GridCell) ?? GridCell()
         cell.identifier = id
         let active =
-            (selection == "row" && r == row) || (selection == "col" && c == col)
-            || (selection == "cell" && r == row && c == col)
+            (selection == .row && r == row) || (selection == .column && c == col)
+            || (selection == .cell && r == row && c == col)
         let color = c < 0 ? "" : sheet.colors[r][c]
         cell.fill =
             active
             ? NSColor.zircon.withAlphaComponent(0.085)
             : color.isEmpty ? nil : NSColor.named(color).withAlphaComponent(0.14)
-        cell.stroke = active && selection == "cell" ? NSColor.labelColor.withAlphaComponent(0.55) : nil
+        cell.stroke = active && selection == .cell ? NSColor.labelColor.withAlphaComponent(0.55) : nil
         let value = c < 0 ? String(r + 1) : sheet.values[r][c]
         cell.value.stringValue = value
         let mono = c < 0 || (c >= 0 && sheet.rows[r][c].hasPrefix("="))
@@ -262,90 +273,272 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
             let a = sheet.alignment[c]
             cell.value.alignment = a.hasSuffix(":") ? (a.hasPrefix(":") ? .center : .right) : .left
         }
-        cell.toolTip = c >= 0 ? sheet.rows[r][c] : nil
+        cell.toolTip = c >= 0 ? sheet.rows[r][c] : "Drag to move row \(r + 1)"
         return cell
     }
 
     func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn) {
-        guard let c = Int(tableColumn.identifier.rawValue), c >= 0 else { return }
-        select(-1, c)
-        if let header = grid.headerView {
-            let rect = header.headerRect(ofColumn: c + 1)
-            menuForSelection().popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.maxY), in: header)
+        guard let c = grid.tableColumns.firstIndex(of: tableColumn), c > 0 else { return }
+        if selection != .column || col != c - 1 { select(-1, c - 1) }
+    }
+
+    func tableView(_ tableView: NSTableView, shouldReorderColumn columnIndex: Int, toColumn newColumnIndex: Int) -> Bool
+    {
+        sheet.allowsColumnDrag(from: columnIndex, to: newColumnIndex)
+    }
+
+    func tableView(_ tableView: NSTableView, didDrag tableColumn: NSTableColumn) {
+        guard let from = (tableColumn.headerCell as? GridHeader)?.dataIndex, from >= 0,
+            let i = grid.tableColumns.firstIndex(of: tableColumn), i > 0, i - 1 != from
+        else { return }
+        // Commit once on release, even when the drag passed several columns.
+        if !apply("moveColumn", atColumn: from, target: i - 1) {
+            grid.moveColumn(i, toColumn: from + 1)
         }
+    }
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard sheet.rows.indices.contains(row) else { return nil }
+        let item = NSPasteboardItem()
+        item.setString(String(row), forType: Self.rowType)
+        return item
+    }
+
+    private func draggedRow(_ info: NSDraggingInfo) -> Int? {
+        guard info.draggingSource as? NSTableView === grid,
+            let value = info.draggingPasteboard.string(forType: Self.rowType)
+        else { return nil }
+        return Int(value)
+    }
+
+    func tableView(
+        _ tableView: NSTableView, validateDrop info: NSDraggingInfo,
+        proposedRow row: Int, proposedDropOperation operation: NSTableView.DropOperation
+    ) -> NSDragOperation {
+        guard let from = draggedRow(info) else { return [] }
+        var gap = row
+        if operation == .on && sheet.rows.indices.contains(row) {
+            let y = grid.convert(info.draggingLocation, from: nil).y
+            if y >= grid.rect(ofRow: row).midY { gap += 1 }
+        }
+        guard sheet.rowDestination(from: from, above: gap) != nil else { return [] }
+        grid.setDropRow(gap, dropOperation: .above)
+        return .move
+    }
+
+    func tableView(
+        _ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation
+    ) -> Bool {
+        guard let from = draggedRow(info), let to = sheet.rowDestination(from: from, above: row) else { return false }
+        return apply("moveRow", atRow: from, target: to)
     }
 
     func select(_ r: Int, _ c: Int, edit: Bool = false) {
-        selection = r < 0 ? "col" : c < 0 ? "row" : "cell"
+        if window?.firstResponder !== grid, window?.makeFirstResponder(grid) == false { return }
+        selection = r < 0 ? .column : c < 0 ? .row : .cell
         row = min(max(0, r), max(0, sheet.rows.count - 1))
         col = min(max(0, c), sheet.headers.count - 1)
+        refreshSelection()
+        if !sheet.rows.isEmpty && selection != .column { grid.scrollRowToVisible(row) }
+        if selection != .row { grid.scrollColumnToVisible(col + 1) }
+        if edit { startEditing() }
+    }
+
+    private func deactivate() {
+        guard selection != nil else { return }
+        selection = nil
+        refreshSelection()
+    }
+
+    private func refreshSelection() {
         for (i, column) in grid.tableColumns.enumerated() {
-            (column.headerCell as? GridHeader)?.selected = i == col + 1 && selection == "col"
+            (column.headerCell as? GridHeader)?.selected = i == col + 1 && selection == .column
         }
         grid.headerView?.needsDisplay = true
         grid.reloadData()
-        if !sheet.rows.isEmpty { grid.scrollRowToVisible(row) }
-        grid.scrollColumnToVisible(col + 1)
-        address.stringValue = NoteAnchor.column(col) + String(row + 1)
-        formula.stringValue = sheet.rows.isEmpty ? "" : sheet.rows[row][col]
-        formula.isEnabled = !sheet.rows.isEmpty
-        if edit && formula.isEnabled {
-            window?.makeFirstResponder(formula)
-            formula.selectText(nil)
+    }
+
+    private func positionInput() {
+        guard let editing else { return }
+        let rect: NSRect
+        if editing == .column, let header = grid.headerView {
+            rect = header.headerRect(ofColumn: col + 1)
+        } else {
+            rect = grid.frameOfCell(atColumn: col + 1, row: row)
         }
+        editorBox.frame = rect
+        input.place(8, (rect.height - 19) / 2, rect.width - 16, 19)
+    }
+
+    private func startEditing() {
+        guard isActive && editing == nil else { return }
+        if selection != .column && sheet.rows.isEmpty { apply("row") }
+        if selection == .column, let header = grid.headerView {
+            editing = .column
+            input.stringValue = sheet.headers[col]
+            input.setAccessibilityLabel("Column name")
+            header.addSubview(editorBox, positioned: .above, relativeTo: nil)
+        } else {
+            guard sheet.rows.indices.contains(row) else { return }
+            editing = .cell
+            input.stringValue = sheet.rows[row][col]
+            input.setAccessibilityLabel("Value or formula for \(address)")
+            grid.addSubview(editorBox, positioned: .above, relativeTo: nil)
+        }
+        positionInput()
+        if window?.makeFirstResponder(input) == true {
+            input.selectText(nil)
+        } else {
+            editing = nil
+            editorBox.removeFromSuperview()
+        }
+    }
+
+    private var address: String { NoteAnchor.column(col) + String(row + 1) }
+
+    func handleKey(_ code: UInt16, shift: Bool = false) -> Bool {
+        switch code {
+        case 36, 76: advance(.enter)
+        case 48: advance(shift ? .backtab : .tab)
+        case 120: startEditing()
+        case 123: select(row, max(0, col - 1))
+        case 124: select(row, min(sheet.headers.count - 1, col + 1))
+        case 125: select(selection == .column ? 0 : row + 1, col)
+        case 126: select(max(0, row - 1), col)
+        case 51, 117:
+            if selection == .cell && !sheet.rows.isEmpty { apply("set") }
+        case 53:
+            deactivate()
+            onExit?()
+        default: return false
+        }
+        return true
     }
 
     var selectedValues: String {
-        guard sheet.rows.indices.contains(row) else { return "" }
+        guard isActive, sheet.rows.indices.contains(row) else { return "" }
         switch selection {
-        case "row": return sheet.values[row].joined(separator: "\t")
-        case "col": return sheet.values.map { $0[col] }.joined(separator: "\n")
+        case .row: return sheet.values[row].joined(separator: "\t")
+        case .column: return sheet.values.map { $0[col] }.joined(separator: "\n")
         default: return sheet.values[row][col]
         }
     }
-    private func copyGrid() {
-        copyString(([sheet.headers] + sheet.values).map { $0.joined(separator: "\t") }.joined(separator: "\n"))
-        onNotice?("Table values copied")
-    }
-    @objc private func commit() {
-        guard !sheet.rows.isEmpty else { return }
-        if formula.stringValue != sheet.rows[row][col] { apply("set", value: formula.stringValue) }
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard let editing, !textView.hasMarkedText() else { return false }
+        let step: TableAdvance?
+        switch command {
+        case #selector(NSResponder.insertNewline(_:)): step = .enter
+        case #selector(NSResponder.insertTab(_:)): step = .tab
+        case #selector(NSResponder.insertBacktab(_:)): step = .backtab
+        case #selector(NSResponder.cancelOperation(_:)): step = nil
+        default: return false
+        }
+        let value = textView.string
+        // End field editing before reloading any rows. AppKit also calls
+        // controlTextDidEndEditing on this path, so commit exactly once.
+        self.editing = nil
+        window?.makeFirstResponder(grid)
+        editorBox.removeFromSuperview()
+        guard let step else { return true }
+        if editing == .column {
+            if value != sheet.headers[col] { apply("header", value: value) }
+            switch step {
+            case .enter:
+                if sheet.rows.isEmpty { apply("row") }
+                select(0, col)
+            case .tab: select(-1, col + 1, edit: true)
+            case .backtab: select(-1, col - 1, edit: true)
+            }
+        } else {
+            advance(step, value: value)
+        }
+        return true
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
-        if (obj.userInfo?["NSTextMovement"] as? Int) == NSTextMovement.cancel.rawValue {
-            select(row, col)
-        } else {
-            commit()
+        guard let editing else { return }
+        let value = input.stringValue
+        self.editing = nil
+        editorBox.removeFromSuperview()
+        deactivate()
+        guard obj.userInfo?["NSTextMovement"] as? Int != NSTextMovement.cancel.rawValue else { return }
+        if editing == .column {
+            if value != sheet.headers[col] { apply("header", value: value) }
+        } else if sheet.rows.indices.contains(row), value != sheet.rows[row][col] {
+            apply("set", value: value)
         }
     }
 
-    func apply(_ action: String, value: String = "", op: String = "", color: String = "") {
-        guard !applying else { return }
+    private func advance(_ step: TableAdvance, value: String? = nil) {
+        do {
+            let result = try sheet.advance(step, row: row, col: col, value: value)
+            install(result.sheet, row: result.row, col: result.col, edit: value != nil && step != .enter)
+        } catch { onNotice?(error.localizedDescription) }
+    }
+
+    private func install(_ next: Sheet, row r: Int, col c: Int, edit: Bool = false) {
+        let changed = next.source != sheet.source
+        let resized = next.headers.count != sheet.headers.count
+        sheet = next
+        if resized {
+            buildColumns()
+        } else {
+            // Keep the user's column widths and AppKit's dragged column.
+            for (i, column) in grid.tableColumns.dropFirst().enumerated() {
+                guard let head = column.headerCell as? GridHeader else { continue }
+                if head.dataIndex != i || head.stringValue != sheet.headers[i] {
+                    head.dataIndex = i
+                    head.stringValue = sheet.headers[i]
+                    head.letter = NoteAnchor.column(i)
+                }
+            }
+            grid.headerView?.needsDisplay = true
+        }
+        if isActive {
+            select(r, c, edit: edit)
+        } else {
+            grid.reloadData()
+        }
+        if changed {
+            needsLayout = true
+            onChange?(next.source)
+        }
+    }
+
+    @discardableResult
+    func apply(
+        _ action: String, value: String = "", op: String = "", color: String = "", atRow r: Int? = nil,
+        atColumn c: Int? = nil, target: Int? = nil
+    ) -> Bool {
+        guard !applying else { return false }
         applying = true
         defer { applying = false }
         do {
-            let next = try Sheet.read(
-                sheet.source,
-                action: ["action": action, "row": row, "col": col, "value": value, "op": op, "color": color])
-            guard next.source != sheet.source else { return }
-            let headerChanged = sheet.headers != next.headers
-            sheet = next
-            if headerChanged { buildColumns() }
-            let r = action == "row" ? next.rows.count - 1 : row
-            let c = action == "column" ? next.headers.count - 1 : col
-            select(r, c)
-            needsLayout = true
-            onChange?(next.source)
+            let next = try sheet.edit(
+                action, row: r ?? row, col: c ?? col, value: value, op: op, color: color, target: target)
+            if action == "moveRow", let target {
+                install(next, row: target, col: -1)
+            } else if action == "moveColumn", let target {
+                install(next, row: -1, col: target)
+            } else {
+                let nextRow = action == "row" ? next.rows.count - 1 : r ?? row
+                let nextColumn = action == "column" ? next.headers.count - 1 : c ?? col
+                install(next, row: nextRow, col: nextColumn)
+            }
+            return true
         } catch {
-            select(row, col)
             if let onNotice { onNotice(error.localizedDescription) } else { presentError(error) }
+            return false
         }
     }
 
     override func jump(_ anchor: NoteAnchor) {
         guard case .grid(_, let r, let c) = anchor else { return }
-        if (r ?? 0) >= sheet.rows.count || (c ?? 0) >= sheet.headers.count {
+        guard r != nil || c != nil else {
+            deactivate()
+            return
+        }
+        guard r.map(sheet.rows.indices.contains) ?? true, c.map(sheet.headers.indices.contains) ?? true else {
             onNotice?("That cell is outside this table.")
             return
         }
@@ -369,43 +562,75 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         else { return }
         apply("format", value: input[1], op: input[0], color: input[2])
     }
-    private func menuForSelection() -> NSMenu {
-        let m = NSMenu()
-        m.entry("Edit \(address.stringValue)", "pencil") { [weak self] in
-            if let self { self.select(self.row, self.col, edit: true) }
+    func menuForSelection() -> NSMenu {
+        let menu = NSMenu()
+        if !sheet.rows.isEmpty {
+            menu.entry("Copy", "doc.on.doc") { [weak self] in self?.grid.copy(nil) }
+            if selection == .cell {
+                menu.entry("Paste", "doc.on.clipboard") { [weak self] in self?.grid.paste(nil) }
+            }
         }
-        m.entry("Rename Column…", "textformat") { [weak self] in
-            guard let self,
-                let input = prompt("Rename column", fields: [PromptField("Heading", self.sheet.headers[self.col])])
-            else { return }
-            self.apply("header", value: input[0])
+        switch selection {
+        case .row:
+            menu.entry("Copy Row Link", "link") { [weak self] in
+                if let self { self.copy("row=\(self.row + 1)") }
+            }
+        case .column:
+            menu.entry("Copy Column Link", "link") { [weak self] in
+                if let self { self.copy("col=\(NoteAnchor.column(self.col))") }
+            }
+        case .cell where !sheet.rows.isEmpty:
+            menu.entry("Copy Cell Link", "link") { [weak self] in
+                if let self { self.copy("cell=" + self.address) }
+            }
+            if row + 1 < sheet.rows.count || col + 1 < sheet.headers.count { menu.separator() }
+            if row + 1 < sheet.rows.count {
+                menu.entry("Fill Down", "arrow.down.to.line") { [weak self] in self?.apply("fill") }
+            }
+            if col + 1 < sheet.headers.count {
+                menu.entry("Fill Right", "arrow.right.to.line") { [weak self] in self?.apply("fillRight") }
+            }
+        default: break
         }
-        m.separator()
-        m.entry("Sort Ascending", "arrow.up") { [weak self] in self?.apply("sort") }
-        m.entry("Sort Descending", "arrow.down") { [weak self] in self?.apply("sort", value: "desc") }
-        m.entry("Fill Down", "arrow.down.to.line") { [weak self] in self?.apply("fill") }
-        m.entry("Fill Right", "arrow.right.to.line") { [weak self] in self?.apply("fillRight") }
-        m.entry("Conditional Formatting…", "paintpalette") { [weak self] in self?.formatRule() }
-        m.entry("Clear Column Rules") { [weak self] in self?.apply("clear") }
-        m.separator()
-        m.entry("Copy Selected Values", "doc.on.doc") { [weak self] in
-            if let self { copyString(self.selectedValues) }
+        if menu.numberOfItems > 0 { menu.separator() }
+        if sheet.rows.isEmpty {
+            menu.entry("Insert Row", "plus") { [weak self] in self?.apply("row") }
+        } else if selection != .column {
+            let rows = selection == .row ? menu : menu.branch("Row", "rectangle.split.1x2")
+            rows.entry("Insert Row Above", "arrow.up") { [weak self] in self?.apply("insertRow") }
+            rows.entry("Insert Row Below", "arrow.down") { [weak self] in
+                if let self { self.apply("insertRow", atRow: self.row + 1) }
+            }
+            rows.entry("Delete Row", "trash") { [weak self] in self?.apply("deleteRow") }
         }
-        m.entry("Copy Table Values") { [weak self] in self?.copyGrid() }
-        m.entry("Paste Cells", "doc.on.clipboard") { [weak self] in self?.grid.paste(nil) }
-        m.separator()
-        m.entry("Copy Cell Link", "link") { [weak self] in if let self { self.copy("cell=" + self.address.stringValue) }
+        if selection != .row {
+            let columns = selection == .column ? menu : menu.branch("Column", "rectangle.split.2x1")
+            if sheet.rows.count > 1 {
+                columns.entry("Sort Ascending", "arrow.up") { [weak self] in self?.apply("sort") }
+                columns.entry("Sort Descending", "arrow.down") { [weak self] in self?.apply("sort", value: "desc") }
+            }
+            columns.entry("Conditional Formatting…", "paintpalette") { [weak self] in self?.formatRule() }
+            if sheet.rules.contains(where: { $0.col == col }) {
+                columns.entry("Clear Formatting Rules") { [weak self] in self?.apply("clear") }
+            }
+            columns.separator()
+            columns.entry("Insert Column Left", "arrow.left") { [weak self] in self?.apply("insertColumn") }
+            columns.entry("Insert Column Right", "arrow.right") { [weak self] in
+                guard let self else { return }
+                if self.col + 1 == self.sheet.headers.count {
+                    self.apply("column")
+                } else {
+                    self.apply("insertColumn", atColumn: self.col + 1)
+                }
+            }
+            if sheet.headers.count > 1 {
+                columns.entry("Delete Column", "trash") { [weak self] in self?.apply("deleteColumn") }
+            }
         }
-        m.entry("Copy Row Link") { [weak self] in if let self { self.copy("row=\(self.row+1)") } }
-        m.entry("Copy Column Link") { [weak self] in if let self { self.copy("col=\(NoteAnchor.column(self.col))") } }
-        m.separator()
-        m.entry("Add Row", "plus") { [weak self] in self?.apply("row") }
-        m.entry("Add Column", "plus") { [weak self] in self?.apply("column") }
-        m.entry("Insert Row Above", "arrow.up") { [weak self] in self?.apply("insertRow") }
-        m.entry("Insert Column Before", "arrow.left") { [weak self] in self?.apply("insertColumn") }
-        m.entry("Delete Row", "trash") { [weak self] in self?.apply("deleteRow") }
-        if sheet.headers.count > 1 { m.entry("Delete Column", "trash") { [weak self] in self?.apply("deleteColumn") } }
-        m.entry("Edit Markdown Source", "chevron.left.forwardslash.chevron.right") { [weak self] in self?.onSource?() }
-        return m
+        menu.separator()
+        menu.entry("Edit Markdown Source", "chevron.left.forwardslash.chevron.right") { [weak self] in
+            self?.onSource?()
+        }
+        return menu
     }
 }

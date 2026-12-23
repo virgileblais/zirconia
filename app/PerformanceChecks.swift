@@ -151,7 +151,7 @@ final class PerformanceChecks {
             trace(
                 "Note and sidebar both ready: median \(ms(selected[15])), p95 \(ms(selected[28])), worst \(ms(selected[29]))"
             )
-            trace("Kept the previous editor and status visible during all 30 reads")
+            trace("Kept the previous text and selection stable during all 30 reads")
             checkFolderPreview(in: vault)
             return
         }
@@ -159,14 +159,14 @@ final class PerformanceChecks {
         let i = switches.count
         let number = i.isMultiple(of: 2) ? 1 + (i * 9029) % 24999 : total - 1 - (i * 1217)
         let path = (number < 25000 ? "" : "Set \(number/250)/") + "Card \(number).md"
-        let prior = app.view.positionText
+        let prior = app.editor.sourceSelection
         let text = app.editor.text.string
         let begin = now
         app.didLoad = {
             self.app.didLoad = nil
             guard
                 self.app.loaded && self.app.current == path && self.app.editor.source.contains("zircon\(number).")
-                    && self.app.editor.text.isEditable && !self.app.view.positionText.isEmpty
+                    && self.app.editor.text.isEditable && self.app.editor.path == path
             else {
                 self.trace("Wrong file or missing editor after switch \(i)")
                 self.finish(false)
@@ -188,9 +188,9 @@ final class PerformanceChecks {
         app.open(path)
         guard
             !app.loaded && !app.editor.isHidden && !app.editor.text.isEditable && app.editor.text.string == text
-                && !prior.isEmpty && app.view.positionText == prior
+                && app.editor.sourceSelection == prior
         else {
-            trace("Transient empty content or status during switch \(i)")
+            trace("Transient change to text or selection during switch \(i)")
             finish(false)
         }
     }

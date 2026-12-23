@@ -4,7 +4,7 @@
 
 ## Writing
 
-Press **⌘N** for a new note. In Live view, move the cursor into a line to see its Markdown. **⌘⇧E** switches the whole note between Live and Raw. Click a checked box to toggle it, or press Return to continue a list.
+Press **⌘N** and type a title into the first heading. A title of **Foo Bar** names the note **foo-bar.md**. In Live view, move the cursor into a line to see its Markdown. **⌘⇧E** switches the whole note between Live and Raw. Click a checked box to toggle it, or press Return to continue a list.
 
 Select text and try the highlighter. You can write ==blue:blue== or ==green:green== highlights, *italics*, **bold**, ~~strikeout~~, H~2~O and x^2^. Right-click the highlighter to change a color. Use Raw to edit front matter.
 
@@ -25,10 +25,10 @@ Drop a file on the editor or paste a screenshot with **⌘V**. Pasted images and
 
 ## Tables
 
-The first row below the header is row 1. Click any cell to inspect it, then edit in the formula field. Paste cells from a spreadsheet with **⌘V**. The table menu includes sorting, Fill Down, Fill Right and conditional formatting. Relative references move with a filled formula. Use a dollar sign to keep a row fixed.
+The first row below the header is row 1. Double-click a cell to edit it in place. Press Return to insert a row below it. Drag a row number or a column heading to reorder the table. Paste cells from a spreadsheet with **⌘V**. The table menu includes sorting, Fill Down, Fill Right and conditional formatting. Relative references move with a filled formula. Use a dollar sign to keep a row fixed.
 
 Open [[Prism study]] for a working table and an interactive 3D model.
 
 ## Make it yours
 
-Right-click a file or folder to change its icon, move it or reveal it in Finder. Use the star to keep a note at hand. Command-click a file to open another tab.
+Right-click a file or folder to change its icon, move it or reveal it in Finder. Choose **Change Icon… → Choose Image…** to use your own artwork. Press **⌘D** to add a note to Favorites. Drag formatting buttons to rearrange them or drag them off the bar to remove them. Command-click a file to open another tab.

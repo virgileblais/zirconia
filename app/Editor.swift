@@ -165,7 +165,9 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     private(set) var positions = LineIndex()
     private(set) var path = ""
     private(set) var markdown = false
-    private(set) var live = true
+    private(set) var live = true {
+        didSet { if markdown { onModeChanged?(live) } }
+    }
     private var requestedLive = true
     private(set) var model = Markdown()
     private(set) var projection = Projection(source: "", model: Markdown(), live: false, active: nil, folded: [])
@@ -178,8 +180,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         return projection.editingRange(range).clamped(to: source.units)
     }
     var onChanged: ((String) -> Void)?
-    var onPosition: (() -> Void)?
-    var onParsed: (() -> Void)?
+    var onModeChanged: ((Bool) -> Void)?
     var onOpen: ((String) -> Void)?
     var onSearch: ((String) -> Void)?
     var onAttachments: (([IncomingAttachment]) -> Void)?
@@ -188,6 +189,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     var makeBlock: ((Block, String) -> InlineContent?)?
 
     private var editingLine: NSRange?
+    private var continuedHeading: (line: Int, level: Int)?
     private var updating = false
     private(set) var revision = 0
     private var parsed = 0
@@ -303,8 +305,6 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         // AppKit includes the toolbar in the clip view's scrollable inset.
         scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentInsets.top))
         scroll.reflectScrolledClipView(scroll.contentView)
-        onParsed?()
-        onPosition?()
     }
 
     override func layout() {
@@ -348,7 +348,6 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         setInsets()
         redraw(selection: selection)
         text.scrollRangeToVisible(text.selectedRange())
-        onPosition?()
     }
 
     // A paste or regex replacement can take a small note past the limit
@@ -397,8 +396,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         storage.beginEditing()
         for (range, content) in patches { storage.replaceCharacters(in: range, with: content) }
         storage.endEditing()
-        text.typingAttributes = style.typing
         text.setSelectedRange(next.visibleRange(selection).clamped(to: storage.length))
+        setTypingStyle(at: selection.location)
         return true
     }
 
@@ -442,8 +441,11 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             retained.insert(ObjectIdentifier(widget))
             if let table = widget as? TableWidget {
                 table.tableLink = "/\(path.wikiComponent)#table=\(tableIndex[b.start] ?? 1)"
-                if let old = previous[b.start] as? TableWidget, old !== table {
-                    table.select(old.row, old.col)
+                table.onExit = { [weak self, weak table] in
+                    guard let self, let table, let range = self.rangeFor(table) else { return }
+                    let after = min(range.end + 1, self.source.units)
+                    self.focus(NSRange(location: after, length: 0), edit: false)
+                    self.window?.makeFirstResponder(self.text)
                 }
             }
             if widget is EmbedWidget || widget is DiagramWidget { embeds.append(widget) }
@@ -484,9 +486,9 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         storage.setAttributedString(attributed)
         timing.mark("TextKit storage update")
-        text.typingAttributes = style.typing
         let shown = projection.visibleRange(raw).clamped(to: attributed.length)
         text.setSelectedRange(shown)
+        setTypingStyle(at: raw.location)
         // TextKit can lay out ordinary documents incrementally. Embedded views
         // need actual glyph positions, so complete layout only in that case.
         if !large, !placements.isEmpty, let manager = text.layoutManager, let container = text.textContainer {
@@ -505,8 +507,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         timing.mark("Place AppKit blocks")
         if keepScroll {
-            // The clip view accounts for the toolbar and both split item
-            // accessories, including changes to the height of Find.
+            // The clip view accounts for the toolbar and the Find accessory.
             let clip = scroll.contentView
             let target = NSRect(origin: oldOrigin, size: clip.bounds.size)
             clip.scroll(to: clip.constrainBoundsRect(target).origin)
@@ -567,6 +568,58 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
 
     // MARK: Text input and source-level undo
+
+    private func setTypingStyle(at caret: Int) {
+        continuedHeading = nil
+        var attributes = style.typing
+        if live,
+            let heading = model.headings.first(where: {
+                $0.start <= caret && (caret < $0.body || (caret == $0.body && editingLine?.location == $0.start))
+            })
+        {
+            let line = source.line(at: caret)
+            if EditorStyle.headingLevel(in: source, line: line) == nil {
+                // Setext headings get their level from a different line.
+                // Retain it locally until the parser sees the new text.
+                continuedHeading = (line.location, heading.level)
+            }
+            attributes.merge(style.heading(heading.level, first: projection.visibleOffset(heading.start) == 0)) {
+                _, new in new
+            }
+        }
+        text.typingAttributes = attributes
+    }
+
+    // The full parse runs off the input path. Give TextKit the same metrics
+    // for a newly typed marker or separator before it can draw the first frame.
+    private func updateTypingLayout(_ inserted: NSRange) {
+        guard live, let line = editingLine, !text.hasMarkedText() else { return }
+        updating = true
+        defer { updating = false }
+        let visible = projection.visibleRange(line).clamped(to: storage.length)
+        var next = style.typing
+        storage.beginEditing()
+        let inherited = continuedHeading?.line == line.location ? continuedHeading?.level : nil
+        if let level = EditorStyle.headingLevel(in: source, line: line) ?? inherited,
+            !model.spans.contains(where: { $0.kind == "codeblock" && $0.range.includes(line.location) })
+        {
+            let attributes = style.heading(level, first: visible.location == 0)
+            next.merge(attributes) { _, new in new }
+            // A new marker can change the level of the whole paragraph.
+            let changed = inserted.location <= visible.location + 9 ? visible : NSIntersectionRange(visible, inserted)
+            if changed.length > 0 { storage.addAttributes(attributes, range: changed) }
+        } else if visible.length > 0 && storage.attribute(.kern, at: visible.location, effectiveRange: nil) != nil {
+            storage.removeAttribute(.kern, range: visible)
+            storage.addAttributes(next, range: visible)
+        }
+        let string = storage.mutableString
+        for i in inserted.location..<min(inserted.end + 1, storage.length)
+        where string.character(at: i) == 10 && (i == 0 || string.character(at: i - 1) == 10) {
+            storage.addAttribute(.font, value: EditorStyle.separator, range: NSRange(location: i, length: 1))
+        }
+        storage.endEditing()
+        text.typingAttributes = next
+    }
 
     func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?)
         -> Bool
@@ -629,9 +682,10 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         if sizeChanged && large {
             syncModel()
             redraw(selection: selection)
+        } else {
+            updateTypingLayout(NSRange(location: shown.location, length: inserted.units))
         }
         onChanged?(source)
-        onPosition?()
         scheduleParse()
         if !text.hasMarkedText(), markdown, inserted == "[", caret >= 2,
             source.slice(NSRange(location: caret - 2, length: 2)) == "[["
@@ -646,7 +700,6 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     func textViewDidChangeSelection(_ notification: Notification) {
         guard !updating, pendingChange == nil else { return }
-        onPosition?()
         selectionTick += 1
         let tick = selectionTick
         DispatchQueue.main.async { [weak self] in
@@ -681,7 +734,6 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         if parsed != revision {
             if markdown && !large { model = (try? .parse(source)) ?? Markdown() }
             parsed = revision
-            onParsed?()
         }
     }
 
@@ -707,14 +759,13 @@ final class SourceEditor: Panel, NSTextViewDelegate {
                     self.redraw()
                 }
                 self.localTyping = false
-                self.onParsed?()
             }
         }
         scheduled = job
         parseQueue.asyncAfter(deadline: .now() + (value.utf8.count > 64000 ? 0.22 : 0.075), execute: job)
     }
 
-    private func registerEdit(_ range: NSRange, text inserted: String, typing: Bool = false) {
+    private func registerEdit(_ range: NSRange, text inserted: String, typing: Bool = false, reveal: Bool = true) {
         let single =
             typing && range.length == 0 && inserted.units <= 16 && inserted.count == 1
             && !inserted.contains("\n") && !text.hasMarkedText()
@@ -732,7 +783,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         let standalone = !undo.isUndoing && !undo.isRedoing && undo.groupingLevel == 0
         if standalone { undo.beginUndoGrouping() }
         undo.registerUndo(withTarget: self) { editor in
-            editor.replace(patch.range, with: original, select: NSRange(location: range.end, length: 0))
+            editor.replace(
+                patch.range, with: original, select: NSRange(location: range.end, length: 0), reveal: reveal)
         }
         undo.setActionName(typing ? "Typing" : "Edit")
         if standalone { undo.endUndoGrouping() }
@@ -757,7 +809,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     func replace(_ range: NSRange, with replacement: String, select: NSRange? = nil, reveal: Bool = true) {
         guard text.isEditable, range.end <= source.units, !replacement.utf8.contains(0) else { return }
-        registerEdit(range, text: replacement)
+        registerEdit(range, text: replacement, reveal: reveal)
         shiftSourceMarkers(range, by: replacement.units - range.length)
         positions.replace(range, with: replacement)
         source = source.replacing(range, with: replacement)
@@ -773,7 +825,6 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             text.scrollRangeToVisible(text.selectedRange())
         }
         onChanged?(source)
-        onPosition?()
     }
 
     func focus(_ range: NSRange, edit: Bool = true, revealSyntax: Bool = false) {
@@ -793,7 +844,6 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         if edit { window?.makeFirstResponder(text) }
         text.scrollRangeToVisible(text.selectedRange())
-        onPosition?()
     }
 
     func jump(_ fragment: String) {
@@ -804,6 +854,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             return
         }
         if case .grid = anchor, live {
+            if case .grid(_, nil, nil) = anchor { window?.makeFirstResponder(text) }
             focus(NSRange(location: range.location, length: 0), edit: false)
             activeBlocks[range.location]?.jump(anchor)
             text.scrollRangeToVisible(projection.visibleRange(range))
@@ -983,7 +1034,6 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         let inside = cursor.location >= heading.body && cursor.location < heading.end
         editingLine = nil
         redraw(selection: inside ? NSRange(location: heading.start, length: 0) : cursor)
-        onParsed?()
     }
     func foldCurrent() {
         syncModel()
@@ -995,7 +1045,6 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         folds = fold ? Set(model.headings.map(\.start)) : []
         editingLine = nil
         redraw()
-        onParsed?()
     }
 
     func highlight(_ color: String? = "yellow") {
@@ -1035,17 +1084,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
     func prefix(_ marker: String) {
         let r = source.ns.lineRange(for: sourceSelection)
-        let old = source.slice(r)
-        let clean = old.replacingOccurrences(
-            of: #"(?m)^(?:#{1,6} |[-*+] (?:\[[xX ]\] )?|\d+\. |> )"#,
-            with: "", options: .regularExpression)
-        var parts = clean.components(separatedBy: "\n")
-        let stop = parts.count - (clean.hasSuffix("\n") ? 1 : 0)
-        let remove = !marker.isEmpty && old.hasPrefix(marker)
-        if !remove {
-            for i in 0..<stop { parts[i] = (marker == "1. " ? "\(i+1). " : marker) + parts[i] }
-        }
-        let next = parts.joined(separator: "\n")
+        let next = Markdown.applyingPrefix(marker, to: source.slice(r))
         replace(
             r, with: next,
             select: NSRange(location: r.location + next.units - (next.hasSuffix("\n") ? 1 : 0), length: 0))

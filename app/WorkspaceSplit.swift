@@ -7,7 +7,6 @@ final class WorkspaceSplit: NSSplitViewController {
     let files: NSSplitViewItem
     let document: NSSplitViewItem
     let find = NSSplitViewItemAccessoryViewController()
-    let status = NSSplitViewItemAccessoryViewController()
     let background: NSBackgroundExtensionView
     private let preferredWidth: NSLayoutConstraint
 
@@ -52,12 +51,10 @@ final class WorkspaceSplit: NSSplitViewController {
         document.automaticallyAdjustsSafeAreaInsets = true
         document.minimumThickness = 470
         find.view = workspace.find
+        if #available(macOS 26.1, *) { find.preferredScrollEdgeEffectStyle = .soft }
         find.isHidden = true
         workspace.find.isHidden = true
         document.topAlignedAccessoryViewControllers = [find]
-        status.view = workspace.status
-        status.isHidden = true
-        document.bottomAlignedAccessoryViewControllers = [status]
 
         super.init(nibName: nil, bundle: nil)
         splitView.isVertical = true

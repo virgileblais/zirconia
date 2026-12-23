@@ -22,174 +22,6 @@ final class ModePicker: NSSegmentedControl {
     @objc private func selectMode() { onChange?(selectedSegment == 0) }
 }
 
-final class FormattingBar: Panel {
-    private let glass = Glass(radius: 20, interactive: true)
-    private var buttons = [(NSView, CGFloat)]()
-    private let style = ActionButton("chevron.down", title: "Text ", tip: "Paragraph style", size: 12, weight: .medium)
-    let highlight = ActionButton("highlighter", tip: "Highlight yellow (⇧⌘H). Right-click for colors.", size: 14)
-    private let more = ActionButton("ellipsis", tip: "More formatting and embeds", size: 15)
-    private let dot = Panel(fill: .systemYellow, radius: 1.5)
-    private let insert = ActionButton("paperclip", tip: "Insert attachment or website", size: 14)
-    let widthButton = ActionButton("arrow.left.and.right", tip: "Use full page width", size: 14)
-    var onLink: (() -> Void)?
-    var onEmbed: (() -> Void)?
-    var onWebsite: (() -> Void)?
-    var onImport: (() -> Void)?
-    weak var editor: SourceEditor?
-    private let step: CGFloat = 32
-    private lazy var width = widthAnchor.constraint(equalToConstant: idealWidth)
-    private var idealWidth: CGFloat { buttons.reduce(18) { $0 + $1.1 } }
-    func fit(in available: CGFloat) {
-        let target = max(164, min(idealWidth, floor(available)))
-        if width.constant != target {
-            width.constant = target
-            invalidateIntrinsicContentSize()
-        }
-    }
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        translatesAutoresizingMaskIntoConstraints = false
-        addSubview(glass)
-        func item(_ b: NSView, _ width: CGFloat = 32) {
-            buttons.append((b, width))
-            glass.content.addSubview(b)
-        }
-        func icon(_ name: String, _ tip: String, _ run: @escaping (SourceEditor) -> Void) {
-            item(
-                ActionButton(name, tip: tip, size: 14, color: .ink) { [weak self] in
-                    if let editor = self?.editor { run(editor) }
-                })
-        }
-        func line() { item(Panel(fill: .separatorColor), 12) }
-        style.imagePosition = .imageTrailing
-        style.image = symbol("chevron.down", 9, weight: .medium)
-        style.run = { [weak self] in if let self { self.styleMenu().show(below: self.style) } }
-        item(style, 65)
-        line()
-        icon("bold", "Bold (⌘B)") { $0.wrap("**") }
-        icon("italic", "Italic (⌘I)") { $0.wrap("*") }
-        highlight.run = { [weak self] in self?.editor?.highlight() }
-        highlight.menu = colors()
-        item(highlight)
-        glass.content.addSubview(dot)
-        icon("strikethrough", "Strikethrough (⌘⇧X)") { $0.wrap("~~") }
-        icon("chevron.left.forwardslash.chevron.right", "Inline code (⌘E)") { $0.wrap("`") }
-        line()
-        icon("link", "Insert link (⌘K)") { [weak self] _ in self?.onLink?() }
-        icon("list.bullet", "Bullet list") { $0.prefix("- ") }
-        icon("checklist", "Task list") { $0.prefix("- [ ] ") }
-        icon("text.quote", "Insert callout") { $0.insertCallout() }
-        icon("tablecells", "Insert table") { $0.insertTable() }
-        insert.run = { [weak self] in self?.attachments() }
-        item(insert)
-        line()
-        item(widthButton)
-        more.run = { [weak self] in self?.moreMenu() }
-        item(more)
-        width.isActive = true
-        heightAnchor.constraint(equalToConstant: 36).isActive = true
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func layout() {
-        super.layout()
-        let compact = bounds.width < 300
-        let slot: CGFloat = compact ? 29 : step
-        var w: CGFloat = 18
-        var positions = [(NSView, CGFloat, CGFloat)]()
-        for (view, preferred) in buttons {
-            let width = preferred == step ? slot : preferred
-            if (compact && (view === style || width == 12))
-                || (view !== more && view !== widthButton && w + width + slot * (width == 12 ? 3 : 2) > bounds.width)
-            {
-                view.isHidden = true
-                continue
-            }
-            view.isHidden = false
-            positions.append((view, w - 9, width))
-            w += width
-        }
-        glass.place((bounds.width - w) / 2, (bounds.height - 40) / 2, w, 40)
-        for (b, x, width) in positions {
-            if width == 12 { b.place(x + 5, 11, 1, 18) } else { b.place(x, 5, width - 1, 30) }
-        }
-        dot.isHidden = highlight.isHidden
-        dot.place(highlight.frame.midX - 7, 30, 14, 3)
-    }
-
-    func displayWidth(_ full: Bool) {
-        let title = full ? "Use reading width" : "Use full page width"
-        widthButton.toolTip = title
-        widthButton.setAccessibilityLabel(title)
-        widthButton.image = symbol(full ? "arrow.right.and.line.vertical.and.arrow.left" : "arrow.left.and.right", 14)
-        widthButton.resting = full ? NSColor.zircon.withAlphaComponent(0.13) : nil
-    }
-    private func styleMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.entry("Paragraph", "text.alignleft") { [weak self] in self?.editor?.prefix("") }
-        for i in 1...6 {
-            menu.entry("Heading \(i)") { [weak self] in self?.editor?.prefix(String(repeating: "#", count: i) + " ") }
-        }
-        menu.separator()
-        menu.entry("Block quote", "text.quote") { [weak self] in self?.editor?.prefix("> ") }
-        menu.entry("Numbered list", "list.number") { [weak self] in self?.editor?.prefix("1. ") }
-        return menu
-    }
-    private func colors() -> NSMenu {
-        let menu = NSMenu()
-        for color in NSColor.colors {
-            let entry = menu.entry(color.capitalized) { [weak self] in
-                self?.editor?.highlight(color)
-            }
-            entry.image = symbol("circle.fill", 13)?.withSymbolConfiguration(
-                .init(paletteColors: [NSColor.named(color)]))
-        }
-        menu.separator()
-        menu.entry("Remove Highlight", "eraser") { [weak self] in self?.editor?.highlight(nil) }
-        return menu
-    }
-    private func attachments() {
-        let menu = NSMenu()
-        menu.entry("Embed File…", "paperclip") { [weak self] in self?.onEmbed?() }
-        menu.entry("Import and Embed…", "square.and.arrow.down") { [weak self] in self?.onImport?() }
-        menu.entry("Mermaid Diagram…", "flowchart") { [weak self] in self?.editor?.insertDiagram() }
-        menu.entry("Embed Website…", "globe") { [weak self] in self?.onWebsite?() }
-        menu.show(below: insert)
-    }
-    private func moreMenu() {
-        let menu = NSMenu()
-        if style.isHidden {
-            menu.addItem(withTitle: "Paragraph Style", action: nil, keyEquivalent: "").submenu = styleMenu()
-        }
-        if buttons.contains(where: { $0.0.isHidden }) {
-            menu.entry("Bold", "bold") { [weak self] in self?.editor?.wrap("**") }
-            menu.entry("Italic", "italic") { [weak self] in self?.editor?.wrap("*") }
-            menu.entry("Strikethrough", "strikethrough") { [weak self] in self?.editor?.wrap("~~") }
-            menu.addItem(withTitle: "Highlight", action: nil, keyEquivalent: "").submenu = colors()
-            menu.entry("Inline Code", "chevron.left.forwardslash.chevron.right") { [weak self] in
-                self?.editor?.wrap("`")
-            }
-            menu.separator()
-        }
-        menu.entry("Superscript", "textformat.superscript") { [weak self] in self?.editor?.wrap("^") }
-        menu.entry("Subscript", "textformat.subscript") { [weak self] in self?.editor?.wrap("~") }
-        menu.entry("Code Block", "chevron.left.forwardslash.chevron.right") { [weak self] in
-            self?.editor?.wrap("```\n", "\n```", placeholder: "code")
-        }
-        menu.entry("Divider", "minus") { [weak self] in self?.editor?.insertBlock("---") }
-        menu.separator()
-        menu.entry("Link…", "link") { [weak self] in self?.onLink?() }
-        menu.entry("Bullet List", "list.bullet") { [weak self] in self?.editor?.prefix("- ") }
-        menu.entry("Task List", "checklist") { [weak self] in self?.editor?.prefix("- [ ] ") }
-        menu.entry("Callout…", "text.quote") { [weak self] in self?.editor?.insertCallout() }
-        menu.entry("Table", "tablecells") { [weak self] in self?.editor?.insertTable() }
-        menu.entry("Mermaid Diagram…", "flowchart") { [weak self] in self?.editor?.insertDiagram() }
-        menu.entry("Embed File…", "paperclip") { [weak self] in self?.onEmbed?() }
-        menu.entry("Embed Website…", "globe") { [weak self] in self?.onWebsite?() }
-        menu.show(below: more)
-    }
-}
-
 final class WorkspaceView: Panel {
     weak var split: WorkspaceSplit?
     private var restoreSidebar = true
@@ -218,17 +50,13 @@ final class WorkspaceView: Panel {
     var mode: ModePicker { header.mode }
     var back: ToolbarCommand { header.back }
     var forward: ToolbarCommand { header.forward }
-    var star: ToolbarCommand { header.star }
     let find = FindBar()
     let page = Panel(fill: .page)
-    let status = label("", 11.5, .regular, .labelColor)
     private let readShield = Panel()
-    var positionText: String { status.stringValue }
     private let toast = label("", 12.5, .medium, .ink)
     private let toastGlass = Glass(radius: 15)
     private var hideNotice: DispatchWorkItem?
     private var viewer: NSView?
-    private var hasFile = false
     private var hasNote = false
     private var sourcePreview = false
     private var editable = false
@@ -267,14 +95,14 @@ final class WorkspaceView: Panel {
         super.layout()
         let w = bounds.width
         let h = bounds.height
-        header.fit(in: window, width: w, sidebarVisible: sidebarVisible)
+        header.fit(width: w, sidebarVisible: sidebarVisible)
         let y = editable ? 0 : safeAreaInsets.top
         page.place(0, y, w, h - y - (editable ? 0 : safeAreaInsets.bottom))
         let tw = min(w - 30, ceil(toast.intrinsicContentSize.width) + 38)
         toastGlass.place((w - tw) / 2, h - safeAreaInsets.bottom - 56, tw, 36)
     }
 
-    // Hold the last frame, including its toolbar and position, until the
+    // Hold the last frame, including its toolbar and selection, until the
     // destination has been read and parsed. No temporary blank document.
     func prepareForRead() {
         find.cancelPending()
@@ -286,7 +114,7 @@ final class WorkspaceView: Panel {
         header.show(formatting: hasNote && formatVisible, mode: hasNote || sourcePreview)
     }
 
-    func show(path: String, view: NSView? = nil, fileKind: FileKind, favorite: Bool) {
+    func show(path: String, view: NSView? = nil, fileKind: FileKind) {
         find.cancelPending()
         readShield.removeFromSuperview()
         editor.text.isEditable = true
@@ -294,37 +122,16 @@ final class WorkspaceView: Panel {
         viewer = view
         editable = view == nil
         editor.isHidden = !editable
-        hasFile = !path.isEmpty
-        split?.status.isHidden = !hasFile
-        star.isEnabled = hasFile
         hasNote = editable && fileKind == .markdown
         sourcePreview = path.supportsSourcePreview
+        header.showParents(of: path)
         updateHeader()
         if sourcePreview { mode.selectedSegment = editable ? 1 : 0 }
         if let view { view.pin(to: page) }
         showFind = false
-        let file = Entry(path: path)
-        setStar(favorite)
-        if !editable { status.stringValue = file.name }
         needsLayout = true
     }
 
-    func setStar(_ value: Bool) {
-        star.image = symbol(value ? "star.fill" : "star", 15)
-        star.label = value ? "Remove from Favorites" : "Add to Favorites"
-        star.toolTip = star.label
-    }
-    func updatePosition() {
-        guard editable else { return }
-        let r = editor.sourceSelection
-        let (line, col) = editor.positions.position(r.location)
-        var info = ["Ln \(line.formatted()), Col \(col.formatted())"]
-        if hasNote && !editor.large { info.append("\(editor.model.words.formatted()) words") }
-        if r.length > 0 { info.append("\(r.length.formatted()) selected") }
-        info.append(editor.large ? "Large file · Raw" : hasNote ? "Markdown" : editor.path.ext.uppercased())
-        status.stringValue = info.joined(separator: "    ·    ")
-        mode.selectedSegment = editor.live ? 0 : 1
-    }
     func notice(_ message: String) {
         hideNotice?.cancel()
         toast.stringValue = message

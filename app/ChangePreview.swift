@@ -8,9 +8,8 @@ private final class Sample: Panel {
 
     init(_ title: String) {
         super.init(frame: .zero)
-        fill = .page
         radius = 10
-        stroke = .hairline
+        stroke = .separatorColor
         content.drawsBackground = false
         content.isEditable = false
         content.isSelectable = true
@@ -40,7 +39,7 @@ private final class Sample: Panel {
         let text = NSMutableAttributedString(
             string: left + marked + right,
             attributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor.ink,
+                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor.labelColor,
             ])
         text.addAttribute(.backgroundColor, value: color.withAlphaComponent(0.25), range: range)
         content.textStorage?.setAttributedString(text)
@@ -70,6 +69,7 @@ final class ChangePreview: Panel {
     override init(frame: NSRect) {
         super.init(frame: frame)
         number.alignment = .center
+        number.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         path.lineBreakMode = .byTruncatingMiddle
         add(path, open, previous, next, number, before, original, after, revised)
         previous.run = { [weak self] in self?.move(-1) }
@@ -90,7 +90,7 @@ final class ChangePreview: Panel {
         path.place(1, 4, w - 167, 18)
         open.place(w - 163, 0, 27, 26)
         previous.place(w - 133, 0, 25, 26)
-        number.place(w - 107, 4, 80, 18)
+        number.placeCount(w - 107, centerY: 13, width: 80)
         next.place(w - 25, 0, 25, 26)
         before.place(2, 33, 180, 17)
         original.place(0, 53, w, area)

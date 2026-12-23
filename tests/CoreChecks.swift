@@ -7,7 +7,48 @@ import Foundation
             exit(1)
         }
     }
+    private static func testFormattingLayout() {
+        let standard = FormattingTool.standard
+        let wide = FormattingLayout(tools: standard)
+        precondition(wide.slots.map(\.tool) == standard)
+        precondition(wide.overflow == [.callout, .codeBlock, .divider])
+        let first = wide.destination(at: CGPoint(x: 2, y: 10))
+        let end = wide.destination(at: CGPoint(x: wide.width - 1, y: 12))
+        let outside = wide.destination(at: CGPoint(x: 42, y: 80))
+        precondition(wide.placing(.width, at: first) == [.width] + standard.dropLast())
+        precondition(wide.placing(.text, at: end) == standard.dropFirst() + [.text])
+        precondition(wide.placing(.italic, at: outside) == standard.filter { $0 != .italic })
+        let saved = wide.placing(.divider, at: first)
+        precondition(FormattingTool.restore(saved.map(\.rawValue) + ["removed", "divider"]) == saved)
+        precondition(FormattingTool.restore([]) == [] && FormattingTool.restore(nil) == standard)
+        let hidden = FormattingLayout(tools: [], available: 65)
+        precondition(hidden.slots.isEmpty && hidden.width <= 65)
+        let compact = FormattingLayout(tools: standard, available: 176)
+        precondition(compact.slots.map(\.tool) == [.text, .highlight, .width])
+        let reordered = compact.placing(.width, at: .insert(1))
+        precondition(reordered == [.text, .width] + standard.dropFirst().dropLast())
+        let removed = FormattingLayout(tools: compact.placing(.width, at: .remove), available: 176)
+        precondition(!removed.slots.contains { $0.tool == .width } && !removed.overflow.contains(.width))
+        for available in 48...1000 {
+            let layout = FormattingLayout(tools: standard, available: CGFloat(available))
+            let all = layout.slots.map(\.tool) + layout.overflow
+            let visible = layout.slots.map(\.tool)
+            if available >= 103 { precondition(visible.contains(.width) && visible.contains(.highlight)) }
+            precondition(standard.filter(visible.contains) == visible)
+            precondition(layout.width <= CGFloat(available))
+            precondition(Set(all) == Set(FormattingTool.allCases) && all.count == FormattingTool.allCases.count)
+            precondition(layout.slots.allSatisfy { $0.frame.maxX <= layout.more.minX })
+            for (index, slot) in layout.slots.enumerated() {
+                precondition(layout.placing(slot.tool, at: .insert(index)) == standard)
+                precondition(layout.placing(slot.tool, at: .insert(index + 1)) == standard)
+                let moved = layout.placing(slot.tool, at: .insert(layout.slots.count))
+                precondition(moved.filter { $0 != slot.tool } == standard.filter { $0 != slot.tool })
+                precondition(moved.filter(visible.contains).last == slot.tool)
+            }
+        }
+    }
     private static func run() throws {
+        testFormattingLayout()
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("ZirconiaCheck-\(UUID().uuidString)")
         let folder = path.appendingPathComponent("Workspace")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -24,6 +65,17 @@ import Foundation
         precondition(properties.count == 2 && properties.allSatisfy(\.complex))
         precondition(metadata.slice(properties[1].range) == "parent:\n  child: text")
         let d = try Markdown.parse(original)
+        precondition(Markdown.filename(for: "Foo Bar", extension: "md") == "foo-bar.md")
+        precondition(Markdown.filename(for: "  CAFE\u{301} / 東京_2026.MDX  ", extension: "MDX") == "café-東京-2026.MDX")
+        precondition(Markdown.filename(for: "../a :: b---c", extension: "md") == "a-b-c.md")
+        precondition(Markdown.filename(for: "  ///...  ", extension: "md") == nil)
+        precondition(Markdown.applyingPrefix("- ", to: "  - [x] Done") == "  - Done")
+        precondition(Markdown.applyingPrefix("- [ ] ", to: "- [x] One\n2. Two") == "- [x] One\n- [ ] Two")
+        precondition(Markdown.applyingPrefix("1. ", to: "One\nTwo\n") == "1. One\n2. Two\n")
+        precondition(Markdown.applyingPrefix("1. ", to: "3. One\n4. Two") == "One\nTwo")
+        precondition(Markdown.applyingPrefix("> ", to: "## Title") == "> Title")
+        precondition(Markdown.applyingPrefix("", to: "> Text\n# Heading") == "Text\nHeading")
+        precondition(Markdown.applyingPrefix("- ", to: "") == "- ")
         let rendered = Projection(source: original, model: d, live: true, active: nil, folded: [])
         precondition(rendered.display.hasPrefix("💎 Test\n\nSee notes and waves."), rendered.display)
         for word in ["💎", "Test", "notes", "waves", "Hello"] {
@@ -75,6 +127,34 @@ import Foundation
         precondition(NoteAnchor("text=one").locate(in: original, model: d) == original.ns.range(of: "One"))
         let sheet = try Sheet.read("| Rate | Days | Cost |\n|---|---|---|\n| 50 | 2 | =A1*B1 |")
         precondition(sheet.values[0][2] == "100")
+        for source in 1...3 {
+            precondition(sheet.allowsColumnDrag(from: source, to: -1))
+            for target in 1...3 { precondition(sheet.allowsColumnDrag(from: source, to: target)) }
+            for target in [-2, 0, 4] { precondition(!sheet.allowsColumnDrag(from: source, to: target)) }
+        }
+        for source in [-1, 0, 4] {
+            precondition(!sheet.allowsColumnDrag(from: source, to: -1))
+            precondition(!sheet.allowsColumnDrag(from: source, to: 2))
+        }
+        let appended = try sheet.advance(.tab, row: 0, col: 2)
+        precondition(appended.row == 1 && appended.col == 0 && appended.sheet.rows.count == 2)
+        let previous = try appended.sheet.advance(.backtab, row: 1, col: 0, value: "8")
+        precondition(previous.row == 0 && previous.col == 2 && previous.sheet.rows[1][0] == "8")
+        let inserted = try previous.sheet.advance(.enter, row: 0, col: 1, value: "3")
+        precondition(inserted.row == 1 && inserted.col == 1 && inserted.sheet.rows[1] == ["", "", ""])
+        precondition(inserted.sheet.values[0][2] == "150" && inserted.sheet.rows[2][0] == "8")
+        precondition(inserted.sheet.rowDestination(from: 0, above: 3) == 2)
+        precondition(inserted.sheet.rowDestination(from: 2, above: 0) == 0)
+        for gap in [-1, 1, 2, 4] { precondition(inserted.sheet.rowDestination(from: 1, above: gap) == nil) }
+        let moved = try inserted.sheet.edit("moveRow", row: 0, col: 0, target: 2)
+        precondition(moved.rows.last == ["50", "3", "=A3*B3"])
+        let reordered = try moved.edit("moveColumn", row: 0, col: 0, target: 2)
+        precondition(reordered.headers == ["Days", "Cost", "Rate"] && reordered.values[2] == ["3", "150", "50"])
+        let nextRow = try inserted.sheet.advance(.tab, row: 0, col: 2)
+        precondition(nextRow.row == 1 && nextRow.col == 0 && nextRow.sheet.source == inserted.sheet.source)
+        let empty = try Sheet.read("| Value |\n| --- |")
+        let added = try empty.advance(.enter, row: 0, col: 0)
+        precondition(added.sheet.rows == [[""]] && added.row == 0)
         let file = folder.appendingPathComponent("Test.md")
         let bytes = Data([0xef, 0xbb, 0xbf]) + Data(original.replacingOccurrences(of: "\n", with: "\r\n").utf8)
         try bytes.write(to: file)

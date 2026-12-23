@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             testDirectory = URL(fileURLWithPath: args[2], isDirectory: true)
         } else {
             testDirectory = nil
+            if let logo = NSImage.zirconiaLogo { NSApp.applicationIconImage = logo }
         }
         let manager = WorkspaceManager(testing: testDirectory != nil)
         self.manager = manager

@@ -63,6 +63,9 @@ final class Verification {
             self.finish()
         }
         trace("Starting native checks…")
+        check(
+            NSImage.zirconiaLogo?.isValid == true && NSApp.applicationIconImage.isValid,
+            "Load the current bundled logo for the Dock and workspace")
         testSourceSelection()
         app.didLoad = { [weak self] in
             guard let self else { return }
@@ -189,19 +192,27 @@ final class Verification {
             editor.blockView(at: block.start)?.onHeightChange?()
         }
         check(
-            scroll.contentInsets.bottom > 0 && bottom.y > top.y && abs(clip.bounds.minY - bottom.y) < 1
-                && app.view.split?.document.bottomAlignedAccessoryViewControllers.first?.view === app.view.status,
-            "Keep the last line above the system status area when an embed redraws")
+            bottom.y > top.y && abs(clip.bounds.minY - bottom.y) < 1
+                && app.view.split?.document.bottomAlignedAccessoryViewControllers.isEmpty == true,
+            "Keep the last line in view without a document footer when an embed redraws")
         clip.scroll(to: top)
         scroll.reflectScrolledClipView(clip)
         let header = app.view.header
-        let actions = header.actions.menu
-        actions.delegate?.menuNeedsUpdate?(actions)
-        actions.update()
         check(
-            header.actions.isEnabled && actions.item(withTitle: "Rename")?.isEnabled == true
+            header.breadcrumbs.pathItems.map(\.title) == app.current.parentPath.split(separator: "/").map(String.init)
+                && header.breadcrumbs.pathItems.allSatisfy { $0.image == nil },
+            "Breadcrumbs contain only parent folders")
+        header.showParents(of: "Top/Child/Note.md")
+        check(header.breadcrumbs.pathItems.map(\.title) == ["Top", "Child"], "Preserve all parent folders")
+        header.showParents(of: "Root.md")
+        check(header.location.isHidden && header.breadcrumbs.pathItems.isEmpty, "Leave the root title area clear")
+        header.showParents(of: app.current)
+        let actions = app.fileMenu(Entry(path: app.current))
+        check(
+            app.window.titleVisibility == .hidden && app.window.representedURL == nil
+                && actions.item(withTitle: "Rename") != nil
                 && actions.item(withTitle: "Copy File Link") != nil,
-            "Build file actions for the current document in the native toolbar menu")
+            "Keep document commands in the file tree and the filename out of the title bar")
         check(
             performCommand("View", "Toggle Formatting Bar") && header.formatting.isHidden
                 && !header.modeItem.isHidden && performCommand("View", "Toggle Formatting Bar")
@@ -268,6 +279,11 @@ final class Verification {
                 "Fold headings")
             self.editor.foldAll(false)
             self.check(self.editor.text.string.contains("A glass prism"), "Unfold headings")
+            if let block = self.editor.model.blocks.first(where: { $0.kind == "table" }),
+                let unselected = self.editor.blockView(at: block.start) as? TableWidget
+            {
+                self.check(!unselected.isActive, "Start tables without a selected cell")
+            }
             self.editor.jump("table=1&cell=C2")
             guard let start = self.editor.model.blocks.first(where: { $0.kind == "table" })?.start,
                 let table = self.editor.blockView(at: start) as? TableWidget
@@ -276,15 +292,44 @@ final class Verification {
                 self.finish()
                 return
             }
-            self.check(table.row == 1 && table.col == 2, "Follow a table cell link")
+            self.check(table.isActive && table.row == 1 && table.col == 2, "Follow a table cell link")
+            self.editor.jump("table=1")
+            self.check(
+                !table.isActive && self.app.window.firstResponder === self.editor.text,
+                "A link to the whole table leaves every cell inactive")
+            self.editor.jump("table=1&cell=C2")
+            self.check(
+                table.menuForSelection().item(withTitle: "Copy Cell Link") != nil
+                    && table.menuForSelection().item(withTitle: "Copy Row Link") == nil,
+                "Offer only the relevant link for a selected cell")
             self.snapshot("table")
+            self.check(
+                table.handleKey(36) && table.row == 2 && table.col == 2 && table.sheet.rows.count == 4,
+                "Return inserts a row beneath the selected cell")
+            self.check(
+                table.handleKey(48) && table.row == 3 && table.col == 0 && table.handleKey(48, shift: true)
+                    && table.row == 2 && table.col == 2, "Tab crosses rows in both directions")
+            table.apply("deleteRow")
+            let beforeMove = table.sheet.source
+            table.select(2, -1)
+            self.check(
+                table.apply("moveRow", atRow: 2, target: 0) && table.row == 0
+                    && table.sheet.rows[0][0] == "Violet", "Move a row using the grid's source edit")
+            table.apply("moveRow", atRow: 0, target: 2)
+            table.select(-1, 0)
+            self.check(
+                table.apply("moveColumn", atColumn: 0, target: 2) && table.col == 2
+                    && table.sheet.rows[0][2] == "Red", "Move a data column independently of the row numbers")
+            table.apply("moveColumn", atColumn: 2, target: 0)
+            self.check(table.sheet.source == beforeMove, "Round-trip row and column drags preserve the Markdown")
             table.select(0, 1, edit: true)
             if let field = self.app.window.firstResponder as? NSTextView, field.isFieldEditor {
                 field.insertText("600", replacementRange: NSRange(location: 0, length: field.string.units))
                 self.app.window.makeFirstResponder(self.editor.text)
-                self.check(true, "Enter a value through the native formula field")
+                self.check(
+                    !table.isActive && table.selectedValues.isEmpty, "Leaving the inline field clears the selection")
             } else {
-                self.check(false, "Focus native formula field")
+                self.check(false, "Focus the editor inside the cell")
                 table.apply("set", value: "600")
             }
             self.check(self.editor.source.contains("| Red | 600 | =ROUND("), "Write one cell, retain formulas")
@@ -319,6 +364,15 @@ final class Verification {
                 table.sheet.rows.first?.first == "Violet"
                     && table.sheet.source.contains("410 | =ROUND(299792.458/B1,1)"),
                 "Sort and adjust relative references")
+            let sorted = self.editor.source
+            self.editor.undo.undo()
+            self.check(
+                self.editor.source != sorted && self.editor.blockView(at: start) is TableWidget,
+                "Undo a table change without exposing its Markdown")
+            self.editor.undo.redo()
+            self.check(
+                self.editor.source == sorted && self.editor.blockView(at: start) is TableWidget,
+                "Redo a table change with the grid still visible")
             self.check(self.app.flush(), "Save edited note")
             let disk = try? String(
                 contentsOf: self.app.fixture.appendingPathComponent(NotebookFixture.home), encoding: .utf8)
@@ -605,13 +659,13 @@ final class Verification {
                     }
                 }
             }
-            let priorPosition = self.app.view.positionText
+            let priorSelection = self.editor.sourceSelection
             let priorText = self.editor.text.string
             self.app.open("External.md")
             self.check(
                 !self.editor.isHidden && !self.editor.text.isEditable && self.editor.text.string == priorText
-                    && self.app.view.positionText == priorPosition && !priorPosition.isEmpty,
-                "Keep the old editor and status visible until the new note is ready")
+                    && self.editor.sourceSelection == priorSelection,
+                "Keep the old editor and selection visible until the new note is ready")
         }
     }
 
@@ -1104,7 +1158,8 @@ final class Verification {
             finish()
             return
         }
-        app.nav.icons["Created.md"] = FileIcon(symbol: "pencil", color: "green")
+        let thumbnail = try? FileIcon.thumbnail(from: app.fixture.appendingPathComponent("Attachments/Dispersion.svg"))
+        app.nav.icons["Created.md"] = FileIcon(symbol: "pencil", color: "green", imagePNG: thumbnail)
         app.nav.icons["Fixtures"] = FileIcon(symbol: "🎵", color: "purple")
         app.favorite("Created.md")
         guard app.use(empty) else {
@@ -1122,6 +1177,7 @@ final class Verification {
                 self.app.didLoad = nil
                 self.check(
                     self.app.nav.icons["Created.md"]?.symbol == "pencil"
+                        && thumbnail != nil && self.app.nav.icons["Created.md"]?.imagePNG == thumbnail
                         && self.app.nav.icons["Fixtures"]?.symbol == "🎵",
                     "Restore custom file and folder icons after reopening a vault")
                 self.check(self.app.nav.favorites.contains("Created.md"), "Restore per-vault favorites")
@@ -1155,7 +1211,7 @@ final class Verification {
         check(
             workspace.window.toolbar === view.header.bar && view.header.formatting.isVisible
                 && !view.header.formatting.isBordered && view.header.modeItem.isVisible && view.mode.isEnabled
-                && view.header.actions.isVisible && view.star.isVisible && view.star.isEnabled
+                && view.header.sidebar.isVisible && view.header.brand.isVisible
                 && view.back.isVisible && view.forward.isVisible && abs(formatting.midY - mode.midY) <= 2
                 && formatting.maxX <= mode.minX
                 && view.mode.trackingMode == .selectOne && view.mode.label(forSegment: 0) == "Live"

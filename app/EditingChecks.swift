@@ -4,6 +4,28 @@ extension Verification {
     func testSourceSelection() {
         let editor = app.editor
         let text = editor.text
+        let toolbar = app.view.toolbar
+        check(
+            toolbar.submenu(.text)?.items.map(\.title) == ["Paragraph"] + (1...6).map { "Heading \($0)" }
+                && toolbar.submenu(.list)?.items.map(\.title) == ["Bullet List", "Numbered List", "Checkbox List"],
+            "Separate text styles from a single list menu")
+        if let options = toolbar.moreMenu().item(withTitle: "Customize Toolbar")?.submenu {
+            options.performActionForItem(at: options.indexOfItem(withTitle: "Bold"))
+            let saved = app.prefs.stringArray(forKey: "formattingToolbarItems")
+            check(
+                !toolbar.tools.contains(.bold) && FormattingTool.restore(saved) == toolbar.tools,
+                "Removing a formatting tool updates its persisted order")
+            options.performActionForItem(at: options.indexOfItem(withTitle: "Restore Defaults"))
+            check(toolbar.tools == FormattingTool.standard, "Restore all default tools")
+        } else {
+            check(false, "Offer toolbar customization even if all buttons are removed")
+        }
+        for (tool, expected) in [(FormattingTool.quote, "> x"), (.superscript, "^x^"), (.subscriptText, "~x~")] {
+            editor.load("x", path: "Formatting.md", live: true)
+            editor.focus(NSRange(location: 0, length: 1))
+            toolbar.buttons[tool]?.performClick(nil)
+            check(editor.source == expected, "Apply \(tool.title) from the main toolbar")
+        }
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let sample = "### Heading\n\nBefore **bold** and ==green:one\ntwo==.\n\n- Parent\n\t- Nested\n"
@@ -86,6 +108,17 @@ extension Verification {
             text.doCommand(by: #selector(NSResponder.insertTab(_:)))
             check(editor.source == base + indent + "- [ ] Task", "Tab restores one list level")
         }
+        editor.load("- First level", path: "Nested.md", live: true)
+        editor.focus(NSRange(location: editor.source.units, length: 0))
+        text.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        check(
+            editor.source == "- First level\n\t- " && text.string == "• First level\n\t- "
+                && editor.model.headings.isEmpty,
+            "Return then Tab keeps the parent visible as a list while the child is empty")
+        text.insertText("S", replacementRange: text.selectedRange())
+        editor.focus(editor.sourceSelection)
+        check(text.string == "• First level\n\t- S", "Keep the bullet after the first child letter")
         editor.load("One two three", path: "Color.md", live: true)
         editor.focus(NSRange(location: 4, length: 3))
         let highlight = app.view.toolbar.highlight
@@ -99,8 +132,79 @@ extension Verification {
         check(editor.source == "One ==pink:two== three", "Choose a second color without nesting markers")
         editor.highlight(nil)
         check(editor.source == "One two three", "Clear the highlight while keeping the text")
+        testTypingLayout()
         testSizingAfterEdits()
         editor.load("", path: "", live: false)
+    }
+
+    private func testTypingLayout() {
+        let editor = app.editor
+        let text = editor.text
+        func font(at index: Int) -> NSFont? {
+            guard let storage = text.textStorage, index >= 0 && index < storage.length else { return nil }
+            return storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont
+        }
+        func type(_ value: String) {
+            text.insertText(value, replacementRange: text.selectedRange())
+        }
+        func endOfTextY() -> CGFloat {
+            guard let layout = text.layoutManager, let container = text.textContainer else { return -1 }
+            layout.ensureLayout(for: container)
+            return layout.extraLineFragmentRect.minY
+        }
+        for level in 1...6 {
+            let marker = String(repeating: "#", count: level) + " "
+            editor.load(marker, path: "Heading.md", live: true)
+            editor.focus(NSRange(location: marker.units, length: 0))
+            let title = font(at: 0)
+            type("T")
+            let first = font(at: marker.units)
+            editor.focus(editor.sourceSelection)
+            type("e")
+            check(
+                title != nil && first == title && font(at: marker.units + 1) == title,
+                "Use H\(level) metrics on the insertion frame before and after parsing")
+        }
+        editor.load("Title\n===\n", path: "Underlined.md", live: true)
+        editor.focus(NSRange(location: 5, length: 0))
+        let underlined = font(at: 0)
+        type("s")
+        check(
+            font(at: 5) == underlined && (underlined?.pointSize ?? 0) > editor.fontSize,
+            "Retain the level of an underlined heading during typing")
+        editor.load("", path: "Return.md", live: true)
+        editor.focus(NSRange(location: 0, length: 0))
+        for i in 1...3 {
+            text.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            let immediate = endOfTextY()
+            editor.focus(editor.sourceSelection)
+            let final = endOfTextY()
+            check(
+                immediate > 0 && abs(final - immediate) < 0.5,
+                "Return \(i) places the caret at the final baseline (\(immediate) → \(final))")
+        }
+        for key in ["#", " ", "T"] { type(key) }
+        let before = font(at: text.selectedRange().location - 1)
+        editor.focus(editor.sourceSelection)
+        check(
+            before == font(at: text.selectedRange().location - 1) && (before?.pointSize ?? 0) > editor.fontSize,
+            "Type a fresh H1 marker and title without waiting for a parse")
+        text.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        let y = endOfTextY()
+        editor.focus(editor.sourceSelection)
+        check(abs(endOfTextY() - y) < 0.5, "Return leaves the heading at its final line height")
+        type("B")
+        check(
+            font(at: text.selectedRange().location - 1)?.pointSize == editor.fontSize,
+            "Resume body text after a heading")
+        for (sample, live) in [("# Title", false), ("~~~md\n# Title", true)] {
+            editor.load(sample, path: "Literal.md", live: live)
+            editor.focus(NSRange(location: sample.units, length: 0))
+            type("s")
+            check(
+                (font(at: text.selectedRange().location - 1)?.pointSize ?? .infinity) <= editor.fontSize,
+                "Do not apply heading metrics inside \(live ? "a code fence" : "Raw mode")")
+        }
     }
 
     private func testSizingAfterEdits() {

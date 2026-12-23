@@ -14,7 +14,6 @@ pub struct Document {
     pub headings: Vec<Heading>,
     pub links: Vec<Link>,
     pub fields: Vec<Field>,
-    pub words: usize,
 }
 
 /// Only a document-level heading can name a note. Consume the rendered text
@@ -377,13 +376,7 @@ fn trimmed_end(text: &str, r: &Range<usize>) -> usize {
 
 pub fn parse(text: &str) -> Document {
     let pos = Positions::new(text);
-    let mut doc = Document {
-        words: text
-            .split_whitespace()
-            .filter(|w| w.chars().any(char::is_alphanumeric))
-            .count(),
-        ..Default::default()
-    };
+    let mut doc = Document::default();
     let mut spans = Vec::new();
     let mut span = |kind, start, end, arg: &str| {
         if end > start {
@@ -397,6 +390,7 @@ pub fn parse(text: &str) -> Document {
     };
     let mut excluded: Vec<Range<usize>> = vec![];
     let mut sections: Vec<usize> = vec![];
+    let mut list_depth = 0;
     let mut heading = FirstHeading::default();
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
         heading.push(&event);
@@ -410,6 +404,8 @@ pub fn parse(text: &str) -> Document {
             ..Default::default()
         };
         match event {
+            Event::Start(Tag::List(_)) => list_depth += 1,
+            Event::End(TagEnd::List(_)) => list_depth -= 1,
             Event::Start(Tag::MetadataBlock(_)) if a == 0 => {
                 let end = range.end
                     + if text[range.end..].starts_with("\r\n") {
@@ -423,7 +419,15 @@ pub fn parse(text: &str) -> Document {
             }
             Event::Start(Tag::Heading { level, .. }) => {
                 let n = level as usize;
-                let (prefix, title) = if let Some((body, _)) = raw.rsplit_once('\n') {
+                let (prefix, title) = if let Some((body, underline)) = raw.rsplit_once('\n') {
+                    // While editing a list, an empty child looks like a
+                    // one-dash Setext underline to CommonMark. Keep its
+                    // marker and parent stable through the first keystroke.
+                    if list_depth > 0 && underline.trim() == "-" {
+                        let marker = b - underline.trim_start().len();
+                        span("bullet", marker, marker + 1, "");
+                        continue;
+                    }
                     // A Setext heading can span multiple lines. Only hide
                     // its underline, which may itself be exactly "==".
                     excluded.push(a + body.len()..b);
@@ -826,6 +830,33 @@ mod tests {
         .map(|label| input.find(label).unwrap());
         assert_eq!(markers, expected);
         assert_eq!(doc.spans.iter().filter(|s| s.kind == "task").count(), 1);
+    }
+
+    #[test]
+    fn empty_nested_bullet_does_not_turn_its_parent_into_a_heading() {
+        for line in [
+            "- First level\n\t-",
+            "- Item\n  - ",
+            "1. Parent\n   - \n",
+            "- 💎\n  - Child\n    - \n  - Next",
+        ] {
+            let doc = parse(line);
+            assert!(doc.headings.is_empty(), "{line:?} {doc:?}");
+            let markers: Vec<_> = doc
+                .spans
+                .iter()
+                .filter(|s| s.kind == "bullet")
+                .map(|s| s.start)
+                .collect();
+            let expected: Vec<_> = line
+                .match_indices('-')
+                .map(|(i, _)| line[..i].encode_utf16().count())
+                .collect();
+            assert_eq!(markers, expected, "{line:?}");
+        }
+        for line in ["Title\n-\n", "- Title\n  ---\n"] {
+            assert_eq!(parse(line).headings.len(), 1, "{line:?}");
+        }
     }
 
     #[test]

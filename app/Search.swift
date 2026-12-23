@@ -3,6 +3,7 @@ import AppKit
 struct FileIcon: Codable, Equatable {
     let symbol: String
     let color: String
+    var imagePNG: Data?
     static func fallback(_ entry: Entry) -> FileIcon {
         let kind = FileKind(entry.path)
         if entry.directory { return FileIcon(symbol: "folder", color: "crystal") }
@@ -19,6 +20,11 @@ struct FileIcon: Codable, Equatable {
 }
 
 final class FileBadge: Panel {
+    private static let images: NSCache<NSData, NSImage> = {
+        let cache = NSCache<NSData, NSImage>()
+        cache.countLimit = 256
+        return cache
+    }()
     private let pictogram = NSImageView()
     private let emoji = label("", 15)
     override init(frame: NSRect) {
@@ -30,6 +36,13 @@ final class FileBadge: Panel {
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     func apply(_ spec: FileIcon, size: CGFloat = 14) {
+        if let data = spec.imagePNG, let image = Self.images.object(forKey: data as NSData) ?? NSImage(data: data) {
+            Self.images.setObject(image, forKey: data as NSData)
+            pictogram.contentTintColor = nil
+            pictogram.image = image
+            emoji.stringValue = ""
+            return
+        }
         pictogram.image = symbol(spec.symbol, size, weight: .regular)
         pictogram.contentTintColor = .named(spec.color)
         emoji.stringValue = pictogram.image == nil ? String(spec.symbol.prefix(1)) : ""

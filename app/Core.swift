@@ -76,31 +76,31 @@ struct Markdown: Decodable {
     var headings: [Heading] = []
     var links: [NoteLink] = []
     var fields: [Property] = []
-    var words = 0
 
     static func parse(_ text: String) throws -> Markdown { try core("parse", text) }
     static func firstTitle(_ text: String) -> String? { try? core("title", text) as String? }
 
     static func filename(for title: String, extension suffix: String) -> String? {
-        let blocked = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: ":/"))
-        var name = title.components(separatedBy: blocked).joined(separator: " - ")
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        if name.lowercased().hasSuffix("." + suffix.lowercased()) { name.removeLast(suffix.count + 1) }
-        name = name.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        var name = title.trimmed.lowercased().precomposedStringWithCanonicalMapping
+        if name.hasSuffix("." + suffix.lowercased()) { name.removeLast(suffix.count + 1) }
+        let slug = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: "-")
         var result = ""
         let limit = 255 - suffix.utf8.count - 1
-        for character in name {
+        for character in slug {
             if result.utf8.count + character.utf8.count > limit { break }
             result.append(character)
         }
-        return result.isEmpty ? nil : result.trimmed + "." + suffix
+        if result.last == "-" { result.removeLast() }
+        return result.isEmpty ? nil : result + "." + suffix
     }
 }
 
 struct Sheet: Decodable {
+    struct Rule: Decodable { let col: Int }
     let source: String
     let headers, alignment: [String]
     let rows, values, colors: [[String]]
+    let rules: [Rule]
     static func read(_ text: String, action: [String: Any] = [:]) throws -> Sheet {
         try core("sheet", text, encodeJSON(action))
     }

@@ -1,4 +1,45 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+
+extension FileIcon {
+    // Store a bounded, self-contained thumbnail. Scrolling never opens the
+    // selected file, even when it lives on a disconnected or cloud drive.
+    static func thumbnail(from url: URL) throws -> Data {
+        let error = AppError("Choose a readable SVG, PNG, or other supported image.")
+        let side = 64
+        if url.pathExtension.lowercased() != "svg",
+            let source = CGImageSourceCreateWithURL(url as CFURL, nil)
+        {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: side,
+            ]
+            guard let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+                let data = NSBitmapImageRep(cgImage: thumb).representation(using: .png, properties: [:])
+            else { throw error }
+            return data
+        }
+        guard let vector = NSImage(contentsOf: url), vector.isValid,
+            vector.size.width > 0, vector.size.height > 0,
+            let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+            let context = NSGraphicsContext(bitmapImageRep: bitmap)
+        else { throw error }
+        let extent = CGFloat(side)
+        let scale = extent / max(vector.size.width, vector.size.height)
+        let w = vector.size.width * scale
+        let h = vector.size.height * scale
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        vector.draw(in: NSRect(x: (extent - w) / 2, y: (extent - h) / 2, width: w, height: h))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let data = bitmap.representation(using: .png, properties: [:]) else { throw error }
+        return data
+    }
+}
 
 /// The picker edits a display preference. It never writes extended attributes
 /// or creates support files in the user's folder.
@@ -41,6 +82,7 @@ final class IconPicker: NSViewController, NSSearchFieldDelegate {
     private let preview = FileBadge()
     let search = NSSearchField()
     let well = NSColorWell()
+    private let colors = label("Color", 12, .medium, .mutedInk)
     let category = NSSegmentedControl(labels: ["Symbols", "Emoji"], trackingMode: .selectOne, target: nil, action: nil)
     let reset = ActionButton(title: "Reset", tip: "Restore default icon and color", size: 12)
     private let scroll = NSScrollView()
@@ -70,7 +112,11 @@ final class IconPicker: NSViewController, NSSearchFieldDelegate {
         category.selectedSegment = symbol(current.symbol) == nil ? 1 : 0
         category.target = self
         category.action = #selector(reload)
-        category.place(16, 52, 312, 27)
+        category.place(16, 52, 180, 27)
+        let image = ActionButton("photo", title: "Choose Image…", tip: "Choose an image for this icon", size: 12)
+        image.useBezel()
+        image.place(202, 50, 128, 31)
+        image.run = { [weak self] in self?.openImage() }
         search.delegate = self
         search.placeholderString = "Find a symbol or paste an emoji"
         search.setAccessibilityLabel("Find an icon")
@@ -83,7 +129,6 @@ final class IconPicker: NSViewController, NSSearchFieldDelegate {
         scroll.place(12, 122, 320, 195)
         let divider = Panel(fill: .separatorColor)
         divider.place(16, 326, 312, 1)
-        let colors = label("Color", 12, .medium, .mutedInk)
         colors.place(19, 338, 156, 18)
         reset.place(269, 334, 61, 25)
         reset.run = { [weak self] in
@@ -92,7 +137,7 @@ final class IconPicker: NSViewController, NSSearchFieldDelegate {
             self.pick(nil)
             self.updateSelection()
         }
-        root.add(preview, name, done, category, search, scroll, divider, colors, reset)
+        root.add(preview, name, done, category, image, search, scroll, divider, colors, reset)
         for (index, name) in Self.palette.enumerated() {
             let swatch = ActionButton("circle.fill", tip: name.capitalized, size: 18, color: .named(name)) {
                 [weak self] in
@@ -151,20 +196,38 @@ final class IconPicker: NSViewController, NSSearchFieldDelegate {
     private func updateSelection() {
         let color = NSColor.named(current.color)
         preview.apply(current, size: 19)
+        let custom = current.imagePNG != nil
+        colors.stringValue = custom ? "Original image colors" : "Color"
+        well.isEnabled = !custom
         well.color = color
         for (index, swatch) in swatches.enumerated() {
-            let active = Self.palette[index] == current.color
+            swatch.isEnabled = !custom
+            let active = !custom && Self.palette[index] == current.color
             swatch.image = symbol(active ? "circle.inset.filled" : "circle.fill", active ? 20 : 18)
             swatch.setAccessibilityValue(active ? 1 : 0)
         }
         for (icon, button) in choices {
-            let active = icon == current.symbol
+            let active = !custom && icon == current.symbol
             button.contentTintColor = color
             button.resting = active ? color.withAlphaComponent(0.15) : nil
             button.setAccessibilityValue(active ? 1 : 0)
         }
     }
+    private func openImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image, .svg]
+        panel.prompt = "Use Icon"
+        panel.message = "Choose an image for \(item.name)"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try chooseImage(url) } catch { presentError(error) }
+    }
+    func chooseImage(_ url: URL) throws {
+        current.imagePNG = try FileIcon.thumbnail(from: url)
+        pick(current)
+        updateSelection()
+    }
     func choose(symbol: String? = nil, color: String? = nil) {
+        if current.imagePNG != nil && symbol == nil { return }
         current = FileIcon(symbol: symbol ?? current.symbol, color: color ?? current.color)
         pick(current)
         updateSelection()

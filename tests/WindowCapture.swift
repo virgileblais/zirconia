@@ -51,12 +51,12 @@ extension Verification {
     @MainActor private func captureNarrowLayouts() async throws {
         app.window.setContentSize(NSSize(width: 780, height: 600))
         try await captureWindow("window-compact")
-        app.toggleSidebar()
+        app.view.header.sidebar.run?()
         try await captureWindow("window-full")
         check(
             app.view.split?.files.isCollapsed == true && app.view.bounds.width >= 779,
             "Return the full window width to the editor")
-        app.toggleSidebar()
+        app.view.header.sidebar.run?()
         app.view.sidebarWidth = 310
         try await captureWindow("window-min")
         check(
@@ -156,7 +156,7 @@ extension Verification {
         if sheet == nil {
             let header = app.view.header
             let controls = [
-                header.back, header.forward, header.formatting, header.modeItem, header.star, header.actions,
+                header.back, header.forward, header.formatting, header.modeItem, header.brand, header.sidebar,
             ]
             check(controls.allSatisfy { $0.isVisible }, "Keep all toolbar actions visible in \(name)")
         }
