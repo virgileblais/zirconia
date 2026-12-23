@@ -2,8 +2,7 @@ import AppKit
 
 final class FindOptions: Panel {
     private let modes = NSPopUpButton()
-    private let matchCase = ActionButton(title: "Aa", tip: "Match case", size: 12, weight: .medium)
-    private let word = ActionButton(title: "Word", tip: "Whole words only", size: 11, weight: .medium)
+    private let flags = NSSegmentedControl(labels: ["Aa", "Word"], trackingMode: .selectAny, target: nil, action: nil)
     var onChange: (() -> Void)?
     var mode: TextQuery.Mode = .text {
         didSet {
@@ -20,9 +19,14 @@ final class FindOptions: Panel {
         modes.setAccessibilityLabel("Pattern mode")
         modes.target = self
         modes.action = #selector(pickMode)
-        matchCase.run = { [weak self] in self?.caseSensitive.toggle() }
-        word.run = { [weak self] in self?.wholeWord.toggle() }
-        add(modes, matchCase, word)
+        modes.toolTip = "Text, regular expression, or glob with *, ? and [a-z]. Use $1 or $2 for captures."
+        flags.controlSize = .small
+        flags.setToolTip("Match case", forSegment: 0)
+        flags.setToolTip("Whole words only", forSegment: 1)
+        flags.setAccessibilityLabel("Match case and whole words")
+        flags.target = self
+        flags.action = #selector(pickFlag)
+        add(modes, flags)
         changed()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -32,26 +36,25 @@ final class FindOptions: Panel {
     @objc private func pickMode() {
         mode = TextQuery.Mode(rawValue: modes.titleOfSelectedItem?.lowercased() ?? "") ?? .text
     }
+    @objc private func pickFlag() {
+        if flags.isSelected(forSegment: 0) != caseSensitive { caseSensitive.toggle() }
+        if flags.isSelected(forSegment: 1) != wholeWord { wholeWord.toggle() }
+    }
     private func changed() {
-        for (button, value) in [(matchCase, caseSensitive), (word, wholeWord)] {
-            button.resting = value ? NSColor.zircon.withAlphaComponent(0.16) : nil
-            button.setAccessibilityValue(value ? 1 : 0)
-        }
-        modes.toolTip = "Text, regular expression, or glob with *, ? and [a-z]. Use $1 or $2 for captures."
+        flags.setSelected(caseSensitive, forSegment: 0)
+        flags.setSelected(wholeWord, forSegment: 1)
         onChange?()
     }
     override func layout() {
         super.layout()
         modes.place(0, 3, 74, 22)
-        matchCase.place(77, 1, 29, 25)
-        word.place(106, 1, 42, 25)
+        flags.place(77, 1, bounds.width - 77, 25)
     }
 }
 
 func configurePatternField(_ field: NSTextField) {
     field.usesSingleLineMode = true
     field.cell?.isScrollable = true
-    field.focusRingType = .none
     field.allowsEditingTextAttributes = false
     field.isAutomaticTextCompletionEnabled = false
 }
@@ -65,6 +68,7 @@ func preparePatternInput(_ field: NSTextField) {
 }
 
 final class FindBar: Panel, NSSearchFieldDelegate {
+    let glass = Glass(radius: 21, interactive: true)
     let field = NSSearchField()
     let options = FindOptions()
     let replacement = NSTextField()
@@ -97,19 +101,21 @@ final class FindBar: Panel, NSSearchFieldDelegate {
     var matchCount: Int { current?.count ?? 0 }
     override init(frame: NSRect) {
         super.init(frame: frame)
-        fill = .subtle
-        radius = 11
+        glass.pin(to: self)
         for control in [field, replacement] {
             configurePatternField(control)
             control.delegate = self
         }
         field.placeholderString = options.mode.hint
         field.setAccessibilityLabel("Find in file")
+        replacement.bezelStyle = .roundedBezel
         replacement.placeholderString = "Replace with"
         replacement.setAccessibilityLabel("Replace with")
         count.alignment = .right
         for button in [replaceOne, replaceAll] {
-            button.resting = .page
+            button.bezelStyle = .push
+            button.isBordered = true
+            button.controlSize = .small
             button.isEnabled = false
         }
         options.onChange = { [weak self] in
@@ -118,7 +124,8 @@ final class FindBar: Panel, NSSearchFieldDelegate {
             self.replacement.placeholderString = self.options.mode == .text ? "Replace with" : "Replace with, e.g. $1"
             self.refresh()
         }
-        add(expand, field, options, count, back, next, dismiss, replacement, replaceOne, replaceAll, error)
+        glass.content.add(
+            expand, field, options, count, back, next, dismiss, replacement, replaceOne, replaceAll, error)
         expand.run = { [weak self] in self?.expanded.toggle() }
         back.run = { [weak self] in self?.move(-1) }
         next.run = { [weak self] in self?.move(1) }
@@ -129,17 +136,18 @@ final class FindBar: Panel, NSSearchFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
     private func invalidateLayout() {
         needsLayout = true
-        superview?.needsLayout = true
+        invalidateIntrinsicContentSize()
     }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: height) }
     override func layout() {
         super.layout()
         let w = bounds.width
         let counter: CGFloat = w < 600 ? 53 : 92
-        let menu = w - 92 - counter - 155
+        let menu = w - 92 - counter - 173
         expand.place(4, 6, 23, 27)
         field.place(29, 6, menu - 35, 27)
-        options.place(menu, 6, 148, 27)
-        count.place(menu + 148, 11, counter, 18)
+        options.place(menu, 6, 168, 27)
+        count.place(menu + 168, 11, counter, 18)
         back.place(w - 90, 5, 27, 28)
         next.place(w - 62, 5, 27, 28)
         dismiss.place(w - 33, 5, 27, 28)

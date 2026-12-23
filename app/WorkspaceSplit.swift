@@ -6,6 +6,7 @@ import AppKit
 final class WorkspaceSplit: NSSplitViewController {
     let files: NSSplitViewItem
     let document: NSSplitViewItem
+    let find = NSSplitViewItemAccessoryViewController()
     let background: NSBackgroundExtensionView
     private let preferredWidth: NSLayoutConstraint
 
@@ -49,6 +50,10 @@ final class WorkspaceSplit: NSSplitViewController {
         document = NSSplitViewItem(viewController: content)
         document.automaticallyAdjustsSafeAreaInsets = true
         document.minimumThickness = 470
+        find.view = workspace.find
+        find.isHidden = true
+        workspace.find.isHidden = true
+        document.topAlignedAccessoryViewControllers = [find]
 
         super.init(nibName: nil, bundle: nil)
         splitView.isVertical = true

@@ -192,8 +192,8 @@ final class FolderReplace: Panel, NSTextFieldDelegate, NSTableViewDelegate, NSTa
         let h = bounds.height
         let col = floor((w - 52) / 2)
         let fileWidth = floor((w - 52) * 0.36)
-        find.place(18, 12, w - 303, 28)
-        options.place(w - 280, 12, 148, 27)
+        find.place(18, 12, w - 323, 28)
+        options.place(w - 300, 12, 168, 27)
         preview.place(w - 122, 10, 104, 31)
         replacement.place(18, 47, w - 36, 27)
         includeLabel.place(20, 87, 55, 18)

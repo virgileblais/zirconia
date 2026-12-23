@@ -242,7 +242,13 @@ final class WorkspaceView: Panel {
         set { split?.sidebarVisible = newValue }
     }
     var formatVisible = true { didSet { updateHeader() } }
-    var showFind = false { didSet { needsLayout = true } }
+    private var showFind = false {
+        didSet {
+            guard oldValue != showFind else { return }
+            find.isHidden = !showFind
+            split?.find.isHidden = !showFind
+        }
+    }
     override var mouseDownCanMoveWindow: Bool { true }
 
     override init(frame: NSRect) {
@@ -255,7 +261,7 @@ final class WorkspaceView: Panel {
         toast.alignment = .center
         toast.pin(to: toastGlass.content)
         toastGlass.isHidden = true
-        add(page, find, bottomLine, status, toastGlass)
+        add(page, bottomLine, status, toastGlass)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
@@ -264,13 +270,7 @@ final class WorkspaceView: Panel {
         let h = bounds.height
         let area = w
         header.fit(in: window, width: w, sidebarVisible: sidebarVisible)
-        var y = editable && !showFind ? 0 : safeAreaInsets.top
-        find.isHidden = !showFind || !editable
-        if !find.isHidden {
-            let margin: CGFloat = area < 620 ? 12 : 24
-            find.place(margin, y + 4, area - 2 * margin, find.height)
-            y += find.height + 9
-        }
+        let y = editable ? 0 : safeAreaInsets.top
         page.place(0, y, area, h - y - 38)
         bottomLine.place(19, h - 38, w - 39, 1)
         status.place(29, h - 28, w - 55, 17)
@@ -340,9 +340,9 @@ final class WorkspaceView: Panel {
     func openFind(replace: Bool = false) {
         guard editable else { return }
         showFind = true
-        layoutSubtreeIfNeeded()
+        window?.contentView?.layoutSubtreeIfNeeded()
         find.start(replace: replace)
-        layoutSubtreeIfNeeded()
+        window?.contentView?.layoutSubtreeIfNeeded()
     }
     func closeFind() {
         find.cancelPending()

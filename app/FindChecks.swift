@@ -27,6 +27,14 @@ extension Verification {
                 self.check(
                     find.matchCount == 3 && editor.source.slice(editor.sourceSelection) == "item-02",
                     "Select the first capture after a surrogate pair and Markdown")
+                let frame = find.convert(find.bounds, to: nil)
+                let input = editor.scroll.contentView
+                let top = input.convert(input.bounds, to: nil).maxY - editor.scroll.contentInsets.top
+                self.check(
+                    self.app.view.split?.document.topAlignedAccessoryViewControllers.first?.view === find
+                        && find.glass.contentView === find.field.superview && find.glass.tintColor == nil
+                        && find.bounds.height == find.height && frame.minY >= top,
+                    "Keep the visible search result below the native glass find accessory")
                 self.snapshot("find")
                 self.check(self.performCommand("Edit", "Find Previous"), "Navigate with the Edit menu")
                 self.after(0.15) {
@@ -39,7 +47,12 @@ extension Verification {
                             "Expand captures for just the current match")
                         editor.undo.undo()
                         self.check(editor.source == original, "Undo Replace")
-                        find.options.caseSensitive = true
+                        let switches = find.options.subviews.compactMap { $0 as? NSSegmentedControl }.first
+                        switches?.setSelected(true, forSegment: 0)
+                        if let switches { _ = switches.sendAction(switches.action, to: switches.target) }
+                        self.check(
+                            find.options.caseSensitive && !find.options.wholeWord,
+                            "Change case matching independently with the native segments")
                         self.after(0.2) {
                             self.check(find.matchCount == 2, "Limit results to the chosen case")
                             find.replaceAll.performClick(nil)
