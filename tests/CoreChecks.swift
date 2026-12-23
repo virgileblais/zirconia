@@ -48,6 +48,7 @@ import Foundation
         }
     }
     private static func run() throws {
+        try TextKitChecks.run()
         testFormattingLayout()
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("ZirconiaCheck-\(UUID().uuidString)")
         let folder = path.appendingPathComponent("Workspace")

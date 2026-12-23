@@ -66,8 +66,6 @@ struct EditorStyle {
         p.tabStops = []
         return [.font: body, .foregroundColor: NSColor.ink, .paragraphStyle: p]
     }
-    static let separator = NSFont.systemFont(ofSize: 7)
-    private static let blank = try! NSRegularExpression(pattern: "(?m)^\\n")
     private static let atx = try! NSRegularExpression(pattern: #"^ {0,3}(#{1,6})(?=[ \t\r\n]|$)"#)
 
     func heading(_ level: Int, first: Bool) -> [NSAttributedString.Key: Any] {
@@ -106,13 +104,8 @@ struct EditorStyle {
             if ext != "txt" && ext != "log" { CodeInk.color(t, range: all, language: ext) }
             return t
         }
-        if live {
-            // Markdown uses empty source lines as separators. Give those lines
-            // a smaller rhythm, leaving authored line breaks untouched.
-            Self.blank.enumerateMatches(in: rendered, range: all) { match, _, _ in
-                if let match { t.addAttribute(.font, value: Self.separator, range: match.range) }
-            }
-        }
+        // Blank paragraphs use the same font as body text. TextKit uses
+        // the newline's font to size the caret during vertical navigation.
         let fmt = NSFontManager.shared
         for span in model.spans {
             if let fragment, span.start >= fragment.end || span.end <= fragment.location { continue }

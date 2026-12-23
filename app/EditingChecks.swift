@@ -197,6 +197,23 @@ extension Verification {
         check(
             font(at: text.selectedRange().location - 1)?.pointSize == editor.fontSize,
             "Resume body text after a heading")
+        editor.load("# Test\n\n\n- Test\n\n# Next", path: "Caret.md", live: true)
+        for position in [7, 8, 7, 8] {
+            editor.focus(NSRange(location: position, length: 0))
+            check(
+                (text.typingAttributes[.font] as? NSFont)?.pointSize == editor.fontSize
+                    && font(at: text.selectedRange().location)?.pointSize == editor.fontSize,
+                "Moving between blank lines retains a body-sized caret")
+        }
+        editor.focus(editor.source.ns.range(of: "- Test"))
+        text.deleteBackward(nil)
+        let blank = text.selectedRange().location
+        let immediate = font(at: blank)
+        editor.focus(editor.sourceSelection)
+        check(
+            immediate?.pointSize == editor.fontSize && immediate == font(at: text.selectedRange().location)
+                && (text.typingAttributes[.font] as? NSFont)?.pointSize == editor.fontSize,
+            "Deleting the contents of a list line keeps its caret height through the reparse")
         for (sample, live) in [("# Title", false), ("~~~md\n# Title", true)] {
             editor.load(sample, path: "Literal.md", live: live)
             editor.focus(NSRange(location: sample.units, length: 0))

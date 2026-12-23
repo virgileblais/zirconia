@@ -596,9 +596,25 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         guard live, let line = editingLine, !text.hasMarkedText() else { return }
         updating = true
         defer { updating = false }
-        let visible = projection.visibleRange(line).clamped(to: storage.length)
-        var next = style.typing
+        var visible = projection.visibleRange(line).clamped(to: storage.length)
+        let body = style.typing
+        var next = body
         storage.beginEditing()
+        // A newline typed at the end of a heading can inherit its font.
+        // Normalize just the line breaks bordering this edit, including the
+        // one left behind when a paragraph is erased.
+        let string = storage.mutableString
+        if visible.location > 0, inserted.includes(visible.location - 1),
+            string.character(at: visible.location - 1) == 10
+        {
+            storage.setAttributes(body, range: NSRange(location: visible.location - 1, length: 1))
+        }
+        if visible.length > 0 && string.character(at: visible.end - 1) == 10 {
+            visible.length -= 1
+            if visible.length == 0 || inserted.includes(visible.end) {
+                storage.setAttributes(body, range: NSRange(location: visible.end, length: 1))
+            }
+        }
         let inherited = continuedHeading?.line == line.location ? continuedHeading?.level : nil
         if let level = EditorStyle.headingLevel(in: source, line: line) ?? inherited,
             !model.spans.contains(where: { $0.kind == "codeblock" && $0.range.includes(line.location) })
@@ -611,11 +627,6 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         } else if visible.length > 0 && storage.attribute(.kern, at: visible.location, effectiveRange: nil) != nil {
             storage.removeAttribute(.kern, range: visible)
             storage.addAttributes(next, range: visible)
-        }
-        let string = storage.mutableString
-        for i in inserted.location..<min(inserted.end + 1, storage.length)
-        where string.character(at: i) == 10 && (i == 0 || string.character(at: i - 1) == 10) {
-            storage.addAttribute(.font, value: EditorStyle.separator, range: NSRange(location: i, length: 1))
         }
         storage.endEditing()
         text.typingAttributes = next
@@ -838,6 +849,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         if canPatch && before == editingLine {
             updating = true
             text.setSelectedRange(projection.visibleRange(r).clamped(to: storage.length))
+            setTypingStyle(at: r.location)
             updating = false
         } else if !canPatch || !repaintLines([before, editingLine].compactMap { $0 }, selection: r) {
             redraw(selection: r)
