@@ -81,22 +81,42 @@ struct FormattingLayout {
         self.tools = tools
         let compact = available < 320
         let step: CGFloat = compact ? 29 : 32
+        func buttonWidth(_ tool: Tool) -> CGFloat {
+            switch tool {
+            case .text: compact ? 53 : 63
+            case .list: step + 11
+            default: step
+            }
+        }
+        func separator(_ prior: Tool?, _ tool: Tool) -> CGFloat {
+            !compact && prior != nil && (prior == .text || tool == .link || tool == .width) ? 10 : 0
+        }
+
+        // Keep Highlight and Full Page Width accessible on narrow windows
+        // without changing the saved order or reinstating a removed tool.
+        var remaining = tools.filter { $0 == .highlight || $0 == .width }
         var x: CGFloat = 8
         var visible = [Slot]()
         var lines = [CGFloat]()
+        var hidden = [Tool]()
         for tool in tools {
-            let w: CGFloat =
-                switch tool {
-                case .text: compact ? 53 : 63
-                case .list: step + 11
-                default: step
+            let priority = remaining.first == tool
+            if priority { remaining.removeFirst() }
+            let w = buttonWidth(tool)
+            let gap = separator(visible.last?.tool, tool)
+            var required = x + gap + w + step + 8
+            if !priority {
+                var prior = tool
+                for other in remaining {
+                    required += separator(prior, other) + buttonWidth(other)
+                    prior = other
                 }
-            let separator =
-                !compact && !visible.isEmpty
-                && (visible.last?.tool == .text || tool == .link || tool == .width)
-            let gap: CGFloat = separator ? 10 : 0
-            guard x + gap + w + step + 8 <= available else { break }
-            if separator { lines.append(x + 4) }
+            }
+            guard required <= available else {
+                hidden.append(tool)
+                continue
+            }
+            if gap > 0 { lines.append(x + 4) }
             x += gap
             visible.append(Slot(tool: tool, frame: CGRect(x: x, y: 5, width: w, height: 30)))
             x += w
@@ -105,7 +125,7 @@ struct FormattingLayout {
         separators = lines
         more = CGRect(x: x, y: 5, width: step, height: 30)
         overflow =
-            Array(tools.dropFirst(visible.count))
+            hidden
             + Tool.allCases.filter { !Tool.standard.contains($0) && !tools.contains($0) }
     }
 
@@ -118,7 +138,21 @@ struct FormattingLayout {
     func placing(_ tool: Tool, at destination: Destination) -> [Tool] {
         var result = tools.filter { $0 != tool }
         if case .insert(let gap) = destination {
-            let index = tools.prefix(gap).filter { $0 != tool }.count
+            // A visible gap can straddle several hidden tools. Preserve their
+            // order when a drag ends on either side of its original button.
+            if let original = slots.firstIndex(where: { $0.tool == tool }),
+                gap == original || gap == original + 1
+            {
+                return tools
+            }
+            let index: Int
+            if gap <= 0 {
+                index = 0
+            } else if gap <= slots.count, let previous = result.firstIndex(of: slots[gap - 1].tool) {
+                index = previous + 1
+            } else {
+                index = result.count
+            }
             result.insert(tool, at: index)
         }
         return result

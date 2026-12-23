@@ -23,15 +23,27 @@ import Foundation
         precondition(FormattingTool.restore([]) == [] && FormattingTool.restore(nil) == standard)
         let hidden = FormattingLayout(tools: [], available: 65)
         precondition(hidden.slots.isEmpty && hidden.width <= 65)
+        let compact = FormattingLayout(tools: standard, available: 176)
+        precondition(compact.slots.map(\.tool) == [.text, .highlight, .width])
+        let reordered = compact.placing(.width, at: .insert(1))
+        precondition(reordered == [.text, .width] + standard.dropFirst().dropLast())
+        let removed = FormattingLayout(tools: compact.placing(.width, at: .remove), available: 176)
+        precondition(!removed.slots.contains { $0.tool == .width } && !removed.overflow.contains(.width))
         for available in 48...1000 {
             let layout = FormattingLayout(tools: standard, available: CGFloat(available))
             let all = layout.slots.map(\.tool) + layout.overflow
+            let visible = layout.slots.map(\.tool)
+            if available >= 103 { precondition(visible.contains(.width) && visible.contains(.highlight)) }
+            precondition(standard.filter(visible.contains) == visible)
             precondition(layout.width <= CGFloat(available))
             precondition(Set(all) == Set(FormattingTool.allCases) && all.count == FormattingTool.allCases.count)
             precondition(layout.slots.allSatisfy { $0.frame.maxX <= layout.more.minX })
             for (index, slot) in layout.slots.enumerated() {
                 precondition(layout.placing(slot.tool, at: .insert(index)) == standard)
                 precondition(layout.placing(slot.tool, at: .insert(index + 1)) == standard)
+                let moved = layout.placing(slot.tool, at: .insert(layout.slots.count))
+                precondition(moved.filter { $0 != slot.tool } == standard.filter { $0 != slot.tool })
+                precondition(moved.filter(visible.contains).last == slot.tool)
             }
         }
     }

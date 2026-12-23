@@ -22,14 +22,16 @@ final class FormattingBar: Panel {
     private lazy var width = widthAnchor.constraint(equalToConstant: arrangement.width)
 
     func fit(in available: CGFloat) {
+        let available = max(48, floor(available))
+        guard self.available != available || arrangement.tools != tools else { return }
         self.available = available
-        let next = FormattingLayout(tools: tools, available: max(48, floor(available)))
+        let next = FormattingLayout(tools: tools, available: available)
         if width.constant != next.width {
             width.constant = next.width
             invalidateIntrinsicContentSize()
-            needsLayout = true
         }
         arrangement = next
+        needsLayout = true
     }
 
     override init(frame: NSRect) {
