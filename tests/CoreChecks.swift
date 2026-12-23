@@ -179,7 +179,7 @@ import Foundation
         precondition(active.display.contains("[[One#Two|notes]]"))
         let folded = Projection(source: original, model: d, live: true, active: nil, folded: [d.headings[1].start])
         precondition(!folded.display.contains("Hello"))
-        let attachment = rendered.display.ns.range(of: "\u{fffc}")
+        let attachment = rendered.changes.first { $0.block != nil && $0.text == "\u{fffc}" }!.visible
         precondition(original.slice(rendered.rawRange(attachment)) == "![[test.mp3#t=31,47|420]]")
         var edited = rendered
         let r = original.ns.range(of: "Test")

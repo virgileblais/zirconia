@@ -136,7 +136,14 @@ struct EditorStyle {
             case "checked" where live:
                 ink(.secondaryLabelColor)
                 t.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
-            case "task": ink(span.arg == "1" ? .systemGreen : .zircon)
+            case "task":
+                if editing {
+                    ink(.secondaryLabelColor)
+                } else if range.length == 1 {
+                    let marker = NSTextAttachment()
+                    marker.attachmentCell = TaskCheckbox(checked: span.arg == "1", font: body)
+                    t.addAttribute(.attachment, value: marker, range: range)
+                }
             case "bullet": ink(.zircon)
             case "blockID", "rule": ink(.tertiaryLabelColor)
             case "sub", "sup":
