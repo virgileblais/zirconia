@@ -1,7 +1,7 @@
 import AppKit
 
 final class FormattingBar: Panel {
-    private let glass = Glass(radius: 20, interactive: true)
+    private let glass = Glass(radius: FormattingLayout.height / 2)
     private let more = ActionButton("ellipsis", tip: "More formatting and toolbar customization", size: 15)
     private let dot = Panel(fill: .systemYellow, radius: 1.5)
     private let separators = (0..<3).map { _ in Panel(fill: .separatorColor) }
@@ -65,7 +65,7 @@ final class FormattingBar: Panel {
         removal.isHidden = true
         glass.content.add(insertion, removal)
         width.isActive = true
-        heightAnchor.constraint(equalToConstant: 36).isActive = true
+        heightAnchor.constraint(equalToConstant: FormattingLayout.height).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -95,9 +95,9 @@ final class FormattingBar: Panel {
             switch destination {
             case .insert(let i):
                 let x = i < arrangement.slots.count ? arrangement.slots[i].frame.minX : arrangement.more.minX
-                insertion.place(x - 1, 9, 2, 22)
+                insertion.place(x - 1, 7, 2, 22)
             case .remove:
-                removal.place(button.frame.midX - 10, 10, 20, 20)
+                removal.place(button.frame.midX - 10, 8, 20, 20)
             }
         default:
             button.alphaValue = 1
@@ -136,7 +136,7 @@ final class FormattingBar: Panel {
     override func layout() {
         super.layout()
         let w = arrangement.width
-        glass.place((bounds.width - w) / 2, (bounds.height - 40) / 2, w, 40)
+        glass.place((bounds.width - w) / 2, 0, w, FormattingLayout.height)
         for (tool, button) in buttons {
             let slot = arrangement.slots.first { $0.tool == tool }
             button.isHidden = slot == nil
@@ -144,11 +144,11 @@ final class FormattingBar: Panel {
         }
         for (i, line) in separators.enumerated() {
             line.isHidden = i >= arrangement.separators.count
-            if !line.isHidden { line.place(arrangement.separators[i], 11, 1, 18) }
+            if !line.isHidden { line.place(arrangement.separators[i], 9, 1, 18) }
         }
         more.frame = arrangement.more
         dot.isHidden = highlight.isHidden
-        dot.place(highlight.frame.midX - 7, 30, 14, 3)
+        dot.place(highlight.frame.midX - 7, 28, 14, 3)
     }
 
     func displayWidth(_ full: Bool) {

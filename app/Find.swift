@@ -83,8 +83,8 @@ func preparePatternInput(_ field: NSTextField) {
 final class FindBar: Panel, NSSearchFieldDelegate {
     private let group = NSGlassEffectContainerView()
     private let controls = Panel()
-    let glass = Glass(radius: 20, interactive: true)
-    let replacementGlass = Glass(radius: 18, interactive: true)
+    let glass = Glass(radius: 20)
+    let replacementGlass = Glass(radius: 18)
     let field = NSSearchField()
     let options = FindOptions()
     let replacement = NSTextField()

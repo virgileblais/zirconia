@@ -182,7 +182,8 @@ final class Verification {
         checkHeader(in: app)
         let scroll = editor.scroll
         check(
-            scroll.contentInsets.top > 0 && abs(scroll.contentView.bounds.minY + scroll.contentInsets.top) < 1,
+            scroll.contentInsets.top == 0 && abs(scroll.contentView.bounds.minY) < 1
+                && scroll.convert(scroll.bounds, to: nil).maxY <= app.window.contentLayoutRect.maxY + 1,
             "Open the first line below the native toolbar")
         let clip = scroll.contentView
         let top = clip.bounds.origin
@@ -1209,6 +1210,12 @@ final class Verification {
         workspace.window.contentView?.layoutSubtreeIfNeeded()
         let sidebar = workspace.nav
         let sidebarRect = sidebar.convert(sidebar.bounds, to: nil)
+        let page = view.page.convert(view.page.bounds, to: nil)
+        check(
+            view.page.clipsToBounds && workspace.editor.scroll.contentView.clipsToBounds
+                && !workspace.editor.scroll.automaticallyAdjustsContentInsets
+                && max(page.maxY, sidebarRect.maxY) <= workspace.window.contentLayoutRect.maxY + 1,
+            "Keep editor and sidebar carets inside the content area with or without tabs")
         check(
             workspace.window.contentViewController === view.split && view.split?.files.behavior == .sidebar
                 && view.split?.document.automaticallyAdjustsSafeAreaInsets == true
@@ -1224,7 +1231,9 @@ final class Verification {
         let formatting = view.toolbar.convert(view.toolbar.bounds, to: nil)
         let mode = view.mode.convert(view.mode.bounds, to: nil)
         check(
-            workspace.window.toolbar === view.header.bar && view.header.formatting.isVisible
+            workspace.window.toolbar === view.header.bar && workspace.window.titlebarAppearsTransparent
+                && view.header.formatting.isVisible && formatting.height == FormattingLayout.height
+                && formatting.maxY <= workspace.window.frame.height - 7
                 && !view.header.formatting.isBordered && view.header.modeItem.isVisible && view.mode.isEnabled
                 && view.header.sidebar.isVisible && view.header.brand.isVisible
                 && view.back.isVisible && view.forward.isVisible && abs(formatting.midY - mode.midY) <= 2

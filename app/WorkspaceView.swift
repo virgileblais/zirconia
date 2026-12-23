@@ -81,6 +81,8 @@ final class WorkspaceView: Panel {
     override init(frame: NSRect) {
         super.init(frame: frame)
         fill = .page
+        page.clipsToBounds = true
+        page.translatesAutoresizingMaskIntoConstraints = false
         editor.pin(to: page)
         toolbar.editor = editor
         find.editor = editor
@@ -96,6 +98,14 @@ final class WorkspaceView: Panel {
         ])
         toastGlass.isHidden = true
         add(page, toastGlass)
+        // Resize the actual viewport whenever AppKit adds or removes a
+        // native tab row. This also bounds the editor's I-beam cursor rects.
+        NSLayoutConstraint.activate([
+            page.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
+            page.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor),
+            page.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
+        ])
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
@@ -103,8 +113,6 @@ final class WorkspaceView: Panel {
         let w = bounds.width
         let h = bounds.height
         header.fit(width: w, sidebarVisible: sidebarVisible)
-        let y = editable ? 0 : safeAreaInsets.top
-        page.place(0, y, w, h - y - (editable ? 0 : safeAreaInsets.bottom))
         let tw = min(w - 30, ceil(toast.intrinsicContentSize.width) + 38)
         toastGlass.place((w - tw) / 2, h - safeAreaInsets.bottom - 56, tw, 36)
     }

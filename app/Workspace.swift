@@ -61,8 +61,8 @@ final class Workspace: NSObject, NSWindowDelegate {
         window.tab.title = "New Tab"
         window.isReleasedWhenClosed = false
         window.toolbarStyle = .unified
+        window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        window.isMovableByWindowBackground = true
         window.backgroundColor = .page
         window.contentMinSize = NSSize(width: 760, height: 540)
         let split = WorkspaceSplit(view)

@@ -61,6 +61,7 @@ enum FormattingTool: String, CaseIterable {
 }
 
 struct FormattingLayout {
+    static let height: CGFloat = 36
     typealias Tool = FormattingTool
     struct Slot {
         let tool: Tool
@@ -118,19 +119,19 @@ struct FormattingLayout {
             }
             if gap > 0 { lines.append(x + 4) }
             x += gap
-            visible.append(Slot(tool: tool, frame: CGRect(x: x, y: 5, width: w, height: 30)))
+            visible.append(Slot(tool: tool, frame: CGRect(x: x, y: 3, width: w, height: 30)))
             x += w
         }
         slots = visible
         separators = lines
-        more = CGRect(x: x, y: 5, width: step, height: 30)
+        more = CGRect(x: x, y: 3, width: step, height: 30)
         overflow =
             hidden
             + Tool.allCases.filter { !Tool.standard.contains($0) && !tools.contains($0) }
     }
 
     func destination(at point: CGPoint) -> Destination {
-        let bounds = CGRect(x: 0, y: 0, width: width, height: 40)
+        let bounds = CGRect(x: 0, y: 0, width: width, height: Self.height)
         guard bounds.insetBy(dx: -6, dy: -6).contains(point) else { return .remove }
         return .insert(slots.firstIndex(where: { point.x < $0.frame.midX }) ?? slots.count)
     }

@@ -257,6 +257,11 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.borderType = .noBorder
+        // The page is constrained below the title, tabs and Find accessory.
+        // An inset alone leaves TextKit free to draw behind the tab strip.
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets()
+        scroll.contentView.clipsToBounds = true
         scroll.documentView = text
         scroll.pin(to: self)
         scroll.contentView.postsBoundsChangedNotifications = true
