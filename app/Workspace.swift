@@ -422,6 +422,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                 }
                 preview = media
                 view.show(path: path, view: media, fileKind: kind, favorite: favorite)
+                if let model = media.content as? ModelView { window.makeFirstResponder(model.canvas) }
                 if requestSource {
                     view.notice("This file is binary or has an unsupported encoding. Showing its preview.")
                 }

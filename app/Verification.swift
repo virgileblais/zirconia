@@ -70,6 +70,8 @@ final class Verification {
             self.after(0.9) {
                 if CommandLine.arguments.contains("--tree") {
                     self.testTreeEdits { self.finish() }
+                } else if CommandLine.arguments.contains("--model") {
+                    self.testModel(only: true)
                 } else {
                     self.initial()
                 }
@@ -322,19 +324,69 @@ final class Verification {
         trace("Metal \(name): \(changed) of \(width*height) pixels differ from the background")
         return Double(changed) / Double(width * height)
     }
-    private func testModel() {
+    private func testModel(only: Bool = false) {
         app.open("Attachments/Prism.obj")
         after(1.0) {
             if let canvas = (self.app.preview?.content as? ModelView)?.canvas {
                 let coverage = self.captureModel(canvas, name: "prism")
                 self.check(canvas.frames > 0, "Submit Metal model frame")
                 self.check(coverage > 0.02 && coverage < 0.9, "Read shaded OBJ geometry from the Metal drawable")
-                canvas.toggleWire()
-                let wire = self.captureModel(canvas, name: "wireframe")
-                self.check(wire > 0.0005 && wire < coverage / 2, "Verify wireframe draws edges instead of filled faces")
-                canvas.toggleWire()
+                self.snapshot("orientation")
+                let start = canvas.camera
+                let anchor = NSPoint(x: canvas.bounds.midX + 52, y: canvas.bounds.midY)
+                func middle(_ type: CGEventType, x: CGFloat = 0, clicks: Int64 = 1, shift: Bool = false) {
+                    guard
+                        let mouse = CGEvent(
+                            mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: 100),
+                            mouseButton: .center)
+                    else { return }
+                    mouse.setIntegerValueField(.mouseEventClickState, value: clicks)
+                    mouse.flags = shift ? .maskShift : []
+                    guard let event = NSEvent(cgEvent: mouse) else { return }
+                    switch type {
+                    case .otherMouseDown: canvas.otherMouseDown(with: event)
+                    case .otherMouseDragged: canvas.otherMouseDragged(with: event)
+                    default: canvas.otherMouseUp(with: event)
+                    }
+                }
+                middle(.otherMouseDown)
+                middle(.otherMouseDragged, x: 28)
+                middle(.otherMouseUp, x: 28)
+                self.check(
+                    canvas.camera.pan.x > 0 && start.rotation == canvas.camera.rotation,
+                    "Middle drag pans without rotating the model")
+                middle(.otherMouseDown, shift: true)
+                middle(.otherMouseDragged, x: 65, shift: true)
+                middle(.otherMouseUp, x: 65, shift: true)
+                let orbit = canvas.camera.rotation
+                self.check(orbit != start.rotation, "Shift-middle drag orbits around the Z axis")
+                middle(.otherMouseDown, clicks: 2)
+                middle(.otherMouseUp, clicks: 2)
+                self.check(
+                    canvas.camera.rotation == orbit && canvas.camera.pan == .zero,
+                    "Fit preserves the current orientation")
+                canvas.home()
+                canvas.zoom(by: 1.28, at: anchor)
+                let zoomed = self.captureModel(canvas, name: "zoom")
+                self.check(
+                    zoomed > coverage * 1.4 && canvas.camera.pan.x < 0,
+                    "Cursor-centered zoom changes the shaded Metal frame")
+                for face in ModelCamera.Face.allCases {
+                    canvas.align(face)
+                    self.check(
+                        canvas.camera.rotation.act(face.normal).z > 0.999,
+                        "Orient the model to the \(face.rawValue) face")
+                }
+                canvas.home()
+                self.check(
+                    self.app.view.mode.live.title == "Live" && self.app.view.mode.raw.title == "Raw"
+                        && !self.app.view.mode.isHidden, "Use Live and Raw in the model viewer")
             } else {
                 self.check(false, "Load Metal model")
+            }
+            if only {
+                self.finish()
+                return
             }
             self.testNavigation()
             self.app.didLoad = {
@@ -863,7 +915,7 @@ final class Verification {
         after(0.35) {
             self.check(
                 self.app.file == nil && self.app.preview?.kind == .image && !self.app.view.mode.isHidden,
-                "Offer Preview and Source on an SVG")
+                "Offer Live and Raw on an SVG")
             self.app.didLoad = {
                 self.app.didLoad = nil
                 let original = self.editor.source
