@@ -100,9 +100,8 @@ impl Positions {
 
 static SCRIPT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\^([^\^\s]+)\^|~([^~\s]+)~").unwrap());
-static MARK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"==(?:(yellow|blue|green|pink|purple|orange|#[0-9A-Fa-f]{6}):)?([^=\r\n]+)==")
-        .unwrap()
+static MARK_COLOR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(yellow|blue|green|pink|purple|orange|#[0-9A-Fa-f]{6}):").unwrap()
 });
 static TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)(#[\pL_][\pL\pN_/-]*)").unwrap());
@@ -423,17 +422,25 @@ pub fn parse(text: &str) -> Document {
                 }
             }
             Event::Start(Tag::Item) => {
-                if ["- ", "+ ", "* "].iter().any(|x| raw.starts_with(x))
-                    && !raw[2..].starts_with("[ ] ")
-                    && !raw[2..].starts_with("[x] ")
-                    && !raw[2..].starts_with("[X] ")
+                // A tab can straddle the indentation consumed by the parent list.
+                // In that case the item range begins before the actual marker.
+                let item = raw.trim_start();
+                if matches!(item.as_bytes(), [b'-' | b'+' | b'*', b' ' | b'\t', ..])
+                    && !matches!(
+                        &item.as_bytes()[2..],
+                        [b'[', b' ' | b'x' | b'X', b']', b' ' | b'\t', ..]
+                    )
                 {
-                    span("bullet", a, a + 1, "");
+                    let marker = b - item.len();
+                    span("bullet", marker, marker + 1, "");
                 }
             }
             Event::TaskListMarker(done) => {
-                let start = if a >= 2 && matches!(&text.as_bytes()[a - 2..a], b"- " | b"+ " | b"* ")
-                {
+                let start = if a >= 2
+                    && matches!(
+                        &text.as_bytes()[a - 2..a],
+                        [b'-' | b'+' | b'*', b' ' | b'\t']
+                    ) {
                     a - 2
                 } else {
                     a
@@ -562,20 +569,30 @@ pub fn parse(text: &str) -> Document {
         span("hide", a, a + 1, "");
         span("hide", b - 1, b, "");
     }
-    for m in MARK.captures_iter(text) {
-        let r = m.get(0).unwrap().range();
-        if !allowed(r.start) {
+    // Pair delimiters across hard and soft line breaks. Ignore equals signs in
+    // literal spans, escaped markers, and Setext heading underlines.
+    let mut opening = None;
+    for (i, _) in text.match_indices("==") {
+        if !allowed(i)
+            || (i > 0 && matches!(text.as_bytes()[i - 1], b'=' | b'\\'))
+            || text.as_bytes().get(i + 2) == Some(&b'=')
+        {
             continue;
         }
-        let body = m.get(2).unwrap().range();
-        span(
-            "highlight",
-            r.start,
-            r.end,
-            m.get(1).map_or("yellow", |m| m.as_str()),
-        );
-        span("hide", r.start, body.start, "");
-        span("hide", body.end, r.end, "");
+        let Some(start) = opening.take() else {
+            opening = Some(i);
+            continue;
+        };
+        let inside = &text[start + 2..i];
+        let color = MARK_COLOR.captures(inside);
+        let (name, prefix) = color
+            .as_ref()
+            .map_or(("yellow", 0), |c| (&c[1], c[0].len()));
+        if prefix < inside.len() {
+            span("highlight", start, i + 2, name);
+            span("hide", start, start + 2 + prefix, "");
+            span("hide", i, i + 2, "");
+        }
     }
     for pattern in [&*TAG, &*ID] {
         for m in pattern.captures_iter(text) {
@@ -648,6 +665,45 @@ mod tests {
         let d = parse("~下~ and ~~上~~");
         assert_eq!(d.spans.iter().filter(|s| s.kind == "sub").count(), 1);
         assert_eq!(d.spans.iter().filter(|s| s.kind == "strike").count(), 1);
+    }
+    #[test]
+    fn nested_list_markers_keep_their_indentation() {
+        let input = "- Root\n  - Child\n    + Grandchild\n\t\t* Deep\n  - [x] Done\n- Second\n\t- Tab\n\t\t- Another\n\n```txt\n  - literal\n```\n";
+        let doc = parse(input);
+        let markers: Vec<_> = doc
+            .spans
+            .iter()
+            .filter(|s| s.kind == "bullet")
+            .map(|s| s.start)
+            .collect();
+        let expected = [
+            "- Root",
+            "- Child",
+            "+ Grandchild",
+            "* Deep",
+            "- Second",
+            "- Tab",
+            "- Another",
+        ]
+        .map(|label| input.find(label).unwrap());
+        assert_eq!(markers, expected);
+        assert_eq!(doc.spans.iter().filter(|s| s.kind == "task").count(), 1);
+    }
+
+    #[test]
+    fn highlights_can_include_line_breaks_and_equations() {
+        let text = "==blue:First 💎\nsecond = two\n\nlast== then ==more\nwords==\n\n`==code==`\n";
+        let doc = parse(text);
+        let marks: Vec<_> = doc.spans.iter().filter(|s| s.kind == "highlight").collect();
+        assert_eq!(marks.len(), 2);
+        assert_eq!(marks[0].arg, "blue");
+        assert_eq!(
+            marks[0].end,
+            "==blue:First 💎\nsecond = two\n\nlast=="
+                .encode_utf16()
+                .count()
+        );
+        assert_eq!(marks[1].arg, "yellow");
     }
     #[test]
     fn table_includes_rules() {
