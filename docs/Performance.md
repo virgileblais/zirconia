@@ -4,29 +4,32 @@ Both tests use optimized arm64 builds on an Apple silicon Mac running macOS 27.2
 
 ## Index and search in 3.0.0
 
-Run `make bench` in a terminal. This run used `nice -n 10 make bench` to give other processes priority. [The Rust benchmark](../examples/benchmark.rs) generates a separate folder of 100,000 notes across 400 subfolders. Each note includes a status, two tags, a unique term, two links and a task list.
+Run `make bench` in a terminal. [The Rust benchmark](../examples/benchmark.rs) creates 400 subfolders and 100,000 notes. Each note includes a status, two tags, a unique term, two links and a task list.
 
-| Operation | Time |
-| --- | ---: |
-| Open the root and list its 400 folders | 10.30 ms |
-| Build the index from scratch, zero errors | 8.17 s |
-| Rescan the unchanged folder, zero files reindexed | 156.46 ms |
-| Write and refresh one note | 13.90 ms |
+Both runs used the same release executable. The first ran at its inherited priority because macOS declined the priority change. The second ran with `nice -n 10 make bench` at lower priority. These are individual samples. Cache state and competing work can affect them.
 
-The main SQLite file occupied 120 MiB. The benchmark runs each query 11 times, requesting at most 60 results. Each time includes fetching the results.
+| Operation | Inherited priority | Lower priority |
+| --- | ---: | ---: |
+| Open the root and list its 400 folders | 10.30 ms | 6.24 ms |
+| Build the index from scratch, zero errors | 8.17 s | 8.53 s |
+| Rescan the unchanged folder, zero files reindexed | 156.46 ms | 177.03 ms |
+| Write and refresh one note | 13.90 ms | 1.77 ms |
+| Main SQLite file size | 120 MiB | 121 MiB |
 
-| Query | Returned | Median | Slowest |
+Each query ran 11 times per folder, with a limit of 60 results. Both runs returned the same number of matches. Times show the median and slowest query in milliseconds, including fetching the results.
+
+| Query | Returned | Inherited priority, median / slowest | Lower priority, median / slowest |
 | --- | ---: | ---: | ---: |
-| `specimen99999` | 1 | 6.37 ms | 7.16 ms |
-| `Observation 3050` | 13 | 10.43 ms | 10.73 ms |
-| `atmospheric scattering` | 60 | 15.36 ms | 15.81 ms |
-| `"atmospheric scattering"` | 60 | 0.37 ms | 0.50 ms |
-| `scattering AND NOT aurora` | 60 | 1.61 ms | 1.71 ms |
-| `after:01-01-2020 AND (scattering OR quartz)` | 60 | 2.01 ms | 2.20 ms |
-| `before:01-01-2000` | 0 | 0.45 ms | 0.51 ms |
-| `tag:series12` | 60 | 0.27 ms | 0.34 ms |
-| `property:status=Draft` | 60 | 0.18 ms | 0.20 ms |
-| `no such word` | 0 | 7.65 ms | 8.29 ms |
+| `specimen99999` | 1 | 6.37 / 7.16 | 6.59 / 7.06 |
+| `Observation 3050` | 13 | 10.43 / 10.73 | 10.73 / 11.87 |
+| `atmospheric scattering` | 60 | 15.36 / 15.81 | 15.74 / 16.97 |
+| `"atmospheric scattering"` | 60 | 0.37 / 0.50 | 0.40 / 0.60 |
+| `scattering AND NOT aurora` | 60 | 1.61 / 1.71 | 1.91 / 1.95 |
+| `after:01-01-2020 AND (scattering OR quartz)` | 60 | 2.01 / 2.20 | 1.61 / 1.96 |
+| `before:01-01-2000` | 0 | 0.45 / 0.51 | 0.10 / 0.13 |
+| `tag:series12` | 60 | 0.27 / 0.34 | 0.23 / 0.33 |
+| `property:status=Draft` | 60 | 0.18 / 0.20 | 0.14 / 0.17 |
+| `no such word` | 0 | 7.65 / 8.29 | 7.93 / 8.79 |
 
 ## Working in the app, historical 2.0.0 results
 
