@@ -1,5 +1,39 @@
 import Foundation
 
+extension Markdown {
+    // Copy an entire Markdown construct with its delimiters when all of its
+    // content is selected. Process inner spans first so **_words_** keeps
+    // both wrappers. A partial word or a selection of just a marker is exact.
+    func includingFormatting(_ selection: NSRange) -> NSRange {
+        guard selection.length > 0 else { return selection }
+        var starts = [Int: Int]()
+        var ends = [Int: Int]()
+        var wrappers = [NSRange]()
+        for span in spans {
+            if span.kind == "hide" {
+                starts[span.start] = max(starts[span.start] ?? span.start, span.end)
+                ends[span.end] = min(ends[span.end] ?? span.end, span.start)
+            } else if span.end > selection.location && span.start < selection.end {
+                switch span.kind {
+                case "heading", "bold", "italic", "strike", "sub", "sup", "highlight",
+                    "code", "codeblock", "link", "quote":
+                    wrappers.append(span.range)
+                default: break
+                }
+            }
+        }
+        var result = selection
+        for wrapper in wrappers.sorted(by: { $0.length < $1.length }) {
+            let start = starts[wrapper.location] ?? wrapper.location
+            let end = ends[wrapper.end] ?? wrapper.end
+            if start < end && result.location <= start && end <= result.end {
+                result = NSUnionRange(result, wrapper)
+            }
+        }
+        return result
+    }
+}
+
 // Display substitutions never enter the file or its undo history. Both sets
 // of positions are in TextKit's UTF-16 coordinates.
 struct Projection {

@@ -48,15 +48,14 @@ final class NoteTextView: NSTextView {
             super.copy(sender)
             return
         }
-        copyString(editor.copySource())
+        editor.transferSelection(to: .general, cut: false)
     }
     override func cut(_ sender: Any?) {
         guard let editor, selectedRange().length > 0 else {
             super.cut(sender)
             return
         }
-        copy(sender)
-        editor.replace(editor.sourceSelection, with: "")
+        editor.transferSelection(to: .general, cut: true)
     }
     private func attachments(from board: NSPasteboard) -> [IncomingAttachment] {
         guard editor?.markdown == true, let type = board.availableType(from: Self.attachmentTypes) else { return [] }
@@ -322,7 +321,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         let selection = sourceSelection
         syncModel()
         live = value
-        editingLine = nil
+        editingLine = live && selection.length > 0 ? source.ns.lineRange(for: selection) : nil
         folds.removeAll()
         setInsets()
         redraw(selection: selection)
@@ -603,7 +602,10 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             window?.firstResponder === text
         else { return }
         let selection = sourceSelection
-        let line = selection.length == 0 ? source.line(at: selection.location) : nil
+        // Never collapse the line being selected. Hiding the delimiters here
+        // turns a selection such as "###" into a zero-length insertion point.
+        guard selection.length == 0 else { return }
+        let line = source.line(at: selection.location)
         guard line != editingLine else { return }
         // Avoid replacing the backing store while the user is dragging text.
         if NSEvent.pressedMouseButtons != 0 { return }
@@ -752,8 +754,22 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
     }
 
+    private var transferRange: NSRange {
+        let selection = sourceSelection
+        guard live && selection.length > 0 else { return selection }
+        let current = parsed == revision ? model : (try? Markdown.parse(source)) ?? Markdown()
+        return current.includingFormatting(selection).clamped(to: source.units)
+    }
     func copySource() -> String {
-        return source.slice(sourceSelection)
+        source.slice(transferRange)
+    }
+    func transferSelection(to pasteboard: NSPasteboard, cut: Bool) {
+        let range = transferRange
+        guard range.length > 0 else { return }
+        pasteboard.clearContents()
+        if pasteboard.setString(source.slice(range), forType: .string) && cut {
+            replace(range, with: "")
+        }
     }
 
     func handleClick(_ event: NSEvent) -> Bool {

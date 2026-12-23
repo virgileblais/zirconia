@@ -63,6 +63,7 @@ final class Verification {
             self.finish()
         }
         trace("Starting native checks…")
+        testSourceSelection()
         app.didLoad = { [weak self] in
             guard let self else { return }
             self.app.didLoad = nil

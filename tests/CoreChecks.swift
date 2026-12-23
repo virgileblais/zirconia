@@ -42,6 +42,17 @@ import Foundation
         precondition(
             strong.editingRange(NSRange(location: 0, length: 4)) == NSRange(location: 0, length: wrapped.units))
         precondition(wrapped.slice(strong.rawRange(NSRange(location: 0, length: 4))) == "Only")
+        for wrapper in [
+            "**_word_**", "_word_", "~~word~~", "==green:word==", "[word](file.md)", "[[File|word]]",
+            "^word^", "~word~", "`word`", "### word", "> word", "```text\nword\n```", "==pink:word\nword==",
+        ] {
+            let input = "Other\n\n" + wrapper + "\n\nAfter"
+            let model = try Markdown.parse(input)
+            let body = input.ns.range(of: wrapper.contains("word\nword") ? "word\nword" : "word")
+            precondition(input.slice(model.includingFormatting(body)) == wrapper, wrapper)
+            let partial = input.ns.range(of: "ord")
+            precondition(model.includingFormatting(partial) == partial)
+        }
         let active = Projection(
             source: original, model: d, live: true, active: original.line(at: d.links[0].start), folded: [])
         precondition(active.display.contains("[[One#Two|notes]]"))
