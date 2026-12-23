@@ -17,6 +17,8 @@ enum Mode {
 #[serde(default, rename_all = "camelCase")]
 pub struct Options {
     pattern: String,
+    include: String,
+    exclude: String,
     mode: Mode,
     case_sensitive: bool,
     whole_word: bool,
@@ -190,6 +192,93 @@ impl Matcher {
             pieces.push(Piece::Text(plain));
         }
         Ok(pieces)
+    }
+}
+
+/// A mask without a slash applies to basenames at any depth. A slash
+/// anchors it to the open folder. Do not treat masks as regular expressions.
+fn masks(value: &str) -> Result<Option<Regex>> {
+    if value.len() > 4096 {
+        return Err("The file filter is too long.".into());
+    }
+    let mut patterns = Vec::new();
+    let mut escaped = false;
+    let mut in_class = false;
+    for mask in value
+        .split(|c| {
+            if escaped {
+                escaped = false;
+                return false;
+            }
+            match c {
+                '\\' => escaped = true,
+                '[' => in_class = true,
+                ']' => in_class = false,
+                ',' if !in_class => return true,
+                _ => (),
+            }
+            false
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let prefix = if mask.contains('/') { "" } else { "(?:.*/)?" };
+        let base = mask
+            .strip_prefix("./")
+            .or_else(|| mask.strip_prefix('/'))
+            .unwrap_or(mask);
+        let suffix = if base.ends_with('/') { ".*" } else { "" };
+        patterns.push(format!("{prefix}{}{suffix}", glob(base, true)?));
+    }
+    if patterns.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        RegexBuilder::new(&format!(r"\A(?:{})\z", patterns.join("|")))
+            .case_insensitive(true)
+            .dot_matches_new_line(true)
+            .size_limit(2 * 1024 * 1024)
+            .build()
+            .map_err(|_| "Check the file glob, including any [a-z] ranges.")?,
+    ))
+}
+
+pub struct FolderPattern {
+    include: Option<Regex>,
+    exclude: Option<Regex>,
+    matcher: Matcher,
+}
+
+impl FolderPattern {
+    pub fn new(options: Options) -> Result<Self> {
+        let matcher = Matcher::new(&options)?;
+        if let Some(value) = &options.replacement {
+            matcher.template(value)?;
+        }
+        Ok(Self {
+            include: masks(&options.include)?,
+            exclude: masks(&options.exclude)?,
+            matcher,
+        })
+    }
+    pub fn accepts(&self, path: &str) -> bool {
+        self.include.as_ref().is_none_or(|r| r.is_match(path))
+            && self.exclude.as_ref().is_none_or(|r| !r.is_match(path))
+    }
+    pub fn matches(&self, body: &str) -> bool {
+        // Swift presents a uniform LF source even in UTF-16 Windows files.
+        let normalized;
+        let body = if body.contains('\r') {
+            normalized = body.replace("\r\n", "\n").replace('\r', "\n");
+            &normalized
+        } else {
+            body
+        };
+        if self.matcher.mode == Mode::Glob {
+            self.matcher.regex.find_iter(body).any(|m| !m.is_empty())
+        } else {
+            self.matcher.regex.is_match(body)
+        }
     }
 }
 

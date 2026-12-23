@@ -83,6 +83,13 @@ struct Stamp {
     offline: bool,
 }
 
+#[derive(Default, Serialize)]
+pub struct Candidates {
+    paths: Vec<String>,
+    deferred: usize,
+    oversized: usize,
+}
+
 struct ReadJob {
     item: fs::DirEntry,
     path: String,
@@ -824,6 +831,55 @@ impl Vault {
         Ok(entries.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Use the reconciled cache to filter paths and content off the main
+    /// thread. The editor rereads every candidate under file coordination
+    /// before presenting changes. Never use a cached body to overwrite a file.
+    pub fn candidates(&self, options: crate::find::Options) -> Result<Candidates> {
+        const MAX_FILES: usize = 1000;
+        let filter = crate::find::FolderPattern::new(options)?;
+        let c = connect(&self.db)?;
+        let mut q = c.prepare(
+            "SELECT files.path,files.size,files.offline,search.body
+            FROM search JOIN files ON files.id=search.rowid",
+        )?;
+        let mut rows = q.query([])?;
+        let mut result = Candidates::default();
+        while let Some(row) = rows.next()? {
+            if self.cancel.load(Ordering::Acquire) {
+                return Err("The folder was closed.".into());
+            }
+            let path = row.get_ref(0)?.as_str()?;
+            if !filter.accepts(path) || skip_body(Path::new(path)) {
+                continue;
+            }
+            if row.get::<_, bool>(2)? {
+                result.deferred += 1;
+                continue;
+            }
+            let size: u64 = row.get(1)?;
+            if size > 16 * 1024 * 1024 {
+                result.oversized += 1;
+                continue;
+            }
+            // Larger files have only a prefix in FTS. Recheck them from
+            // disk, including matches after the indexing boundary.
+            if size <= TEXT_LIMIT {
+                let body = row.get_ref(3)?.as_str()?;
+                if (body.is_empty() && size > 0) || !filter.matches(body) {
+                    continue;
+                }
+            }
+            if result.paths.len() == MAX_FILES {
+                return Err(
+                    "Over 1,000 candidate files. Narrow the search or add a file filter.".into(),
+                );
+            }
+            result.paths.push(path.to_owned());
+        }
+        result.paths.sort_unstable();
+        Ok(result)
+    }
+
     pub fn search(&self, query: &str, names_only: bool, limit: usize) -> Result<Vec<Entry>> {
         let c = connect(&self.db)?;
         let limit = limit.clamp(1, 500);
@@ -1032,6 +1088,57 @@ mod tests {
         assert!(v.list("")?.iter().all(|e| e.time.is_none()));
         Ok(())
     }
+    #[test]
+    fn folder_search_filters_and_checks_index_limits() -> Result<()> {
+        let t = tempdir()?;
+        let folder = t.path().join("Notes");
+        fs::create_dir_all(folder.join("Daily/old"))?;
+        for path in [
+            "Note.md",
+            "Daily/Note.mdx",
+            "Daily/old/01.md",
+            "Daily/old/02.MD",
+            "Ignore.png",
+            "Note.txt",
+            "A,B.md",
+        ] {
+            fs::write(folder.join(path), "🌍\r\nNote-04\r\n")?;
+        }
+        fs::write(folder.join("nontext"), [0, 42])?;
+        fs::write(
+            folder.join("late.txt"),
+            vec![b'a'; TEXT_LIMIT as usize + 10],
+        )?;
+        fs::File::create(folder.join("big.txt"))?.set_len(20_000_000)?;
+        let v = Vault::new(&folder, &t.path().join("cache"))?;
+        v.scan()?;
+        let matches = |include: &str, exclude: &str| -> Result<Candidates> {
+            v.candidates(serde_json::from_value(serde_json::json!({
+                "mode":"regex","pattern":r"^note-(\d+)$","replacement":"$1","include":include,"exclude":exclude
+            }))?)
+        };
+        let all = matches("", "")?;
+        assert_eq!(all.oversized, 1);
+        assert_eq!(all.paths.len(), 7);
+        assert!(all.paths.contains(&"late.txt".to_string()));
+        assert_eq!(
+            matches("*.md,**/*.mdx", "Daily/old/")?.paths,
+            ["A,B.md", "Daily/Note.mdx", "Note.md"]
+        );
+        assert_eq!(
+            matches("/Note.md, Daily/**/0[1-2].md", "**/*2.*")?.paths,
+            ["Daily/old/01.md", "Note.md"]
+        );
+        assert_eq!(matches(r"Daily/*.md, A\,B.md", "")?.paths, ["A,B.md"]);
+        assert_eq!(
+            matches("*.MD", "**/old/0[!2].md")?.paths,
+            ["A,B.md", "Daily/old/02.MD", "Note.md"]
+        );
+        assert_eq!(matches("./Note.t?t", "")?.paths, ["Note.txt"]);
+        assert!(matches("oops[", "").is_err());
+        Ok(())
+    }
+
     #[test]
     fn scan_reuse_query_links_delete() -> Result<()> {
         let t = tempdir()?;
