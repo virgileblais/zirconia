@@ -5,6 +5,14 @@ enum TableAdvance {
 }
 
 extension Sheet {
+    // NSTableView proposes a gap before removal. The sheet expects the
+    // moved row's index in the final Markdown order.
+    func rowDestination(from source: Int, above gap: Int) -> Int? {
+        guard rows.indices.contains(source), (0...rows.count).contains(gap) else { return nil }
+        let destination = gap > source ? gap - 1 : gap
+        return destination == source ? nil : destination
+    }
+
     func edit(
         _ action: String, row: Int, col: Int, value: String = "", op: String = "", color: String = "",
         target: Int? = nil

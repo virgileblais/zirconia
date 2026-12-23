@@ -115,6 +115,13 @@ import Foundation
         let inserted = try previous.sheet.advance(.enter, row: 0, col: 1, value: "3")
         precondition(inserted.row == 1 && inserted.col == 1 && inserted.sheet.rows[1] == ["", "", ""])
         precondition(inserted.sheet.values[0][2] == "150" && inserted.sheet.rows[2][0] == "8")
+        precondition(inserted.sheet.rowDestination(from: 0, above: 3) == 2)
+        precondition(inserted.sheet.rowDestination(from: 2, above: 0) == 0)
+        for gap in [-1, 1, 2, 4] { precondition(inserted.sheet.rowDestination(from: 1, above: gap) == nil) }
+        let moved = try inserted.sheet.edit("moveRow", row: 0, col: 0, target: 2)
+        precondition(moved.rows.last == ["50", "3", "=A3*B3"])
+        let reordered = try moved.edit("moveColumn", row: 0, col: 0, target: 2)
+        precondition(reordered.headers == ["Days", "Cost", "Rate"] && reordered.values[2] == ["3", "150", "50"])
         let nextRow = try inserted.sheet.advance(.tab, row: 0, col: 2)
         precondition(nextRow.row == 1 && nextRow.col == 0 && nextRow.sheet.source == inserted.sheet.source)
         let empty = try Sheet.read("| Value |\n| --- |")

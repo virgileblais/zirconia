@@ -304,6 +304,18 @@ final class Verification {
                 table.handleKey(48) && table.row == 3 && table.col == 0 && table.handleKey(48, shift: true)
                     && table.row == 2 && table.col == 2, "Tab crosses rows in both directions")
             table.apply("deleteRow")
+            let beforeMove = table.sheet.source
+            table.select(2, -1)
+            self.check(
+                table.apply("moveRow", atRow: 2, target: 0) && table.row == 0
+                    && table.sheet.rows[0][0] == "Violet", "Move a row using the grid's source edit")
+            table.apply("moveRow", atRow: 0, target: 2)
+            table.select(-1, 0)
+            self.check(
+                table.apply("moveColumn", atColumn: 0, target: 2) && table.col == 2
+                    && table.sheet.rows[0][2] == "Red", "Move a data column independently of the row numbers")
+            table.apply("moveColumn", atColumn: 2, target: 0)
+            self.check(table.sheet.source == beforeMove, "Round-trip row and column drags preserve the Markdown")
             table.select(0, 1, edit: true)
             if let field = self.app.window.firstResponder as? NSTextView, field.isFieldEditor {
                 field.insertText("600", replacementRange: NSRange(location: 0, length: field.string.units))

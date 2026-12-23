@@ -1,6 +1,7 @@
 import AppKit
 
 private final class GridHeader: NSTableHeaderCell {
+    var dataIndex = -1
     var letter = ""
     var selected = false
     override func draw(withFrame frame: NSRect, in controlView: NSView) {
@@ -63,6 +64,9 @@ private final class GridTable: NSTableView {
         let col = column(at: p)
         if col >= 0 && (row >= 0 || numberOfRows == 0) {
             select?(max(0, row), col - 1, event.clickCount == 2)
+            // The gutter starts an AppKit row drag. Inside a data cell
+            // the same gesture is reserved for the inline editor.
+            if col == 0 && row >= 0 { super.mouseDown(with: event) }
         } else {
             super.mouseDown(with: event)
         }
@@ -115,6 +119,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
     private(set) var sheet: Sheet
     private let scroll = NSScrollView()
     private let grid = GridTable()
+    private static let rowType = NSPasteboard.PasteboardType("com.virgileblais.Zirconia.table-row")
     private let input = NSTextField()
     private let editorBox = Panel(fill: .textBackgroundColor, stroke: .keyboardFocusIndicatorColor)
     private enum Selection { case cell, row, column }
@@ -153,7 +158,10 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         grid.backgroundColor = .page
         grid.gridStyleMask = [.solidHorizontalGridLineMask, .solidVerticalGridLineMask]
         grid.gridColor = .hairline
-        grid.allowsColumnReordering = false
+        grid.allowsColumnReordering = true
+        grid.registerForDraggedTypes([Self.rowType])
+        grid.setDraggingSourceOperationMask(.move, forLocal: true)
+        grid.setDraggingSourceOperationMask([], forLocal: false)
         grid.columnAutoresizingStyle = .noColumnAutoresizing
         grid.allowsColumnResizing = true
         grid.allowsMultipleSelection = false
@@ -198,6 +206,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         for i in -1..<sheet.headers.count {
             let column = NSTableColumn(identifier: .init(String(i)))
             let head = GridHeader(textCell: i < 0 ? "" : sheet.headers[i])
+            head.dataIndex = i
             head.letter = i < 0 ? "" : NoteAnchor.column(i)
             column.headerCell = head
             column.minWidth = i < 0 ? 38 : 95
@@ -231,7 +240,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
     func numberOfRows(in tableView: NSTableView) -> Int { sheet.rows.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row r: Int) -> NSView? {
-        guard let tableColumn, let c = Int(tableColumn.identifier.rawValue), c >= -1, c < sheet.headers.count,
+        guard let c = (tableColumn?.headerCell as? GridHeader)?.dataIndex, c >= -1, c < sheet.headers.count,
             sheet.rows.indices.contains(r)
         else { return nil }
         let id = NSUserInterfaceItemIdentifier("Cell")
@@ -261,13 +270,64 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
             let a = sheet.alignment[c]
             cell.value.alignment = a.hasSuffix(":") ? (a.hasPrefix(":") ? .center : .right) : .left
         }
-        cell.toolTip = c >= 0 ? sheet.rows[r][c] : nil
+        cell.toolTip = c >= 0 ? sheet.rows[r][c] : "Drag to move row \(r + 1)"
         return cell
     }
 
     func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn) {
         guard let c = grid.tableColumns.firstIndex(of: tableColumn), c > 0 else { return }
         select(-1, c - 1)
+    }
+
+    func tableView(_ tableView: NSTableView, shouldReorderColumn columnIndex: Int, toColumn newColumnIndex: Int) -> Bool
+    {
+        columnIndex > 0 && newColumnIndex > 0
+    }
+
+    func tableView(_ tableView: NSTableView, didDrag tableColumn: NSTableColumn) {
+        guard let from = (tableColumn.headerCell as? GridHeader)?.dataIndex, from >= 0,
+            let i = grid.tableColumns.firstIndex(of: tableColumn), i > 0, i - 1 != from
+        else { return }
+        // Commit once on release, even when the drag passed several columns.
+        if !apply("moveColumn", atColumn: from, target: i - 1) {
+            grid.moveColumn(i, toColumn: from + 1)
+        }
+    }
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard sheet.rows.indices.contains(row) else { return nil }
+        let item = NSPasteboardItem()
+        item.setString(String(row), forType: Self.rowType)
+        return item
+    }
+
+    private func draggedRow(_ info: NSDraggingInfo) -> Int? {
+        guard info.draggingSource as? NSTableView === grid,
+            let value = info.draggingPasteboard.string(forType: Self.rowType)
+        else { return nil }
+        return Int(value)
+    }
+
+    func tableView(
+        _ tableView: NSTableView, validateDrop info: NSDraggingInfo,
+        proposedRow row: Int, proposedDropOperation operation: NSTableView.DropOperation
+    ) -> NSDragOperation {
+        guard let from = draggedRow(info) else { return [] }
+        var gap = row
+        if operation == .on && sheet.rows.indices.contains(row) {
+            let y = grid.convert(info.draggingLocation, from: nil).y
+            if y >= grid.rect(ofRow: row).midY { gap += 1 }
+        }
+        guard sheet.rowDestination(from: from, above: gap) != nil else { return [] }
+        grid.setDropRow(gap, dropOperation: .above)
+        return .move
+    }
+
+    func tableView(
+        _ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation
+    ) -> Bool {
+        guard let from = draggedRow(info), let to = sheet.rowDestination(from: from, above: row) else { return false }
+        return apply("moveRow", atRow: from, target: to)
     }
 
     func select(_ r: Int, _ c: Int, edit: Bool = false) {
@@ -415,9 +475,22 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
 
     private func install(_ next: Sheet, row r: Int, col c: Int, edit: Bool = false) {
         let changed = next.source != sheet.source
-        let headerChanged = next.headers != sheet.headers
+        let resized = next.headers.count != sheet.headers.count
         sheet = next
-        if headerChanged { buildColumns() }
+        if resized {
+            buildColumns()
+        } else {
+            // Keep the user's column widths and AppKit's dragged column.
+            for (i, column) in grid.tableColumns.dropFirst().enumerated() {
+                guard let head = column.headerCell as? GridHeader else { continue }
+                if head.dataIndex != i || head.stringValue != sheet.headers[i] {
+                    head.dataIndex = i
+                    head.stringValue = sheet.headers[i]
+                    head.letter = NoteAnchor.column(i)
+                }
+            }
+            grid.headerView?.needsDisplay = true
+        }
         if isActive {
             select(r, c, edit: edit)
         } else {
@@ -440,9 +513,15 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         do {
             let next = try sheet.edit(
                 action, row: r ?? row, col: c ?? col, value: value, op: op, color: color, target: target)
-            let nextRow = action == "row" ? next.rows.count - 1 : r ?? row
-            let nextColumn = action == "column" ? next.headers.count - 1 : c ?? col
-            install(next, row: nextRow, col: nextColumn)
+            if action == "moveRow", let target {
+                install(next, row: target, col: -1)
+            } else if action == "moveColumn", let target {
+                install(next, row: -1, col: target)
+            } else {
+                let nextRow = action == "row" ? next.rows.count - 1 : r ?? row
+                let nextColumn = action == "column" ? next.headers.count - 1 : c ?? col
+                install(next, row: nextRow, col: nextColumn)
+            }
             return true
         } catch {
             if let onNotice { onNotice(error.localizedDescription) } else { presentError(error) }
