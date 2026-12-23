@@ -31,6 +31,7 @@ extension Workspace {
             }
         }
         menu.separator()
+        menu.entry("Find and Replace in Folder…", "arrow.triangle.2.circlepath") { [weak self] in self?.findInFolder() }
         menu.entry("Show Folder in Finder", "folder") { [weak self] in
             if let url = self?.vault?.root { NSWorkspace.shared.open(url) }
         }
@@ -64,6 +65,11 @@ extension Workspace {
                 menu.entry("Embed in Current Note", "paperclip") { [weak self] in
                     self?.editor.insertBlock("![[/\(item.path.wikiComponent)]]")
                 }
+            }
+        }
+        if item.directory {
+            menu.entry("Find and Replace in Folder…", "arrow.triangle.2.circlepath") { [weak self] in
+                self?.findInFolder(item.path)
             }
         }
         menu.entry("Change Icon…", "paintpalette") { [weak self] in self?.customIcon(item) }

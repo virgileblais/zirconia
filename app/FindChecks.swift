@@ -97,7 +97,7 @@ extension Verification {
                                 find.field.stringValue = ""
                                 find.replacement.stringValue = ""
                                 find.options.mode = .text
-                                done()
+                                self.testFolderReplacement(done)
                             }
                         }
                         self.app.open(NotebookFixture.home)

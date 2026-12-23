@@ -94,6 +94,13 @@ extension Workspace {
             $0.searchVault()
         }
 
+        edit.command(
+            "Find and Replace in Folder…", "arrow.triangle.2.circlepath", key: "f", flags: [.command, .shift, .option],
+            when: hasVault
+        ) {
+            $0.findInFolder()
+        }
+
         let format = root.branch("Format")
         func action(
             _ title: String, _ icon: String, _ key: String = "", flags: NSEvent.ModifierFlags = .command,

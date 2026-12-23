@@ -72,6 +72,8 @@ final class Verification {
                     self.testTreeEdits { self.finish() }
                 } else if CommandLine.arguments.contains("--model") {
                     self.testModel(only: true)
+                } else if CommandLine.arguments.contains("--batch") {
+                    self.testFolderReplacement { self.finish() }
                 } else if CommandLine.arguments.contains("--find") {
                     self.testReplacement { self.finish() }
                 } else if CommandLine.arguments.contains("--diagrams") {
