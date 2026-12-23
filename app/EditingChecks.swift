@@ -71,6 +71,31 @@ extension Verification {
         check(editor.source == "One ==pink:two== three", "Choose a second color without nesting markers")
         editor.highlight(nil)
         check(editor.source == "One two three", "Clear the highlight while keeping the text")
+        testSizingAfterEdits()
         editor.load("", path: "", live: false)
+    }
+
+    private func testSizingAfterEdits() {
+        let editor = app.editor
+        let initial = "Brief **note**\n"
+        let large = String(repeating: "A long paragraph with **Markdown** and 💎.\n", count: 26000)
+        editor.load(initial, path: "Sizing.md", live: true)
+        editor.focus(NSRange(location: initial.units, length: 0))
+        editor.text.insertText(large, replacementRange: editor.text.selectedRange())
+        check(
+            editor.large && !editor.live && editor.text.string == initial + large
+                && editor.sourceSelection.location == initial.units + large.units,
+            "Switch a large paste to Raw with its source caret intact")
+        editor.undo.undo()
+        check(
+            !editor.large && editor.live && editor.source == initial,
+            "Undo across the large-file boundary and restore Live mode")
+        editor.setLive(false)
+        editor.replace(NSRange(location: 0, length: initial.units), with: large, reveal: false)
+        check(editor.large && editor.text.string == large, "Limit layout after a large replacement")
+        editor.undo.undo()
+        check(
+            !editor.live && !editor.large && editor.text.string == initial,
+            "Retain an explicit Raw mode choice after undo")
     }
 }

@@ -134,11 +134,12 @@ final class NoteTextView: NSTextView {
 }
 
 struct PreparedSource {
+    static let liveLimit = 1_048_576
     let large: Bool
     let model: Markdown
     let lines: LineIndex
     init(_ source: String, markdown: Bool) {
-        large = source.utf8.count > 1_048_576
+        large = source.utf8.count > Self.liveLimit
         lines = LineIndex(source)
         if markdown && large {
             model = Markdown(title: Markdown.firstTitle(source))
@@ -165,6 +166,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     private(set) var path = ""
     private(set) var markdown = false
     private(set) var live = true
+    private var requestedLive = true
     private(set) var model = Markdown()
     private(set) var projection = Projection(source: "", model: Markdown(), live: false, active: nil, folded: [])
     private(set) var folds = Set<Int>()
@@ -279,7 +281,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         let input = prepared ?? PreparedSource(content, markdown: markdown)
         positions = input.lines
         large = input.large
-        live = requested && markdown && !large
+        requestedLive = requested && markdown
+        live = requestedLive && !large
         revision += 1
         editingLine = nil
         folds.removeAll()
@@ -337,6 +340,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         let selection = sourceSelection
         syncModel()
+        requestedLive = value
         live = value
         editingLine = live && selection.length > 0 ? source.ns.lineRange(for: selection) : nil
         folds.removeAll()
@@ -344,6 +348,22 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         redraw(selection: selection)
         text.scrollRangeToVisible(text.selectedRange())
         onPosition?()
+    }
+
+    // A paste or regex replacement can take a small note past the limit
+    // in a single edit. Keep undo in source coordinates across that change.
+    @discardableResult private func reconsiderSize() -> Bool {
+        let oversized = source.utf8.count > PreparedSource.liveLimit
+        guard oversized != large, !text.hasMarkedText() else { return false }
+        large = oversized
+        live = requestedLive && !large
+        scheduled?.cancel()
+        localTyping = false
+        visibleStyled = nil
+        folds.removeAll()
+        model = Markdown()
+        setInsets()
+        return true
     }
 
     // Changing the active line rarely affects the rest of a note. Repaint
@@ -598,8 +618,14 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             projection.apply(raw: raw, shown: shown, text: inserted)
         }
         revision += 1
-        let caret = sourceSelection.location
+        let selection = sourceSelection
+        let caret = selection.location
+        let sizeChanged = reconsiderSize()
         editingLine = live ? source.line(at: caret) : nil
+        if sizeChanged && large {
+            syncModel()
+            redraw(selection: selection)
+        }
         onChanged?(source)
         onPosition?()
         scheduleParse()
@@ -732,6 +758,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         positions.replace(range, with: replacement)
         source = source.replacing(range, with: replacement)
         revision += 1
+        reconsiderSize()
         let selection = (select ?? NSRange(location: range.location + replacement.units, length: 0)).clamped(
             to: source.units)
         editingLine = reveal && live ? source.line(at: selection.location) : nil
