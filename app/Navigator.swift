@@ -54,10 +54,6 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private let collapse = ActionButton(
         "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left", tip: "Collapse all folders", size: 12,
         color: .mutedInk)
-    private let line = Panel(fill: NSColor.separatorColor.withAlphaComponent(0.42))
-    let settings = ActionButton("ellipsis.circle", tip: "Folder options", size: 15, color: .mutedInk)
-    let open = ActionButton("folder", tip: "Open folder (⌘O)", size: 15, color: .mutedInk)
-    private let status = label("", 11.5, .regular, .mutedInk)
     private let tree = FileOutline()
     private let scroll = NSScrollView()
     private let results = Results()
@@ -201,7 +197,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         add(
             search, favoritesTitle,
             favoritesView, filesTitle,
-            sort, collapse, newNote, newFolder, scroll, empty, results, line, open, status, settings)
+            sort, collapse, newNote, newFolder, scroll, empty, results)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -230,17 +226,13 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         collapse.isHidden = active
         newFolder.isHidden = active
         let y = top + 25
-        scroll.place(0, y, w, h - y - 51)
+        scroll.place(0, y, w, h - y - 8)
         tree.sizeLastColumnToFit()
         scroll.isHidden = active
         empty.place(12, y + 18, w - 24, 20)
         empty.isHidden = active || empty.stringValue.isEmpty
         results.isHidden = !active
         results.frame = scroll.frame
-        line.place(14, h - 48, w - 28, 1)
-        open.place(12, h - 39, 28, 28)
-        status.place(46, h - 33, w - 92, 17)
-        settings.place(w - 42, h - 39, 28, 28)
     }
     private func setupFavorites() {
         favoritesView.dismissSubviews()
@@ -296,7 +288,6 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         search.stringValue = ""
         root = TreeNode(Entry(path: "", directory: true))
         tree.reloadData()
-        status.stringValue = "Reading folder…"
         refreshRoot()
         needsLayout = true
     }
@@ -310,16 +301,8 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         expand = Set(expand.compactMap(transform))
     }
 
-    func showStatus(_ state: IndexState) {
-        status.stringValue = state.busy ? "Indexing \(state.visited.formatted())…" : "\(state.total.formatted()) files"
-        status.toolTip = "\(state.indexed) indexed · \(state.deferred) cloud-only · \(state.failed) unreadable"
-        if state.failed > 0 { status.stringValue += "  ·  \(state.failed) skipped" }
-        if !state.busy { results.request.refresh() }
-    }
-    func showError(_ error: Error) {
-        status.stringValue = "Index unavailable"
-        status.toolTip = error.localizedDescription
-    }
+    func refreshSearch() { results.request.refresh() }
+
     func refreshRoot() {
         if root.children == nil { empty.stringValue = "Loading…" }
         request(root)

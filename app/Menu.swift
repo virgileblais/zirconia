@@ -25,6 +25,20 @@ extension NSMenu {
     }
 }
 
+private final class FavoritesMenu: NSMenu, NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        removeAllItems()
+        guard let workspace = NSApp.keyWindow?.delegate as? Workspace, !workspace.nav.favorites.isEmpty else {
+            addItem(withTitle: "No Favorites", action: nil, keyEquivalent: "").isEnabled = false
+            return
+        }
+        for path in workspace.nav.favorites {
+            command(Entry(path: path).title) { $0.open(path) }
+            items.last?.toolTip = path
+        }
+    }
+}
+
 extension Workspace {
     static func installMenu() {
         let root = NSMenu()
@@ -63,6 +77,15 @@ extension Workspace {
         file.command("Open Folder…", "folder", key: "o") { $0.chooseFolder() }
         file.command("Open File…", "doc", key: "o", flags: [.command, .shift]) { $0.chooseFile() }
         file.command("Quick Open…", "magnifyingglass", key: "p", when: hasVault) { $0.quickOpen() }
+        let favorites = FavoritesMenu(title: "Favorites")
+        favorites.delegate = favorites
+        let favoriteItem = file.addItem(withTitle: "Favorites", action: nil, keyEquivalent: "")
+        favoriteItem.image = symbol("star")
+        favoriteItem.submenu = favorites
+        file.command("Show Folder in Finder", "folder", when: hasVault) {
+            if let url = $0.vault?.root { NSWorkspace.shared.open(url) }
+        }
+        file.command("Refresh Index", "arrow.clockwise", when: hasVault) { $0.session?.events([], full: true) }
         file.separator()
         file.command("Rename", "pencil", key: "r", when: hasSelection) { $0.beginRename(Entry(path: $0.current)) }
         file.command("Toggle Favorite", "star", key: "d", when: hasSelection) { $0.favorite($0.current) }

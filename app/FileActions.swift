@@ -19,26 +19,6 @@ extension Workspace {
         if panel.runModal() == .OK, let url = panel.url { openURL(url) }
     }
 
-    func foldersMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.entry("Open Folder…", "folder", key: "o") { [weak self] in self?.chooseFolder() }
-        menu.entry("Open File…", "doc") { [weak self] in self?.chooseFile() }
-        if !nav.favorites.isEmpty {
-            menu.separator()
-            let branch = menu.branch("Favorites", "star")
-            for file in nav.favorites {
-                branch.entry(Entry(path: file).title) { [weak self] in self?.open(file) }
-            }
-        }
-        menu.separator()
-        menu.entry("Find and Replace in Folder…", "arrow.triangle.2.circlepath") { [weak self] in self?.findInFolder() }
-        menu.entry("Show Folder in Finder", "folder") { [weak self] in
-            if let url = self?.vault?.root { NSWorkspace.shared.open(url) }
-        }
-        menu.entry("Refresh Index", "arrow.clockwise") { [weak self] in self?.session?.events([], full: true) }
-        return menu
-    }
-
     @discardableResult func fileMenu(_ item: Entry?, into menu: NSMenu = NSMenu()) -> NSMenu {
         let parent = item?.directory == true ? item!.path : item?.path.parentPath ?? ""
         menu.entry("New Note", "square.and.pencil") { [weak self] in self?.create(in: parent) }

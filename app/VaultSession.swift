@@ -8,8 +8,6 @@ final class VaultSession {
     private let observers = NSHashTable<Workspace>.weakObjects()
     var workspaces: [Workspace] { observers.allObjects }
     private var watcher: VaultWatcher?
-    private var indexTimer: Timer?
-    private var pendingScans = 0
 
     init(_ vault: Vault) {
         self.vault = vault
@@ -17,14 +15,10 @@ final class VaultSession {
         index([], full: true)
     }
 
-    deinit {
-        indexTimer?.invalidate()
-        vault.cancel()
-    }
+    deinit { vault.cancel() }
 
     func attach(_ workspace: Workspace) {
         observers.add(workspace)
-        if let state = try? vault.status() { workspace.nav.showStatus(state) }
         if watcher == nil {
             workspace.view.notice("External file watching is unavailable. Use Refresh Index after external changes.")
         }
@@ -56,36 +50,19 @@ final class VaultSession {
     }
 
     private func index(_ paths: [String], full: Bool) {
-        if full {
-            pendingScans += 1
-            if indexTimer == nil {
-                indexTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-                    guard let self, let state = try? self.vault.status(), state.busy else { return }
-                    for workspace in self.workspaces { workspace.nav.showStatus(state) }
-                }
-            }
-        }
         vault.indexing.async { [weak self, vault] in
-            let summary = Result {
-                if full { return try vault.scan() }
-                try vault.refresh(paths)
-                return try vault.status()
+            let summary = Result<Void, Error> {
+                if full { try vault.scan() } else { try vault.refresh(paths) }
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                if full {
-                    self.pendingScans -= 1
-                    if self.pendingScans == 0 {
-                        self.indexTimer?.invalidate()
-                        self.indexTimer = nil
-                    }
-                }
                 for workspace in self.workspaces {
                     switch summary {
-                    case .success(let state):
-                        workspace.nav.showStatus(state)
+                    case .success:
+                        workspace.nav.refreshSearch()
                         workspace.editor.refreshMissingEmbeds()
-                    case .failure(let error): workspace.nav.showError(error)
+                    case .failure(let error):
+                        workspace.view.notice("Index unavailable. \(error.localizedDescription)")
                     }
                 }
             }

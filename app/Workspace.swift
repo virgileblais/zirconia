@@ -156,8 +156,6 @@ final class Workspace: NSObject, NSWindowDelegate {
         nav.onSearchEnd = { [weak self] in if let self { self.window.makeFirstResponder(self.editor.text) } }
         nav.newNote.run = { [weak self] in self?.create() }
         nav.newFolder.run = { [weak self] in self?.create(folder: true) }
-        nav.open.run = { [weak self] in self?.chooseFolder() }
-        nav.settings.run = { [weak self] in if let self { self.foldersMenu().show(below: self.nav.settings) } }
         updateHistoryButtons()
         view.back.run = { [weak self] in self?.navigate(back: true) }
         view.forward.run = { [weak self] in self?.navigate(back: false) }
