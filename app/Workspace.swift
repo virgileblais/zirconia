@@ -143,6 +143,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             if let self { self.manager.newTab(from: self, path: path) }
         }
         nav.onRename = { [weak self] item, name in self?.rename(item, to: name) }
+        nav.onMove = { [weak self] item, path in self?.relocate(item, to: path) ?? false }
         nav.onSearchEnd = { [weak self] in if let self { self.window.makeFirstResponder(self.editor.text) } }
         nav.newNote.run = { [weak self] in self?.create() }
         nav.newFolder.run = { [weak self] in self?.create(folder: true) }

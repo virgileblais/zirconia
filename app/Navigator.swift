@@ -72,6 +72,8 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private var cancelled = false
     var isRenaming: Bool { renameTarget != nil }
     var onRename: ((Entry, String) -> Void)?
+    var onMove: ((Entry, String) -> Bool)?
+    private let dragType = NSPasteboard.PasteboardType("com.virgileblais.Zirconia.tree-node")
     var openItem: ((String) -> Void)?
     var openTab: ((String) -> Void)?
     var context: ((Entry?) -> NSMenu?)?
@@ -141,6 +143,9 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         tree.autosaveExpandedItems = false
         tree.dataSource = self
         tree.delegate = self
+        tree.registerForDraggedTypes([dragType])
+        tree.setDraggingSourceOperationMask(.move, forLocal: true)
+        tree.setDraggingSourceOperationMask([], forLocal: false)
         tree.target = self
         tree.action = #selector(pick)
         tree.context = { [weak self] in self?.context?($0) }
@@ -253,6 +258,9 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         for path in paths {
             if let node = find(path) { tree.expandItem(node) }
         }
+    }
+    func updateExpandedPaths(_ transform: (String) -> String?) {
+        expand = Set(expand.compactMap(transform))
     }
 
     func showStatus(_ state: IndexState) {
@@ -501,6 +509,53 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         for path in pending {
             if let node = find(path) { request(node) }
         }
+    }
+
+    // Only accept local rows from this outline. File URLs from Finder belong
+    // to attachment import, and must never be treated as a move.
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        guard !isRenaming, let node = item as? TreeNode, node !== root else { return nil }
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(node.entry.path, forType: dragType)
+        return pasteboardItem
+    }
+    private func dragSource(_ info: NSDraggingInfo) -> String? {
+        guard info.draggingSource as? NSOutlineView === tree else { return nil }
+        return info.draggingPasteboard.string(forType: dragType)
+    }
+    private func dropFolder(_ proposed: Any?) -> TreeNode? {
+        guard let node = proposed as? TreeNode else { return root }
+        return node.entry.directory ? node : find(node.entry.path.parentPath)
+    }
+    func dropDestination(_ source: String, in folder: String) -> String? {
+        guard !source.isEmpty, let item = find(source)?.entry, let target = find(folder),
+            target.entry.directory, folder != source.parentPath, !item.contains(folder)
+        else { return nil }
+        let destination = folder.ns.appendingPathComponent(item.name)
+        return target.lookup[destination] == nil ? destination : nil
+    }
+    func outlineView(
+        _ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
+        proposedChildIndex index: Int
+    ) -> NSDragOperation {
+        guard let source = dragSource(info), let folder = dropFolder(item),
+            dropDestination(source, in: folder.entry.path) != nil
+        else { return [] }
+        outlineView.setDropItem(folder === root ? nil : folder, dropChildIndex: NSOutlineViewDropOnItemIndex)
+        return .move
+    }
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int)
+        -> Bool
+    {
+        guard let source = dragSource(info), let folder = dropFolder(item) else { return false }
+        return drop(source, in: folder.entry.path)
+    }
+    func drop(_ source: String, in folder: String) -> Bool {
+        guard let path = dropDestination(source, in: folder), let entry = find(source)?.entry,
+            onMove?(entry, path) == true
+        else { return false }
+        if !folder.isEmpty { expandFolders([folder]) }
+        return true
     }
 
     func collapseAll() {

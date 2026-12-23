@@ -54,9 +54,42 @@ extension Verification {
                         self.check(
                             exists("Ideas/Light 💎.md") && !exists("Ideas/Discarded.md") && !self.app.nav.isRenaming,
                             "Escape cancels an inline rename")
-                        done()
+                        self.testTreeMoves(done)
                     }
                 }
+            }
+        }
+    }
+    private func testTreeMoves(_ done: @escaping () -> Void) {
+        guard let vault = app.vault else {
+            finish()
+            return
+        }
+        let nav = app.nav
+        let source = "Ideas/Light 💎.md"
+        let destination = "Journal/Light 💎.md"
+        let fm = FileManager.default
+        nav.icons[source] = FileIcon(symbol: "bookmark", color: "yellow")
+        app.favorite(source)
+        check(
+            nav.dropDestination(source, in: "Ideas") == nil && nav.dropDestination("Ideas", in: "Ideas") == nil,
+            "Reject same-parent and recursive drag proposals")
+        check(
+            nav.drop(source, in: "Journal") && fm.fileExists(atPath: vault.url(destination).path)
+                && !fm.fileExists(atPath: vault.url(source).path) && app.current == destination
+                && nav.favorites.contains(destination) && nav.icons[destination]?.symbol == "bookmark",
+            "Drop the active note into a folder and retarget its favorite and icon")
+        after(0.3) {
+            self.check(
+                nav.drop("Ideas", in: "Journal")
+                    && fm.fileExists(atPath: vault.url("Journal/Ideas/untitled-1.md").path),
+                "Drop a folder with its contents intact")
+            self.after(0.3) {
+                self.check(
+                    nav.dropDestination("Journal", in: "Journal/Ideas") == nil,
+                    "Reject moving a folder into a descendant")
+                self.check(nav.drop(destination, in: "") && self.app.current == "Light 💎.md", "Move a file to the root")
+                self.after(0.25) { done() }
             }
         }
     }

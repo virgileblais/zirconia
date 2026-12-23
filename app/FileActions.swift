@@ -215,23 +215,36 @@ extension Workspace {
             nav.icons.compactMap { path, icon in transform(path).map { ($0, icon) } },
             uniquingKeysWith: { _, second in second })
         saveFileSettings()
-        for workspace in session?.workspaces ?? [] { workspace.updateHistoryPaths(transform) }
+        for workspace in session?.workspaces ?? [] {
+            workspace.nav.updateExpandedPaths(transform)
+            workspace.updateHistoryPaths(transform)
+        }
         if let last = prefs.string(forKey: key + "file") { prefs.set(transform(last), forKey: key + "file") }
     }
 
-    func relocate(_ item: Entry, to path: String) {
-        guard let vault, path != item.path, saveAffectedEditors(item) else { return }
-        guard vault.relative(vault.url(path)) == path else {
+    @discardableResult func relocate(_ item: Entry, to path: String) -> Bool {
+        guard let vault, !item.path.isEmpty, path != item.path else { return false }
+        guard !item.contains(path.parentPath), vault.relative(vault.url(item.path)) == item.path,
+            vault.relative(vault.url(path)) == path
+        else {
             view.notice("Invalid destination")
-            return
+            return false
         }
+        guard saveAffectedEditors(item) else { return false }
         do {
             try FileManager.default.moveItem(at: vault.url(item.path), to: vault.url(path))
             updatePaths { value in
                 item.contains(value) ? path + value.dropFirst(item.path.count) : value
             }
             session?.events([item.path, path])
-        } catch { show(error) }
+            return true
+        } catch CocoaError.fileWriteFileExists {
+            view.notice("“\(Entry(path: path).name)” already exists in that folder.")
+            return false
+        } catch {
+            show(error)
+            return false
+        }
     }
     private func trash(_ item: Entry) {
         guard let vault else { return }
@@ -351,5 +364,5 @@ extension Workspace {
 }
 
 extension Entry {
-    fileprivate func contains(_ other: String) -> Bool { other == path || other.hasPrefix(path + "/") }
+    func contains(_ other: String) -> Bool { other == path || other.hasPrefix(path + "/") }
 }
