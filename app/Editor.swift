@@ -22,6 +22,7 @@ class InlineContent: HoverPanel {
     var onHeightChange: (() -> Void)?
     func preferredSize(width: CGFloat) -> NSSize { NSSize(width: width, height: 80) }
     func jump(_ anchor: NoteAnchor) {}
+    func updateVisibility(nearby: NSRect, retained: NSRect) {}
 }
 
 final class NoteTextView: NSTextView {
@@ -193,7 +194,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     private var scheduled: DispatchWorkItem?
     private var repaint: DispatchWorkItem?
     private var activeBlocks = [Int: InlineContent]()
-    private var embeds = [EmbedWidget]()
+    private var embeds = [InlineContent]()
     private var lastBlockSource = [Int: String]()
     private var selectionTick = 0
     private var visualHeight: CGFloat = 0
@@ -424,7 +425,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
                     table.select(old.row, old.col)
                 }
             }
-            if let embed = widget as? EmbedWidget { embeds.append(embed) }
+            if widget is EmbedWidget || widget is DiagramWidget { embeds.append(widget) }
             widget.onChange = { [weak self, weak widget] replacement in
                 guard let self, let widget, let raw = self.rangeFor(widget) else { return }
                 // The grid already holds the recalculated sheet. Keep the
@@ -506,7 +507,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
     }
     func refreshMissingEmbeds() {
-        for embed in embeds { embed.retryMissing() }
+        for case let embed as EmbedWidget in embeds { embed.retryMissing() }
         updateEmbeds()
     }
     private func updateEmbeds() {

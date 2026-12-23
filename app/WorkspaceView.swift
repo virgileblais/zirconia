@@ -168,6 +168,7 @@ final class FormattingBar: Panel {
         let menu = NSMenu()
         menu.entry("Embed File…", "paperclip") { [weak self] in self?.onEmbed?() }
         menu.entry("Import and Embed…", "square.and.arrow.down") { [weak self] in self?.onImport?() }
+        menu.entry("Mermaid Diagram…", "flowchart") { [weak self] in self?.editor?.insertDiagram() }
         menu.entry("Embed Website…", "globe") { [weak self] in self?.onWebsite?() }
         menu.show(below: insert)
     }
@@ -198,6 +199,7 @@ final class FormattingBar: Panel {
         menu.entry("Task List", "checklist") { [weak self] in self?.editor?.prefix("- [ ] ") }
         menu.entry("Callout…", "text.quote") { [weak self] in self?.editor?.insertCallout() }
         menu.entry("Table", "tablecells") { [weak self] in self?.editor?.insertTable() }
+        menu.entry("Mermaid Diagram…", "flowchart") { [weak self] in self?.editor?.insertDiagram() }
         menu.entry("Embed File…", "paperclip") { [weak self] in self?.onEmbed?() }
         menu.entry("Embed Website…", "globe") { [weak self] in self?.onWebsite?() }
         menu.show(below: more)

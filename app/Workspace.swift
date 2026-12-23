@@ -198,6 +198,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                 embed.onNotice = self.editor.onNotice
                 return embed
             case "callout": return CalloutWidget(block: block, size: self.editor.fontSize)
+            case "mermaid": return DiagramWidget(block: block, raw: raw)
             default: return nil
             }
         }

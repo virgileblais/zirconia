@@ -445,6 +445,32 @@ pub fn parse(text: &str) -> Document {
                 });
             }
             Event::Start(Tag::CodeBlock(kind)) => {
+                // Leave an unfinished fence editable while the user types.
+                // A complete diagram is one source-mapped native block.
+                if let CodeBlockKind::Fenced(ref info) = kind
+                    && info
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("mermaid"))
+                    && let (Some(first), Some(last)) = (raw.find('\n'), raw.rfind('\n'))
+                {
+                    let marker = raw.as_bytes()[0];
+                    let opening = raw.bytes().take_while(|&ch| ch == marker).count();
+                    let closing = raw[last + 1..].trim();
+                    if opening >= 3
+                        && closing.len() >= opening
+                        && closing.bytes().all(|ch| ch == marker)
+                    {
+                        let mut diagram = block("mermaid", b);
+                        diagram.target = raw[first + 1..last.max(first + 1)]
+                            .trim_end_matches('\r')
+                            .to_owned();
+                        doc.blocks.push(diagram);
+                        span("codeblock", a, b, "mermaid");
+                        excluded.push(range);
+                        continue;
+                    }
+                }
                 let lang = match kind {
                     CodeBlockKind::Fenced(lang) => {
                         if let Some(first) = raw.find('\n') {
@@ -800,6 +826,17 @@ mod tests {
         );
         assert_eq!(marks[1].arg, "yellow");
     }
+    #[test]
+    fn diagrams_need_a_complete_fence() {
+        let text = "💎\n\n~~~~Mermaid\nflowchart LR\n  A-->B\n~~~~\n\n```mermaid\n```\n\n```mermaid\nunfinished\n";
+        let doc = parse(text);
+        assert_eq!(doc.blocks.len(), 2);
+        assert_eq!(doc.blocks[0].kind, "mermaid");
+        assert_eq!(doc.blocks[0].start, 4);
+        assert_eq!(doc.blocks[0].target, "flowchart LR\n  A-->B");
+        assert!(doc.blocks[1].target.is_empty());
+    }
+
     #[test]
     fn table_includes_rules() {
         let s = "| Price |\n|---|\n| 17 |\n<!-- zirconia:format A > 10 green -->\n\nOK";

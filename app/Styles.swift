@@ -16,17 +16,23 @@ enum CodeInk {
         pattern: #"("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`[^`\n]*`)|//[^\n]*|/\*[\s\S]*?\*/|<!--[^>]*-->"#)
     private static let sqlComment = try! NSRegularExpression(
         pattern: #"('(?:''|[^'\n])*'|"[^"\n]*")|--[^\n]*|/\*[\s\S]*?\*/"#)
+    private static let mermaidComment = try! NSRegularExpression(pattern: #"("[^"\n]*")|%%[^\n]*"#)
+    private static let diagram = try! NSRegularExpression(
+        pattern:
+            #"(?i)\b(flowchart|graph|sequenceDiagram|classDiagram|stateDiagram|erDiagram|journey|gantt|timeline|mindmap|subgraph|direction|participant|actor|note|style|classDef|LR|TB|TD|RL|BT)\b|[-=.]+>{1,2}"#
+    )
 
     static func color(_ t: NSMutableAttributedString, range: NSRange, language: String) {
         guard range.length > 0, range.end <= t.length else { return }
         let s = t.string
         let lang = language.lowercased()
-        let pass: [(NSRegularExpression, NSColor)] = [
+        var pass: [(NSRegularExpression, NSColor)] = [
             (tags, .adaptive(0x166472, 0x7BD6E4)),
             (type, .adaptive(0x2464BA, 0x8AB7FF)),
             (keyword, .adaptive(0xA1288B, 0xEC8BD5)),
             (number, .adaptive(0x86500C, 0xF3C773)),
         ]
+        if lang == "mermaid" { pass.append((diagram, .adaptive(0x186779, 0x71DADB))) }
         for (rule, ink) in pass {
             rule.enumerateMatches(in: s, range: range) { match, _, _ in
                 if let match { t.addAttribute(.foregroundColor, value: ink, range: match.range) }
@@ -37,6 +43,7 @@ enum CodeInk {
         case "py", "python", "toml", "yaml", "yml", "sh", "bash", "zsh", "r", "rb", "ruby", "shell", "ini":
             comments = hashComment
         case "sql": comments = sqlComment
+        case "mermaid": comments = mermaidComment
         default: comments = slashComment
         }
         comments.enumerateMatches(in: s, range: range) { match, _, _ in

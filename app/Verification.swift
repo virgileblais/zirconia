@@ -801,7 +801,7 @@ final class Verification {
                     self.check(
                         self.editor.source == content && !self.app.edited,
                         "Resolving an embed leaves the note unchanged")
-                    self.testTreeEdits { self.testNewNote() }
+                    self.testTreeEdits { self.testDiagrams { self.testNewNote() } }
                 }
             }
         }
