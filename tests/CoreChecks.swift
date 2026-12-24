@@ -271,6 +271,19 @@ import Foundation
         precondition(scan.total == 1)
         let found = try v.search("waves")
         precondition(found.first?.path == "Test.md")
+        let urls = try Markdown.parse("[Wikipedia](wikipedia.com) [[wikipedia.com/wiki/Color#Blue]]")
+        let opened = urls.links.compactMap { v.destination($0.target, from: "Test.md").url?.absoluteString }
+        precondition(opened == ["https://wikipedia.com", "https://wikipedia.com/wiki/Color#Blue"])
+        precondition(MediaTarget.externalURL("en.wikipedia.org:8443/a?q=b#more")?.port == 8443)
+        precondition(MediaTarget.externalURL("http://localhost:8000")?.scheme == "http")
+        precondition(MediaTarget.externalURL("mailto:editor@example.org")?.scheme == "mailto")
+        for local in ["#heading", "../Notes.md", "a.png", "foo.pdf", "file:///etc", "javascript:alert(1)", "a..org"] {
+            precondition(MediaTarget.externalURL(local) == nil, local)
+        }
+        try Data().write(to: v.url("wikipedia.com.md"))
+        let collision = v.destination("wikipedia.com", from: "Test.md")
+        precondition(collision.path == "wikipedia.com.md" && collision.url == nil)
+        try FileManager.default.removeItem(at: v.url("wikipedia.com.md"))
         let odd = "50% [A|B] #2 💎.md"
         let url = folder.appendingPathComponent(odd)
         let noteLink = "[[/\(odd.wikiComponent)#text=A%20B|odd]]"

@@ -214,6 +214,29 @@ struct MediaTarget: Equatable {
     var stop: Double?
     var isRemote: Bool { file.lowercased().hasPrefix("https://") || file.lowercased().hasPrefix("http://") }
 
+    // Try this only after resolving local paths. A file named example.com
+    // in the current folder must still win over the website.
+    static func externalURL(_ input: String) -> URL? {
+        let value = input.trimmed
+        let lower = value.lowercased()
+        if lower.hasPrefix("mailto:") { return URL(string: value) }
+        let explicit = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+        guard !value.isEmpty, !value.contains("\\"), !value.contains(where: { $0.isNewline }),
+            let url = URL(string: explicit ? value : "https://" + value),
+            let host = url.host, !host.isEmpty, url.user == nil, url.password == nil
+        else { return nil }
+        if explicit { return url }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2, let suffix = labels.last, suffix.count >= 2,
+            suffix.allSatisfy(\.isLetter) || suffix.hasPrefix("xn--"),
+            labels.allSatisfy({ label in
+                !label.isEmpty && label.count <= 63 && label.first != "-" && label.last != "-"
+                    && label.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
+            }), FileKind(host, inferType: false) == .other
+        else { return nil }
+        return url
+    }
+
     init(_ raw: String) {
         let parts = raw.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
         file = parts.first.map(String.init) ?? ""

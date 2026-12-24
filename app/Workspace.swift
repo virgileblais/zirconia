@@ -556,11 +556,12 @@ final class Workspace: NSObject, NSWindowDelegate {
     func follow(_ target: String) {
         guard let vault else { return }
         let anchor = MediaTarget(target)
-        if anchor.isRemote || target.lowercased().hasPrefix("mailto:") {
-            if let url = URL(string: target) { NSWorkspace.shared.open(url) }
+        let destination = vault.destination(target, from: current)
+        if let url = destination.url {
+            if !NSWorkspace.shared.open(url) { view.notice("Couldn’t open \(url.absoluteString)") }
             return
         }
-        guard let path = vault.resolve(target, from: current) else {
+        guard let path = destination.path else {
             if !anchor.file.contains("/") && !anchor.file.contains(":")
                 && (anchor.file.ext.isEmpty || FileKind(anchor.file) == .markdown),
                 !testing,
