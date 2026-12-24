@@ -61,6 +61,28 @@ import simd
         precondition(editor.source == "==green:Sample==")
         colors.performActionForItem(at: colors.indexOfItem(withTitle: "Remove Highlight"))
         precondition(editor.source == "Sample" && toolbar.highlightMenu(at: .zero) == nil)
+        precondition(toolbar.buttons[.textColor]?.isHidden == false && toolbar.buttons[.font]?.isHidden == false)
+        let foreground = toolbar.submenu(.textColor)!
+        foreground.performActionForItem(at: foreground.indexOfItem(withTitle: "Red"))
+        precondition(editor.source == "<span style=\"color:#E04343\">Sample</span>")
+        foreground.performActionForItem(at: foreground.indexOfItem(withTitle: "Blue"))
+        precondition(editor.source == "<span style=\"color:#3478F6\">Sample</span>")
+        foreground.performActionForItem(at: foreground.indexOfItem(withTitle: "Use Default Text Color"))
+        precondition(editor.source == "Sample")
+        let fonts = FontPicker()
+        _ = fonts.view
+        fonts.filter("menlo regular")
+        precondition(fonts.faces.contains("Menlo-Regular") && fonts.table.numberOfRows == fonts.faces.count)
+        fonts.choose = { [weak editor] in editor?.fontFace($0) }
+        precondition(
+            fonts.control(fonts.search, textView: editor.text, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        precondition(editor.source == "<span style=\"font-family:Menlo-Regular\">Sample</span>")
+        editor.fontFace("Georgia")
+        precondition(editor.source == "<span style=\"font-family:Georgia\">Sample</span>")
+        editor.fontFace(nil)
+        precondition(editor.source == "Sample")
+        fonts.filter("zz-no-such-font-zz")
+        precondition(fonts.table.numberOfRows == 0)
         let narrow: CGFloat = 176
         toolbar.fit(in: narrow)
         toolbar.layoutSubtreeIfNeeded()

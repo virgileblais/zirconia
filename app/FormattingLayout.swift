@@ -1,7 +1,7 @@
 import Foundation
 
 enum FormattingTool: String, CaseIterable {
-    case text, bold, italic, highlight, strike, code, superscript, subscriptText
+    case text, font, bold, italic, textColor, highlight, strike, code, superscript, subscriptText
     case link, quote, list, table, mermaid, attachment, width
     case callout, codeBlock, divider
     case separator, spacer
@@ -9,7 +9,7 @@ enum FormattingTool: String, CaseIterable {
     var isLayoutItem: Bool { self == .separator || self == .spacer }
 
     static let standard: [Self] = [
-        .text, .separator, .bold, .italic, .highlight, .strike, .code, .superscript, .subscriptText,
+        .text, .separator, .font, .bold, .italic, .textColor, .highlight, .strike, .code, .superscript, .subscriptText,
         .separator, .link, .quote, .list, .table, .mermaid, .attachment, .separator, .width,
     ]
 
@@ -35,6 +35,8 @@ enum FormattingTool: String, CaseIterable {
     var title: String {
         switch self {
         case .text: return "Paragraph Style"
+        case .font: return "Font"
+        case .textColor: return "Text Color"
         case .bold: return "Bold"
         case .italic: return "Italic"
         case .highlight: return "Highlight"
@@ -60,6 +62,8 @@ enum FormattingTool: String, CaseIterable {
     var symbol: String {
         switch self {
         case .text: return "textformat"
+        case .font: return "textformat.alt"
+        case .textColor: return "paintpalette"
         case .bold: return "bold"
         case .italic: return "italic"
         case .highlight: return "highlighter"
