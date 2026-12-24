@@ -200,6 +200,36 @@ pub fn shifted(value: &str, delta: isize) -> String {
     adjusted(value, Axis::Row, Change::Shift(delta))
 }
 
+/// Moving a rectangular selection carries direct references and ranges
+/// entirely inside it, including absolute references. Leave a larger range
+/// spanning the selection anchored to its original boundaries.
+pub fn moved_cells(
+    value: &str,
+    [top, left, bottom, right]: [usize; 4],
+    row: usize,
+    col: usize,
+) -> String {
+    REF.replace_all(value, |m: &regex::Captures<'_>| {
+        let relocate = |start| {
+            let mut cell = Cell::parse(m, start)?;
+            if !(top..=bottom).contains(&cell.row) || !(left..=right).contains(&cell.col) {
+                return None;
+            }
+            cell.row = row + (cell.row - top);
+            cell.col = col + (cell.col - left);
+            Some(cell.label())
+        };
+        match (relocate(1), m.get(5)) {
+            (Some(first), None) => first,
+            (Some(first), Some(_)) => {
+                relocate(5).map_or_else(|| m[0].to_owned(), |last| format!("{first}:{last}"))
+            }
+            _ => m[0].to_owned(),
+        }
+    })
+    .into_owned()
+}
+
 #[derive(Clone, Copy)]
 enum State {
     Empty,

@@ -17,6 +17,7 @@ pub struct Edit {
     pub row: usize,
     pub col: usize,
     pub target: Option<usize>,
+    pub area: Option<[usize; 4]>,
     pub value: String,
     pub op: String,
     pub color: String,
@@ -222,6 +223,7 @@ pub fn run(raw: &str, edit: Edit) -> Result<Sheet, String> {
         row,
         col,
         target,
+        area,
         value,
         op,
         color,
@@ -236,6 +238,34 @@ pub fn run(raw: &str, edit: Edit) -> Result<Sheet, String> {
         "" | "view" => (),
         "set" => rows.get_mut(row).ok_or("Invalid cell")?[col] = value,
         "header" => headers[col] = value,
+        "clearCells" | "moveCells" => {
+            let area @ [top, left, bottom, right] = area.ok_or("Select cells first")?;
+            if top > bottom || left > right || bottom >= rows.len() || right >= width {
+                return Err("Selection is outside the table".into());
+            }
+            if action == "clearCells" {
+                for cells in &mut rows[top..=bottom] {
+                    cells[left..=right].fill(String::new());
+                }
+            } else {
+                let height = bottom - top + 1;
+                let span = right - left + 1;
+                if row > rows.len() - height || col > width - span {
+                    return Err("Drop the selection inside the table".into());
+                }
+                // Capture the source before writing an overlapping destination.
+                let mut moved = Vec::with_capacity(height * span);
+                for cells in &mut rows[top..=bottom] {
+                    moved.extend(cells[left..=right].iter_mut().map(std::mem::take));
+                }
+                for (i, value) in moved.into_iter().enumerate() {
+                    rows[row + i / span][col + i % span] = value;
+                }
+                for cell in rows.iter_mut().flatten().filter(|s| s.starts_with('=')) {
+                    *cell = crate::formula::moved_cells(cell, area, row, col);
+                }
+            }
+        }
         "rowTitle" => *row_titles.get_mut(row).ok_or("Invalid row")? = value,
         "moveRow" => {
             let to = target.ok_or("Missing destination row")?;
@@ -366,13 +396,20 @@ pub fn run(raw: &str, edit: Edit) -> Result<Sheet, String> {
                 return Err("Paste a smaller selection into a valid cell".into());
             }
             let tsv = value.replace("\r\n", "\n").replace('\r', "\n");
-            let tsv = tsv.strip_suffix('\n').unwrap_or(&tsv);
-            let height = tsv.split('\n').count();
+            let tsv = if op.is_empty() {
+                tsv.strip_suffix('\n').unwrap_or(&tsv)
+            } else {
+                &tsv
+            };
+            let header_rows = usize::from(op == "column");
+            let header_cols = usize::from(op == "row");
+            let height = tsv.split('\n').count() - header_rows;
             let columns = tsv
                 .split('\n')
                 .map(|line| line.split('\t').count())
                 .max()
-                .unwrap_or(1);
+                .unwrap_or(1)
+                - header_cols;
             let new_width = width.max(col + columns);
             let new_height = rows.len().max(row + height);
             check_size(new_width, new_height)?;
@@ -387,7 +424,14 @@ pub fn run(raw: &str, edit: Edit) -> Result<Sheet, String> {
             row_titles.resize(new_height, String::new());
             for (r, line) in tsv.split('\n').enumerate() {
                 for (c, field) in line.split('\t').enumerate() {
-                    rows[row + r][col + c] = field.trim().to_owned();
+                    let value = field.trim().to_owned();
+                    if r < header_rows {
+                        headers[col + c] = value;
+                    } else if c < header_cols {
+                        row_titles[row + r] = value;
+                    } else {
+                        rows[row + r - header_rows][col + c - header_cols] = value;
+                    }
                 }
             }
         }
@@ -467,6 +511,40 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn rectangular_moves_and_header_pastes_are_atomic() {
+        let raw = "| Name | Fee | Total |\n|---|---|---|\n| a | 5 | =B1*2 |\n| b | 6 | =$B$2*2 |\n| c | 7 | =SUM(B1:B2) |";
+        let select = |action: &str, area, row, col| Edit {
+            action: action.into(),
+            area: Some(area),
+            row,
+            col,
+            ..Default::default()
+        };
+        let moved = run(raw, select("moveCells", [0, 0, 1, 1], 1, 0)).unwrap();
+        assert_eq!(moved.rows[0], ["", "", "=B2*2"]);
+        assert_eq!(moved.rows[1], ["a", "5", "=$B$3*2"]);
+        assert_eq!(moved.rows[2], ["b", "6", "=SUM(B2:B3)"]);
+        assert_eq!(moved.values[2][2], "11");
+        assert!(run(raw, select("moveCells", [0, 0, 1, 1], 2, 0)).is_err());
+        assert!(run(raw, select("clearCells", [0, 1, 0, 4], 0, 0)).is_err());
+        let cleared = run(raw, select("clearCells", [1, 1, 2, 2], 0, 0)).unwrap();
+        assert_eq!(cleared.rows[2], ["c", "", ""]);
+        let paste = |op: &str, value: &str| Edit {
+            action: "paste".into(),
+            op: op.into(),
+            value: value.into(),
+            ..Default::default()
+        };
+        let col = run(raw, paste("column", "Price\n8\n9\n")).unwrap();
+        assert_eq!(col.headers[0], "Price");
+        assert_eq!(col.rows.len(), 3);
+        assert_eq!(col.rows[2][0], "");
+        let row = run(raw, paste("row", "Breakfast\tMilk\t3\t=B1*5")).unwrap();
+        assert_eq!(row.row_titles[0], "Breakfast");
+        assert_eq!(row.values[0], ["Milk", "3", "15"]);
     }
 
     #[test]
