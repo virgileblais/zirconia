@@ -167,10 +167,12 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
         view.mode.onChange = { [weak self] live in self?.setLive(live) }
         let toolbarKey = "formattingToolbarItems"
-        view.toolbar.restore(prefs.stringArray(forKey: toolbarKey))
+        let layoutVersion = "formattingToolbarLayoutVersion"
+        view.toolbar.restore(prefs.stringArray(forKey: toolbarKey), legacy: prefs.integer(forKey: layoutVersion) == 0)
         view.toolbar.onCustomize = { [weak manager] items in
             guard let manager else { return }
             manager.prefs.set(items, forKey: toolbarKey)
+            manager.prefs.set(1, forKey: layoutVersion)
             for workspace in manager.workspaces { workspace.view.toolbar.restore(items) }
         }
         view.toolbar.onLink = { [weak self] in self?.insertLink() }

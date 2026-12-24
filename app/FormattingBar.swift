@@ -1,10 +1,36 @@
 import AppKit
 
+private final class ToolbarGap: Panel {
+    let tool: FormattingTool
+    var editing = false { didSet { needsDisplay = true } }
+
+    init(_ tool: FormattingTool) {
+        self.tool = tool
+        super.init(frame: .zero)
+        toolTip = tool.title + " — Drag to move or remove"
+        setAccessibilityElement(true)
+        setAccessibilityRole(.splitter)
+        setAccessibilityLabel(tool.title)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        if tool == .separator {
+            NSColor.separatorColor.setFill()
+            NSRect(x: bounds.midX - 0.5, y: 6, width: 1, height: 18).fill()
+        } else if editing {
+            let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 5), xRadius: 4, yRadius: 4)
+            outline.setLineDash([3, 2], count: 2, phase: 0)
+            NSColor.tertiaryLabelColor.setStroke()
+            outline.stroke()
+        }
+    }
+}
+
 final class FormattingBar: Panel {
     private let glass = Glass(radius: FormattingLayout.height / 2)
     private let more = ActionButton("ellipsis", tip: "More formatting and toolbar customization", size: 15)
     private let dot = Panel(fill: .systemYellow, radius: 1.5)
-    private let separators = (0..<3).map { _ in Panel(fill: .separatorColor) }
+    private var gaps = [Int: ToolbarGap]()
     private let insertion = Panel(fill: .labelColor, radius: 1)
     private let removal = iconView("minus.circle.fill", .labelColor, 16)
     private var available: CGFloat = .greatestFiniteMagnitude
@@ -38,11 +64,9 @@ final class FormattingBar: Panel {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
-        for tool in FormattingTool.allCases {
+        for tool in FormattingTool.allCases where !tool.isLayoutItem {
             let button = makeButton(tool)
-            let drag = NSPanGestureRecognizer(target: self, action: #selector(dragButton(_:)))
-            drag.delaysPrimaryMouseButtonEvents = true
-            button.addGestureRecognizer(drag)
+            installDrag(on: button)
             button.setAccessibilityHelp("Drag to reorder. Drag out to remove.")
             button.run = { [weak self, weak button] in
                 guard let self, let button else { return }
@@ -60,7 +84,7 @@ final class FormattingBar: Panel {
             if let self { self.moreMenu().show(below: self.more) }
         }
         glass.content.add(more, dot)
-        for separator in separators { glass.content.addSubview(separator) }
+        rebuildGaps()
         insertion.isHidden = true
         removal.isHidden = true
         glass.content.add(insertion, removal)
@@ -69,13 +93,31 @@ final class FormattingBar: Panel {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func restore(_ saved: [String]?) {
-        setTools(FormattingTool.restore(saved), save: false)
+    private func installDrag(on view: NSView) {
+        let drag = NSPanGestureRecognizer(target: self, action: #selector(dragButton(_:)))
+        drag.delaysPrimaryMouseButtonEvents = true
+        view.addGestureRecognizer(drag)
+    }
+
+    private func rebuildGaps() {
+        for gap in gaps.values { gap.removeFromSuperview() }
+        gaps.removeAll()
+        for (index, tool) in tools.enumerated() where tool.isLayoutItem {
+            let gap = ToolbarGap(tool)
+            installDrag(on: gap)
+            glass.content.addSubview(gap, positioned: .below, relativeTo: nil)
+            gaps[index] = gap
+        }
+    }
+
+    func restore(_ saved: [String]?, legacy: Bool = false) {
+        setTools(FormattingTool.restore(saved, legacy: legacy), save: false)
     }
 
     private func setTools(_ order: [FormattingTool], save: Bool = true) {
         guard tools != order else { return }
         tools = order
+        rebuildGaps()
         fit(in: available)
         needsLayout = true
         if save { onCustomize?(tools.map(\.rawValue)) }
@@ -84,7 +126,12 @@ final class FormattingBar: Panel {
     // Only the pressed button participates in the gesture. A click still
     // reaches NSButton, and an interrupted gesture never changes the order.
     @objc private func dragButton(_ gesture: NSPanGestureRecognizer) {
-        guard let (tool, button) = buttons.first(where: { $0.value === gesture.view }) else { return }
+        guard let button = gesture.view,
+            let source = arrangement.slots.first(where: {
+                $0.tool.isLayoutItem ? gaps[$0.index] === button : buttons[$0.tool] === button
+            })
+        else { return }
+        let tool = source.tool
         let destination = arrangement.destination(at: gesture.location(in: glass.content))
         switch gesture.state {
         case .began, .changed:
@@ -104,7 +151,7 @@ final class FormattingBar: Panel {
             dot.alphaValue = 1
             insertion.isHidden = true
             removal.isHidden = true
-            if gesture.state == .ended { setTools(arrangement.placing(tool, at: destination)) }
+            if gesture.state == .ended { setTools(arrangement.placing(tool, moving: source.index, at: destination)) }
         }
     }
 
@@ -143,9 +190,10 @@ final class FormattingBar: Panel {
             button.isHidden = slot == nil
             if let slot { button.frame = slot.frame }
         }
-        for (i, line) in separators.enumerated() {
-            line.isHidden = i >= arrangement.separators.count
-            if !line.isHidden { line.place(arrangement.separators[i], 9, 1, 18) }
+        for (index, gap) in gaps {
+            let slot = arrangement.slots.first { $0.index == index }
+            gap.isHidden = slot == nil
+            if let slot { gap.frame = slot.frame }
         }
         more.frame = arrangement.more
         dot.isHidden = highlight.isHidden
@@ -177,7 +225,7 @@ final class FormattingBar: Panel {
         case .callout: editor.insertCallout()
         case .codeBlock: editor.wrap("```\n", "\n```", placeholder: "code")
         case .divider: editor.insertBlock("---")
-        case .text, .list, .attachment, .width: break
+        case .text, .list, .attachment, .width, .separator, .spacer: break
         }
     }
 
@@ -232,7 +280,7 @@ final class FormattingBar: Panel {
         if menu.numberOfItems > 0 { menu.separator() }
         let customize = menu.branch("Customize Toolbar", "slider.horizontal.3")
         for tool in FormattingTool.allCases {
-            let enabled = tools.contains(tool)
+            let enabled = !tool.isLayoutItem && tools.contains(tool)
             customize.entry(tool.title, tool.symbol, checked: enabled) { [weak self] in
                 guard let self else { return }
                 self.setTools(self.arrangement.placing(tool, at: enabled ? .remove : .insert(self.tools.count)))

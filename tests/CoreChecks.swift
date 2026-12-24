@@ -21,6 +21,24 @@ import Foundation
         let saved = wide.placing(.divider, at: first)
         precondition(FormattingTool.restore(saved.map(\.rawValue) + ["removed", "divider"]) == saved)
         precondition(FormattingTool.restore([]) == [] && FormattingTool.restore(nil) == standard)
+        let legacy = standard.filter { !$0.isLayoutItem && $0 != .mermaid }.map(\.rawValue)
+        precondition(FormattingTool.restore(legacy, legacy: true) == standard)
+        precondition(FormattingTool.restore([], legacy: true).isEmpty)
+        let spaced: [FormattingTool] = [.bold, .spacer, .spacer, .italic, .separator, .width, .separator, .text]
+        precondition(FormattingTool.restore(spaced.map(\.rawValue)) == spaced)
+        let repeated = FormattingLayout(tools: spaced)
+        precondition(
+            repeated.placing(.spacer, moving: 2, at: .remove) == [
+                .bold, .spacer, .italic, .separator, .width, .separator, .text,
+            ])
+        precondition(
+            repeated.placing(.separator, moving: 6, at: .insert(0)) == [
+                .separator, .bold, .spacer, .spacer, .italic, .separator, .width, .text,
+            ])
+        precondition(repeated.placing(.separator, at: .insert(2)).filter { $0 == .separator }.count == 3)
+        precondition(repeated.placing(.bold, at: .insert(6)).filter { $0 == .bold }.count == 1)
+        precondition(repeated.placing(.spacer, at: .remove) == spaced)
+        precondition(repeated.placing(.italic, moving: 2, at: .remove) == spaced)
         let hidden = FormattingLayout(tools: [], available: 65)
         precondition(hidden.slots.isEmpty && hidden.width <= 65)
         let compact = FormattingLayout(tools: standard, available: 176)
@@ -31,20 +49,25 @@ import Foundation
         precondition(!removed.slots.contains { $0.tool == .width } && !removed.overflow.contains(.width))
         for available in 48...1000 {
             let layout = FormattingLayout(tools: standard, available: CGFloat(available))
-            let all = layout.slots.map(\.tool) + layout.overflow
+            let all = layout.slots.map(\.tool).filter { !$0.isLayoutItem } + layout.overflow
             let visible = layout.slots.map(\.tool)
             if available >= 103 { precondition(visible.contains(.width) && visible.contains(.highlight)) }
             if available >= 240 { precondition(visible.contains(.mermaid)) }
-            precondition(standard.filter(visible.contains) == visible)
+            precondition(layout.slots.map { standard[$0.index] } == visible)
+            precondition(!layout.overflow.contains { $0.isLayoutItem })
+            precondition(layout.slots.map(\.index) == layout.slots.map(\.index).sorted())
             precondition(layout.width <= CGFloat(available))
-            precondition(Set(all) == Set(FormattingTool.allCases) && all.count == FormattingTool.allCases.count)
+            let commands = FormattingTool.allCases.filter { !$0.isLayoutItem }
+            precondition(Set(all) == Set(commands) && all.count == commands.count)
             precondition(layout.slots.allSatisfy { $0.frame.maxX <= layout.more.minX })
             for (index, slot) in layout.slots.enumerated() {
-                precondition(layout.placing(slot.tool, at: .insert(index)) == standard)
-                precondition(layout.placing(slot.tool, at: .insert(index + 1)) == standard)
-                let moved = layout.placing(slot.tool, at: .insert(layout.slots.count))
+                precondition(layout.placing(slot.tool, moving: slot.index, at: .insert(index)) == standard)
+                precondition(layout.placing(slot.tool, moving: slot.index, at: .insert(index + 1)) == standard)
+                let moved = layout.placing(slot.tool, moving: slot.index, at: .insert(layout.slots.count))
                 precondition(moved.filter { $0 != slot.tool } == standard.filter { $0 != slot.tool })
-                precondition(moved.filter(visible.contains).last == slot.tool)
+                if !slot.tool.isLayoutItem {
+                    precondition(moved.filter { !$0.isLayoutItem && visible.contains($0) }.last == slot.tool)
+                }
             }
         }
     }

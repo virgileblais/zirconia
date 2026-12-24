@@ -4,16 +4,32 @@ enum FormattingTool: String, CaseIterable {
     case text, bold, italic, highlight, strike, code, superscript, subscriptText
     case link, quote, list, table, mermaid, attachment, width
     case callout, codeBlock, divider
+    case separator, spacer
+
+    var isLayoutItem: Bool { self == .separator || self == .spacer }
 
     static let standard: [Self] = [
-        .text, .bold, .italic, .highlight, .strike, .code, .superscript, .subscriptText,
-        .link, .quote, .list, .table, .mermaid, .attachment, .width,
+        .text, .separator, .bold, .italic, .highlight, .strike, .code, .superscript, .subscriptText,
+        .separator, .link, .quote, .list, .table, .mermaid, .attachment, .separator, .width,
     ]
 
-    static func restore(_ saved: [String]?) -> [Self] {
+    static func restore(_ saved: [String]?, legacy: Bool = false) -> [Self] {
         guard let saved else { return standard }
         var seen = Set<Self>()
-        return saved.compactMap(Self.init(rawValue:)).filter { seen.insert($0).inserted }
+        var order = saved.compactMap(Self.init(rawValue:)).filter { $0.isLayoutItem || seen.insert($0).inserted }
+        guard legacy else { return order }
+        // In 3.0 dividers were implicit. Mermaid lived in the Embed menu.
+        if let embed = order.firstIndex(of: .attachment), !order.contains(.mermaid) {
+            order.insert(.mermaid, at: embed)
+        }
+        var result = [Self]()
+        for item in order {
+            if !result.isEmpty && (result.last == .text || item == .link || item == .width) {
+                result.append(.separator)
+            }
+            result.append(item)
+        }
+        return result
     }
 
     var title: String {
@@ -35,7 +51,9 @@ enum FormattingTool: String, CaseIterable {
         case .width: return "Full Page Width"
         case .callout: return "Callout…"
         case .codeBlock: return "Code Block"
-        case .divider: return "Divider"
+        case .divider: return "Horizontal Rule"
+        case .separator: return "Divider"
+        case .spacer: return "Spacer"
         }
     }
 
@@ -58,6 +76,8 @@ enum FormattingTool: String, CaseIterable {
         case .width: return "arrow.left.and.right"
         case .callout: return "quote.bubble"
         case .divider: return "minus"
+        case .separator: return "rectangle.split.2x1"
+        case .spacer: return "arrow.left.and.line.vertical.and.arrow.right"
         }
     }
 }
@@ -66,6 +86,7 @@ struct FormattingLayout {
     static let height: CGFloat = 36
     typealias Tool = FormattingTool
     struct Slot {
+        let index: Int
         let tool: Tool
         let frame: CGRect
     }
@@ -75,7 +96,6 @@ struct FormattingLayout {
     }
     let tools: [Tool]
     let slots: [Slot]
-    let separators: [CGFloat]
     let more: CGRect
     let overflow: [Tool]
     var width: CGFloat { more.maxX + 8 }
@@ -88,47 +108,62 @@ struct FormattingLayout {
             switch tool {
             case .text: compact ? 53 : 63
             case .list: step + 11
+            case .separator: 12
+            case .spacer: 24
             default: step
             }
         }
-        func separator(_ prior: Tool?, _ tool: Tool) -> CGFloat {
-            !compact && prior != nil && (prior == .text || tool == .link || tool == .width) ? 10 : 0
-        }
 
-        // Reserve space for primary actions without changing the saved order.
-        var remaining = tools.filter { $0 == .highlight || $0 == .width || ($0 == .mermaid && available >= 240) }
-        var x: CGFloat = 8
-        var visible = [Slot]()
-        var lines = [CGFloat]()
-        var hidden = [Tool]()
-        for tool in tools {
-            let priority = remaining.first == tool
-            if priority { remaining.removeFirst() }
-            let w = buttonWidth(tool)
-            let gap = separator(visible.last?.tool, tool)
-            var required = x + gap + w + step + 8
-            if !priority {
-                var prior = tool
-                for other in remaining {
-                    required += separator(prior, other) + buttonWidth(other)
-                    prior = other
-                }
+        // Protect the most useful actions when the window is narrow.
+        // Only spend spare space on layout items, and keep each visible
+        // slot's original index so equal spacers can move independently.
+        let actions = tools.indices.filter { !tools[$0].isLayoutItem }
+        let priority = actions.filter {
+            let tool = tools[$0]
+            return tool == .highlight || tool == .width || (tool == .mermaid && available >= 240)
+        }
+        var remaining = available - 16 - step
+        var shown = Set<Int>()
+        for index in priority + actions where !shown.contains(index) {
+            let w = buttonWidth(tools[index])
+            if w <= remaining {
+                shown.insert(index)
+                remaining -= w
             }
-            guard required <= available else {
-                hidden.append(tool)
+        }
+        var i = 0
+        while i < tools.count {
+            guard tools[i].isLayoutItem else {
+                i += 1
                 continue
             }
-            if gap > 0 { lines.append(x + 4) }
-            x += gap
-            visible.append(Slot(tool: tool, frame: CGRect(x: x, y: 3, width: w, height: 30)))
+            let start = i
+            while i < tools.count && tools[i].isLayoutItem { i += 1 }
+            // An overflowed group should not leave its dividers behind.
+            guard (start == 0 || shown.contains(start - 1)) && (i == tools.count || shown.contains(i)) else {
+                continue
+            }
+            for index in start..<i {
+                let w = buttonWidth(tools[index])
+                guard w <= remaining else { break }
+                shown.insert(index)
+                remaining -= w
+            }
+        }
+        var x: CGFloat = 8
+        var visible = [Slot]()
+        for index in tools.indices where shown.contains(index) {
+            let tool = tools[index]
+            let w = buttonWidth(tool)
+            let frame = CGRect(x: x, y: 3, width: w, height: 30)
+            visible.append(Slot(index: index, tool: tool, frame: frame))
             x += w
         }
         slots = visible
-        separators = lines
         more = CGRect(x: x, y: 3, width: step, height: 30)
         overflow =
-            hidden
-            + Tool.allCases.filter { !Tool.standard.contains($0) && !tools.contains($0) }
+            actions.filter { !shown.contains($0) }.map { tools[$0] }
+            + Tool.allCases.filter { !$0.isLayoutItem && !Tool.standard.contains($0) && !tools.contains($0) }
     }
 
     func destination(at point: CGPoint) -> Destination {
@@ -137,23 +172,25 @@ struct FormattingLayout {
         return .insert(slots.firstIndex(where: { point.x < $0.frame.midX }) ?? slots.count)
     }
 
-    func placing(_ tool: Tool, at destination: Destination) -> [Tool] {
-        var result = tools.filter { $0 != tool }
-        if case .insert(let gap) = destination {
-            // A visible gap can straddle several hidden tools. Preserve their
-            // order when a drag ends on either side of its original button.
-            if let original = slots.firstIndex(where: { $0.tool == tool }),
-                gap == original || gap == original + 1
+    func placing(_ tool: Tool, moving source: Int? = nil, at destination: Destination) -> [Tool] {
+        let original = source ?? (tool.isLayoutItem ? nil : tools.firstIndex(of: tool))
+        if let original, !tools.indices.contains(original) || tools[original] != tool { return tools }
+        var result = tools
+        switch destination {
+        case .remove:
+            if let original { result.remove(at: original) }
+        case .insert(let gap):
+            // Adjacent visible slots can straddle hidden commands. Dropping
+            // on either side of the source should preserve their order.
+            if let original, let position = slots.firstIndex(where: { $0.index == original }),
+                gap == position || gap == position + 1
             {
                 return tools
             }
-            let index: Int
-            if gap <= 0 {
-                index = 0
-            } else if gap <= slots.count, let previous = result.firstIndex(of: slots[gap - 1].tool) {
-                index = previous + 1
-            } else {
-                index = result.count
+            var index = gap <= 0 ? 0 : (gap <= slots.count ? slots[gap - 1].index + 1 : tools.count)
+            if let original {
+                result.remove(at: original)
+                if original < index { index -= 1 }
             }
             result.insert(tool, at: index)
         }
