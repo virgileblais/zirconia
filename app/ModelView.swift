@@ -58,7 +58,8 @@ final class ModelCanvas: MTKView, MTKViewDelegate {
         delegate = self
         setAccessibilityLabel("3D model")
         setAccessibilityHelp(
-            "Drag the middle button to pan or hold Shift to orbit. Use the wheel to zoom. Press F6 to fit.")
+            "Middle drag to pan, Shift-middle drag to orbit. Scroll, pinch or use Command plus or minus to zoom. Press F6 to fit."
+        )
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var error: UnsafeMutablePointer<CChar>?
             let model = z_model(url.path, &error)
@@ -135,22 +136,14 @@ final class ModelCanvas: MTKView, MTKViewDelegate {
         camera.zoom(by: factor, around: anchor)
     }
     override func scrollWheel(with event: NSEvent) {
-        let flags = event.modifierFlags
-        if enclosingScrollView != nil && window?.firstResponder !== self
-            && flags.intersection([.option, .shift]).isEmpty
-        {
-            super.scrollWheel(with: event)
-            return
-        }
+        let delta = event.scrollingDeltaY
+        guard delta != 0 else { return }
+        window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
-        if event.hasPreciseScrollingDeltas && !flags.contains(.option) {
-            navigate(dx: event.scrollingDeltaX, dy: -event.scrollingDeltaY, flags: flags, anchor: point)
-        } else {
-            let lines = Float(event.scrollingDeltaY) * (event.isDirectionInvertedFromDevice ? -1 : 1)
-            zoom(by: exp(-lines * (event.hasPreciseScrollingDeltas ? 0.012 : 0.14)), at: point)
-        }
+        zoom(by: ModelCamera.scrollFactor(delta, precise: event.hasPreciseScrollingDeltas), at: point)
     }
     override func magnify(with event: NSEvent) {
+        window?.makeFirstResponder(self)
         zoom(by: Float(1 + event.magnification), at: convert(event.locationInWindow, from: nil))
     }
     override func keyDown(with event: NSEvent) {
@@ -159,6 +152,7 @@ final class ModelCanvas: MTKView, MTKViewDelegate {
     func fit() { camera.fit() }
     func home() { camera = ModelCamera() }
     func align(_ face: ModelCamera.Face) { camera.align(face) }
+    func align(direction: SIMD3<Float>) { camera.align(direction: direction) }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { needsDisplay = true }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -191,10 +185,13 @@ final class ModelView: Panel {
     private let info = label("Reading geometry…", 12, .medium, .mutedInk)
     private let home = ActionButton("house", tip: "Home view", size: 14)
     private let fit = ActionButton("arrow.up.left.and.arrow.down.right", tip: "Fit (F6)", size: 13)
-    private let cube = OrientationCube()
+    private let cube = ViewCube()
     init(url: URL) throws {
         canvas = try ModelCanvas(url: url)
         super.init(frame: .zero)
+        // Composite the controls above the CAMetalLayer in their own layers.
+        wantsLayer = true
+        cube.wantsLayer = true
         canvas.pin(to: self)
         add(info, cube, home, fit)
         canvas.loaded = { [weak self] result in
@@ -214,9 +211,10 @@ final class ModelView: Panel {
     override func layout() {
         super.layout()
         info.place(14, bounds.height - 32, bounds.width - 28, 20)
-        cube.isHidden = bounds.width < 290 || bounds.height < 190
-        cube.place(bounds.width - 116, 21, 104, 104)
-        home.place(bounds.width - 116, 10, 30, 30)
-        fit.place(bounds.width - 42, 10, 30, 30)
+        let side = min(116, max(52, min(bounds.width * 0.32, bounds.height - 48)))
+        cube.isHidden = bounds.width < 100 || bounds.height < 94
+        cube.place(bounds.width - side - 10, 37, side, side)
+        home.place(bounds.width - max(70, side) - 10, 8, 28, 28)
+        fit.place(bounds.width - 38, 8, 28, 28)
     }
 }

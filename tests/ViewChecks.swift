@@ -1,4 +1,5 @@
 import AppKit
+import simd
 
 /// Exercise AppKit views without an application event loop, window or input events.
 /// AppKit may allocate private, hidden text services. Nothing may be ordered onscreen.
@@ -8,6 +9,7 @@ import AppKit
         try testToolbar()
         try testSearch()
         testImageFit()
+        testCube()
         testCaret()
         testHeadingTransitions()
         testWorkspace()
@@ -169,6 +171,35 @@ import AppKit
             }
         }
         checkFocus()
+    }
+
+    private static func testCube() {
+        var camera = ModelCamera()
+        let original = camera.scale
+        for precise in [true, false] {
+            camera.zoom(by: ModelCamera.scrollFactor(1, precise: precise), around: .zero)
+            precondition(camera.scale > original)
+            camera.zoom(by: ModelCamera.scrollFactor(-1, precise: precise), around: .zero)
+            precondition(abs(camera.scale - original) < 0.0001)
+        }
+        var directions = Set<SIMD3<Float>>()
+        let bounds = NSRect(x: 0, y: 0, width: 116, height: 116)
+        for face in ModelCamera.Face.allCases {
+            camera.align(face)
+            let plane = CubeFace(face, rotation: camera.rotation, bounds: bounds)!
+            precondition(plane.direction(at: NSPoint(x: 58, y: 58)) == face.normal)
+            for x in [-0.8, 0, 0.8] as [CGFloat] {
+                for y in [-0.8, 0, 0.8] as [CGFloat] {
+                    let local = NSPoint(x: x * plane.side, y: y * plane.side)
+                    let vector = plane.direction(at: local.applying(plane.transform))!
+                    precondition(plane.region(vector)?.contains(local) == true)
+                    directions.insert(vector)
+                    camera.align(direction: vector)
+                    precondition(camera.rotation.act(simd_normalize(vector)).z > 0.9999)
+                }
+            }
+        }
+        precondition(directions.count == 26)
     }
 
     private static func testImageFit() {
