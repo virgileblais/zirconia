@@ -63,6 +63,7 @@ extension Workspace {
         let hasFile = { (w: Workspace) in w.file != nil }
         let markdown = { (w: Workspace) in w.file != nil && w.editor.markdown }
         let hasSelection = { (w: Workspace) in !w.current.isEmpty }
+        let canTrash = { (w: Workspace) in w.trashSelection != nil }
         let file = root.branch("File")
         file.command("New Tab", "plus", key: "t", when: hasVault) { $0.window.newWindowForTab(nil) }
         file.command("New Note", "square.and.pencil", key: "n", when: hasVault) { $0.create() }
@@ -89,7 +90,7 @@ extension Workspace {
         file.separator()
         file.command("Rename", "pencil", key: "r", when: hasSelection) { $0.beginRename(Entry(path: $0.current)) }
         file.command("Toggle Favorite", "star", key: "d", when: hasSelection) { $0.favorite($0.current) }
-        file.command("Move to Trash…", "trash", when: { $0.trashSelection != nil }) {
+        file.command("Move to Trash…", "trash", when: canTrash) {
             if let item = $0.trashSelection { $0.trash(item) }
         }
         file.separator()
