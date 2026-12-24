@@ -196,7 +196,13 @@ fn split_link<'a>(raw: &'a str, target: &'a str, ty: LinkType) -> (&'a str, &'a 
     {
         let inside = &raw[bang + 2..raw.len() - 2];
         let (dest, alias) = inside.split_once('|').unwrap_or((inside, ""));
-        let label = if alias.is_empty() { dest } else { alias };
+        let label = if alias.is_empty() {
+            dest.split_once("#^")
+                .filter(|(file, id)| !file.is_empty() && !id.is_empty())
+                .map_or(dest, |(file, _)| file)
+        } else {
+            alias
+        };
         let before = bang + 2 + if alias.is_empty() { 0 } else { dest.len() + 1 };
         (dest.trim(), label, before, before + label.len())
     } else if raw.starts_with('<') && raw.ends_with('>') {

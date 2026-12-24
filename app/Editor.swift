@@ -1194,15 +1194,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
     func copyBlockLink() {
         syncModel()
-        let line = source.line(at: sourceSelection.location)
-        var name = model.spans.first(where: { $0.kind == "blockID" && line.includes($0.start) })?.arg
-        if name == nil {
-            let id = "^" + UUID().uuidString.lowercased().prefix(8)
-            let at = line.end - (source.slice(line).hasSuffix("\n") ? 1 : 0)
-            replace(NSRange(location: at, length: 0), with: " " + id)
-            name = id
-        }
-        copyString("[[/\(path.wikiComponent)#\(name!)]]")
+        copyString(NoteAnchor.blockLink(path: path, source: source, at: sourceSelection.location, model: model))
         onNotice?("Block link copied")
     }
     func zoom(_ delta: CGFloat) {

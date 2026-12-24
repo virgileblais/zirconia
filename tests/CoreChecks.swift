@@ -217,6 +217,18 @@ import Foundation
         if case .grid(1, nil, 27) = NoteAnchor("col=AB") {} else { fatalError("column reference") }
         if case .heading("CO2") = NoteAnchor("heading=CO2") {} else { fatalError("explicit heading") }
         precondition(NoteAnchor("text=one").locate(in: original, model: d) == original.ns.range(of: "One"))
+        let lines = "A bright prism\n✨ A bright prism\nFirst draft ^b9ce5bd8\n[[Draft#^b9ce5bd8]]"
+        let anchored = try Markdown.parse(lines)
+        let offset = lines.ns.range(of: "✨").location
+        let link = NoteAnchor.blockLink(path: "Draft.md", source: lines, at: offset, model: anchored)
+        precondition(link == "[[/Draft.md#block=a-bright-prism&occurrence=2|A bright prism]]")
+        let fragment = MediaTarget(try Markdown.parse(link).links[0].target).fragment
+        precondition(NoteAnchor(fragment).locate(in: lines, model: anchored) == lines.line(at: offset))
+        precondition(NoteAnchor("^b9ce5bd8").locate(in: lines, model: anchored) != nil)
+        precondition(
+            !Projection(source: lines, model: anchored, live: true, active: nil, folded: []).display.contains(
+                "b9ce5bd8"))
+        precondition(Projection(source: lines, model: anchored, live: false, active: nil, folded: []).display == lines)
         let sheet = try Sheet.read("| Rate | Days | Cost |\n|---|---|---|\n| 50 | 2 | =A1*B1 |")
         precondition(sheet.values[0][2] == "100")
         for source in 1...3 {

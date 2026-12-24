@@ -119,6 +119,7 @@ Start typing `[[` or press **⌘K** to search. Select a file with Return. Use **
 | Heading | `[[The color of light#At the workbench]]` |
 | Heading that looks like a cell address | `[[Experiment#heading=CO2]]` |
 | Heading in the same file | `[[#Observations]]` |
+| Block by its opening words | `[[Experiment#block=first-reading|First reading]]` |
 | Block with a trailing `^setup` ID | `[[Experiment#^setup]]` |
 | Sentence or selection | `[[Experiment#text=White%20light]]` |
 | Source line | `[[Experiment#L12]]` |
@@ -127,7 +128,7 @@ Start typing `[[` or press **⌘K** to search. Select a file with Return. Use **
 | Timestamp | `[[Recording.m4a#t=1:15]]`, `[[Film.mov#t=42]]` |
 | PDF page | `[[Report.pdf#page=4]]` |
 
-Choose **Copy Block Link** in the editor’s context menu to add an ID and copy a link. A link to selected text finds the first matching string in the destination. Blocks are preferable when a sentence can move or appear more than once. Table coordinates are positional and can change after sorting. Moving or renaming a file keeps the existing link text in other notes.
+**Copy Block Link** uses the line’s first eight words and adds an occurrence number for duplicates. Copying leaves the source untouched. Changes to those words can break the link. For a permanent name, add a trailing ID such as `^setup` in Raw. Live hides these IDs outside the active line. A link to selected text finds the first matching string in the destination. Table coordinates are positional and can change after sorting. Moving or renaming a file keeps the existing link text in other notes.
 
 ## Embeds and callouts
 

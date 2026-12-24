@@ -112,7 +112,7 @@ struct Projection {
             for span in model.spans where inactive(span.range) {
                 let replacement: String
                 switch span.kind {
-                case "hide": replacement = ""
+                case "hide", "blockID": replacement = ""
                 case "bullet": replacement = "•"
                 case "task": replacement = "\u{fffc}"
                 case "rule": replacement = "───────────────────────────"
@@ -265,6 +265,7 @@ struct MediaTarget: Equatable {
 enum NoteAnchor {
     case line(Int)
     case block(String)
+    case namedBlock(String, Int)
     case text(String)
     case heading(String)
     case grid(table: Int, row: Int?, col: Int?)
@@ -281,6 +282,11 @@ enum NoteAnchor {
         }
         if fragment.hasPrefix("^") {
             self = .block(fragment)
+            return
+        }
+        if lower.hasPrefix("block=") {
+            let parts = lower.dropFirst(6).components(separatedBy: "&occurrence=")
+            self = .namedBlock(parts[0], parts.count == 2 ? max(1, Int(parts[1]) ?? 1) : 1)
             return
         }
         if lower.hasPrefix("text=") {
@@ -332,6 +338,37 @@ enum NoteAnchor {
         }
         return label
     }
+    private static func words(_ line: String) -> [Substring] {
+        Array(line.prefix(160).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).prefix(8))
+    }
+
+    // A block link should be copyable without modifying its source file.
+    // Preserve explicit IDs when present, otherwise use a readable anchor.
+    static func blockLink(path: String, source: String, at offset: Int, model: Markdown) -> String {
+        let line = source.line(at: offset)
+        let explicit = model.spans.first { $0.kind == "blockID" && line.includes($0.start) }
+        let content = NSRange(location: line.location, length: (explicit?.start ?? line.end) - line.location)
+        let label = words(source.slice(content)).joined(separator: " ")
+        let slug = label.lowercased().replacingOccurrences(of: " ", with: "-")
+        var fragment: String
+        if let explicit {
+            fragment = explicit.arg
+        } else if slug.isEmpty {
+            fragment = "L\(LineIndex(source).position(offset).line)"
+        } else {
+            var occurrence = 1
+            let text = source.ns
+            var start = 0
+            while start < line.location {
+                let part = text.lineRange(for: NSRange(location: start, length: 0))
+                if words(text.substring(with: part)).joined(separator: "-").lowercased() == slug { occurrence += 1 }
+                start = part.end
+            }
+            fragment = "block=" + slug + (occurrence > 1 ? "&occurrence=\(occurrence)" : "")
+        }
+        return "[[/\(path.wikiComponent)#\(fragment)|\(label.isEmpty ? "Block" : label)]]"
+    }
+
     func locate(in source: String, model: Markdown) -> NSRange? {
         switch self {
         case .line(let n):
@@ -345,6 +382,19 @@ enum NoteAnchor {
         case .block(let key):
             if let span = model.spans.first(where: { $0.kind == "blockID" && $0.arg == key }) {
                 return source.line(at: span.start)
+            }
+        case .namedBlock(let slug, let occurrence):
+            guard !slug.isEmpty else { return nil }
+            let text = source.ns
+            var start = 0
+            var remaining = occurrence
+            while start < text.length {
+                let line = text.lineRange(for: NSRange(location: start, length: 0))
+                if Self.words(text.substring(with: line)).joined(separator: "-").lowercased() == slug {
+                    remaining -= 1
+                    if remaining == 0 { return line }
+                }
+                start = line.end
             }
         case .text(let text):
             let match = source.ns.range(of: text, options: [.caseInsensitive])
