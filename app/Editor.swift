@@ -469,7 +469,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             }
             widget.onSource = { [weak self, weak widget] in
                 guard let self, let widget, let raw = self.rangeFor(widget) else { return }
-                self.focus(NSRange(location: raw.location, length: 0))
+                let start = widget is DiagramWidget ? self.source.line(at: raw.location).end : raw.location
+                self.focus(NSRange(location: min(start, raw.end), length: 0))
             }
             widget.onOpen = onOpen
             widget.onHeightChange = { [weak self] in self?.redraw() }
@@ -1118,7 +1119,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         let value = paths.map { "![[/\($0.wikiComponent)]]" }.joined(separator: "\n\n")
         insertBlock(value, at: range)
     }
-    func insertBlock(_ value: String, at savedRange: NSRange? = nil) {
+    @discardableResult func insertBlock(_ value: String, at savedRange: NSRange? = nil) -> NSRange {
         let selection = sourceSelection
         let r = savedRange ?? selection
         let left = source.ns.substring(to: r.location)
@@ -1137,6 +1138,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         replace(r, with: replacement, select: restore, reveal: false)
         if let restore, window?.firstResponder === text { focus(restore) }
         text.scrollRangeToVisible(text.selectedRange())
+        return NSRange(location: r.location + before.units, length: value.units)
     }
 
     func insertTable() {

@@ -61,98 +61,35 @@ extension Verification {
                 self.check(
                     diagram.preview.rendered && !editor.text.string.contains("flowchart LR"),
                     "Show the diagram in place of its Markdown source")
-                guard let sheet = diagram.openEditor() else {
-                    self.check(false, "Open diagram editor")
-                    done()
-                    return
-                }
-                let code = sheet.code
-                self.check(code.string == source, "Edit only the fenced source")
-                code.insertText(
-                    "invalid diagram input", replacementRange: NSRange(location: 0, length: code.string.units))
+                diagram.onSource?()
+                self.check(
+                    self.app.window.attachedSheet == nil && editor.text.string.contains(source)
+                        && editor.sourceSelection.location == original.ns.range(of: source).location,
+                    "Open Mermaid in the document at the first line of its source")
+                editor.replace(original.ns.range(of: source), with: changed)
+                let updated = original.replacingOccurrences(of: source, with: changed)
+                self.check(editor.source == updated, "Retain fence metadata and surrounding Markdown")
+                editor.focus(NSRange(location: updated.units, length: 0))
                 self.after(0.65) {
+                    let newWidget = editor.blockView(at: block.start) as? DiagramWidget
+                    self.check(newWidget?.preview.rendered == true, "Render after leaving the edited block")
+                    editor.undo.undo()
+                    self.check(editor.source == original, "Undo an inline Mermaid change")
+                    self.app.setLive(false)
+                    self.check(editor.text.string == original, "Round-trip Mermaid through Raw")
+                    self.app.setLive(true)
+                    editor.focus(NSRange(location: original.units, length: 0))
+                    self.check(self.performCommand("Format", "Insert Mermaid Diagram"), "Insert a diagram inline")
                     self.check(
-                        sheet.preview.failure != nil && editor.source == original,
-                        "Keep invalid input in the editor while showing its error")
-                    code.insertText(changed, replacementRange: NSRange(location: 0, length: code.string.units))
-                    self.after(0.65) {
-                        self.check(
-                            sheet.preview.rendered && sheet.preview.failure == nil,
-                            "Refresh the diagram as the source changes")
-                        if let bitmap = sheet.bitmapImageRepForCachingDisplay(in: sheet.bounds) {
-                            sheet.cacheDisplay(in: sheet.bounds, to: bitmap)
-                            try? bitmap.representation(using: .png, properties: [:])?.write(
-                                to: self.directory.appendingPathComponent("diagram-editor.png"))
-                        }
-                        sheet.done.performClick(nil)
-                        self.after(0.45) {
-                            self.check(
-                                editor.source == original.replacingOccurrences(of: source, with: changed),
-                                "Preserve the original fence and surrounding note")
-                            editor.undo.undo()
-                            self.check(editor.source == original, "Undo a diagram edit in one operation")
-                            self.app.setLive(false)
-                            self.check(editor.text.string == original, "Round-trip diagram source through Raw")
-                            self.app.setLive(true)
-                            self.check(
-                                self.performCommand("Format", "Insert Mermaid Diagram…"),
-                                "Open the diagram editor through Format")
-                            (self.app.window.attachedSheet?.contentView as? DiagramEditor)?.cancel.performClick(nil)
-                            self.after(0.4) {
-                                self.check(
-                                    editor.source == original && self.app.window.attachedSheet == nil,
-                                    "Cancel insertion without modifying the note")
-                                self.testDiagramConflict(path: path, block: block.start, draft: changed, done)
-                            }
-                        }
-                    }
+                        self.app.window.attachedSheet == nil
+                            && editor.source.slice(editor.sourceSelection).hasPrefix("flowchart LR"),
+                        "Select the starter syntax without opening another editor")
+                    editor.undo.undo()
+                    self.check(editor.source == original, "Undo insertion in one step")
+                    done()
                 }
             }
         }
         app.open(path)
-    }
-
-    private func testDiagramConflict(path: String, block: Int, draft: String, _ done: @escaping () -> Void) {
-        let editor = app.editor
-        guard let widget = editor.blockView(at: block) as? DiagramWidget, let sheet = widget.openEditor() else {
-            check(false, "Reopen the diagram before an external change")
-            finish()
-            return
-        }
-        sheet.code.insertText(draft, replacementRange: NSRange(location: 0, length: sheet.code.string.units))
-        let updated = "# Project flow\n\nAnother tab removed the diagram.\n"
-        do {
-            try Data(updated.utf8).write(to: app.fixture.appendingPathComponent(path), options: .atomic)
-        } catch {
-            check(false, error.localizedDescription)
-            finish()
-            return
-        }
-        app.checkExternalChange()
-        eventually("Reload an external change while editing a diagram", editor.source == updated && self.app.loaded) {
-            sheet.done.performClick(nil)
-            self.check(
-                self.app.window.attachedSheet?.contentView === sheet && sheet.code.string == draft
-                    && sheet.done.title == "Copy Draft" && editor.source == updated,
-                "Preserve a detached diagram draft without overwriting the newer note")
-            sheet.cancel.performClick(nil)
-            self.after(0.35) {
-                self.app.view.toolbar.buttons[.mermaid]?.performClick(nil)
-                guard let insertion = self.app.window.attachedSheet?.contentView as? DiagramEditor else {
-                    self.check(false, "Open a new diagram for insertion")
-                    self.finish()
-                    return
-                }
-                let initial = insertion.code.string
-                editor.replace(NSRange(location: updated.units, length: 0), with: "New text\n")
-                insertion.done.performClick(nil)
-                self.check(
-                    insertion.code.string == initial && insertion.done.title == "Copy Draft"
-                        && editor.source == updated + "New text\n",
-                    "Keep a new diagram draft when its insertion range goes stale")
-                insertion.cancel.performClick(nil)
-                self.after(0.35, done)
-            }
-        }
     }
 }

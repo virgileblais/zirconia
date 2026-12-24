@@ -167,7 +167,7 @@ extension Workspace {
         action("Task List", "checklist", "l", flags: [.command, .shift]) { $0.prefix("- [ ] ") }
         action("Insert Table", "tablecells", "t", flags: [.command, .option]) { $0.insertTable() }
         action("Insert Callout…", "text.quote") { $0.insertCallout() }
-        action("Insert Mermaid Diagram…", "flowchart") { $0.insertDiagram() }
+        action("Insert Mermaid Diagram", "flowchart") { $0.insertDiagram() }
         format.separator()
         format.command("Insert Link…", "link", key: "k", when: markdown) { $0.insertLink() }
         format.command("Embed File…", "paperclip", key: "k", flags: [.command, .shift], when: markdown) {

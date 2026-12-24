@@ -10,6 +10,7 @@ import simd
         try testSearch()
         testImageFit()
         testCube()
+        testInlineDiagrams()
         testCaret()
         testHeadingTransitions()
         testWorkspace()
@@ -171,6 +172,33 @@ import simd
             }
         }
         checkFocus()
+    }
+
+    private static func testInlineDiagrams() {
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 680, height: 540))
+        editor.makeBlock = { block, _ in block.kind == "mermaid" ? DiagramWidget(block: block) : nil }
+        let source = "Flow\n\n~~~~Mermaid title\nflowchart LR\n    A-->B\n~~~~\n\nAfter"
+        editor.load(source, path: "Flow.mdx", live: true)
+        let start = source.ns.range(of: "~~~~").location
+        let diagram = editor.blockView(at: start) as! DiagramWidget
+        precondition(diagram.hitTest(NSPoint(x: diagram.frame.midX, y: diagram.frame.midY)) === diagram)
+        precondition(diagram.accessibilityPerformPress())
+        precondition(
+            editor.text.string == source && editor.sourceSelection.location == source.ns.range(of: "flowchart").location
+        )
+        editor.focus(source.ns.range(of: "A-->B"))
+        editor.text.insertText("First-->Last", replacementRange: editor.text.selectedRange())
+        editor.focus(NSRange(location: editor.source.units, length: 0))
+        precondition(editor.blockView(at: start) is DiagramWidget && !editor.text.string.contains("flowchart"))
+        precondition(editor.source == source.replacingOccurrences(of: "A-->B", with: "First-->Last"))
+        editor.undo.undo()
+        precondition(editor.source == source)
+        editor.load("", path: "New.md", live: true)
+        editor.insertDiagram()
+        precondition(editor.source.slice(editor.sourceSelection).hasPrefix("flowchart LR"))
+        precondition(editor.text.string == editor.source)
+        editor.undo.undo()
+        precondition(editor.source.isEmpty)
     }
 
     private static func testCube() {

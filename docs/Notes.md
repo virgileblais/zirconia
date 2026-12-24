@@ -99,7 +99,7 @@ Each write rechecks the on-disk bytes. This also applies to Undo. Conflicting fi
 
 ## Mermaid diagrams
 
-Click the **Mermaid Diagram** button on the formatting bar or choose **Format → Insert Mermaid Diagram…** in Markdown or MDX. You can also write a fenced `mermaid` block.
+Click the **Mermaid Diagram** button on the formatting bar or choose **Format → Insert Mermaid Diagram** in Markdown or MDX. You can also write a fenced `mermaid` block.
 
 ```mermaid
 flowchart LR
@@ -107,9 +107,7 @@ flowchart LR
     B --> C[Publish]
 ```
 
-Open **Edit** on the diagram to change its source with a live preview. Syntax errors appear in the sheet. **⌘Return** applies the edit in one undo step. **Cancel** leaves the source unchanged. If another tab or a sync provider changed the note during editing, **Copy Draft** keeps the diagram source available to paste into the latest version. The local renderer limits source to 100 KB and 1,500 edges. Use Raw for larger blocks.
-
-![Mermaid source beside the rendered sequence diagram](DiagramEditor.png)
+Click a rendered diagram to edit the entire fence in the note. Move the caret outside the block to render it again. A syntax error appears in place of the diagram and you can click it to correct the source. The toolbar wraps selected text or inserts a selected example. The local renderer limits source to 100 KB and 1,500 edges.
 
 ## Links that travel with your files
 

@@ -135,12 +135,19 @@ extension Verification {
                 P->>D: Green (530 nm)
                 P->>D: Blue (470 nm)
             """
-        guard let diagram = DiagramEditor.show(in: app.window, source: source, commit: { _ in false }),
-            let panel = diagram.window
-        else { throw AppError("The diagram editor did not appear.") }
-        try await captureWindow("window-diagram", sheet: panel)
-        check(diagram.preview.rendered, "Show the rendered diagram in its sheet")
-        diagram.cancel.performClick(nil)
+        let note = "# Spectrum\n\n" + DiagramFence.wrap(source) + "\n\nReview the spectrum.\n"
+        try note.write(to: app.fixture.appendingPathComponent("Spectrum.md"), atomically: true, encoding: .utf8)
+        app.open("Spectrum.md")
+        try await Task.sleep(for: .milliseconds(750))
+        app.setLive(true)
+        try await captureWindow("window-diagram")
+        guard let block = app.editor.model.blocks.first(where: { $0.kind == "mermaid" }),
+            let diagram = app.editor.blockView(at: block.start) as? DiagramWidget
+        else { throw AppError("The inline diagram did not appear.") }
+        check(diagram.preview.rendered, "Show the rendered diagram in the note")
+        diagram.onSource?()
+        try await captureWindow("window-diagram-source")
+        check(app.editor.text.string.contains(source) && app.window.attachedSheet == nil, "Edit the diagram inline")
     }
 
     @MainActor private func captureWindow(_ name: String, sheet: NSWindow? = nil)
