@@ -24,7 +24,7 @@ extension Verification {
         render("classDiagram\n   Vehicle <|-- Bicycle\n   Vehicle : +move()", dark: false, name: "classes")
         renderer.request(UUID(), source: "invalid diagram input", dark: false) { result in
             if case .failure(let error) = result {
-                self.check(!error.localizedDescription.isEmpty, "Return syntax errors to the diagram editor")
+                self.check(!error.localizedDescription.isEmpty, "Show syntax errors in the inline diagram")
             } else {
                 self.check(false, "Reject malformed Mermaid")
             }
