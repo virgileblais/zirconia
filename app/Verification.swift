@@ -182,7 +182,8 @@ final class Verification {
         checkHeader(in: app)
         let scroll = editor.scroll
         check(
-            scroll.contentInsets.top > 0 && abs(scroll.contentView.bounds.minY + scroll.contentInsets.top) < 1,
+            scroll.contentInsets.top == 0 && abs(scroll.contentView.bounds.minY) < 1
+                && scroll.convert(scroll.bounds, to: nil).maxY <= app.window.contentLayoutRect.maxY + 1,
             "Open the first line below the native toolbar")
         let clip = scroll.contentView
         let top = clip.bounds.origin
@@ -208,6 +209,13 @@ final class Verification {
         check(header.location.isHidden && header.breadcrumbs.pathItems.isEmpty, "Leave the root title area clear")
         header.showParents(of: app.current)
         let actions = app.fileMenu(Entry(path: app.current))
+        let confirmation = Workspace.trashConfirmation(for: Entry(path: app.current))
+        check(
+            actions.item(withTitle: "Move to Trash…") != nil && confirmation.buttons.count == 2
+                && confirmation.buttons[0].hasDestructiveAction && confirmation.buttons[0].keyEquivalent.isEmpty
+                && confirmation.buttons[1].title == "Cancel"
+                && confirmation.window.defaultButtonCell === confirmation.buttons[1].cell,
+            "Require explicit confirmation before moving a file to the Trash")
         check(
             app.window.titleVisibility == .hidden && app.window.representedURL == nil
                 && actions.item(withTitle: "Rename") != nil
@@ -560,7 +568,14 @@ final class Verification {
         swipe.horizontal = -1
         app.window.sendEvent(swipe)
         check(app.current == image, "A right swipe goes forward")
+        app.updateHistoryPaths { $0 == image ? nil : $0 }
+        check(app.current.isEmpty && app.view.back.isEnabled, "Retain Back after removing the active document")
         clickMouseButton(3)
+        check(app.current == model && !app.view.forward.isEnabled, "Mouse Back skips a removed preview")
+        app.open(image)
+        app.updateHistoryPaths { $0 == image ? nil : $0 }
+        app.view.back.run?()
+        check(app.current == model && !app.view.forward.isEnabled, "Toolbar Back skips a removed preview")
     }
     private func testSearch() {
         app.view.openFind()
@@ -596,7 +611,15 @@ final class Verification {
         after(0.45) {
             self.check(self.app.nav.resultCount == 3, "Filter the sidebar by a front matter tag")
             self.snapshot("tag-search", of: self.app.nav)
-            self.app.searchVault("property:status=In progress")
+            guard let input = self.app.nav.search.currentEditor() as? NSTextView else {
+                self.check(false, "Keep focus in Search after the first query")
+                self.testSearchOperators()
+                return
+            }
+            input.insertText("missing-query", replacementRange: NSRange(location: 0, length: input.string.units))
+            self.check(self.app.nav.resultCount == 0, "Clear old matches as the next search starts")
+            input.insertText("", replacementRange: NSRange(location: 0, length: input.string.units))
+            input.insertText("property:status=In progress", replacementRange: .init(location: 0, length: 0))
             self.after(0.45) {
                 self.check(
                     self.app.nav.resultCount == 1 && self.app.nav.searchTerm == "In progress",
@@ -1194,12 +1217,20 @@ final class Verification {
         workspace.window.contentView?.layoutSubtreeIfNeeded()
         let sidebar = workspace.nav
         let sidebarRect = sidebar.convert(sidebar.bounds, to: nil)
+        let page = view.page.convert(view.page.bounds, to: nil)
         check(
-            workspace.window.contentViewController === view.split && view.split?.files.behavior == .sidebar
-                && view.split?.document.automaticallyAdjustsSafeAreaInsets == true
-                && view.split?.background.contentView === view && sidebar.search.window === workspace.window
-                && sidebarRect.maxX <= view.convert(view.bounds, to: nil).minX + 1,
-            "Let AppKit extend document edges under the system sidebar while keeping the editor clear")
+            view.page.clipsToBounds && workspace.editor.scroll.contentView.clipsToBounds
+                && !workspace.editor.scroll.automaticallyAdjustsContentInsets
+                && max(page.maxY, sidebarRect.maxY) <= workspace.window.contentLayoutRect.maxY + 1,
+            "Keep editor and sidebar carets inside the content area with or without tabs")
+        check(
+            workspace.window.contentViewController === view.split && view.split?.files.behavior != .sidebar
+                && sidebar.superview === view.split?.sidebarGlass.content
+                && view.split?.sidebarGlass.style == .regular && view.split?.sidebarGlass.tintColor == nil
+                && view.split?.sidebarGlass.cornerRadius == 22 && sidebar.search.window === workspace.window
+                && sidebarRect.minX >= WorkspaceSplit.gutter - 1 && sidebarRect.minY >= WorkspaceSplit.gutter - 1
+                && sidebarRect.maxX + WorkspaceSplit.gutter <= view.convert(view.bounds, to: nil).minX + 1,
+            "Inset one untinted native glass sidebar clear of the editor and window edges")
         let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
         check(
             buttons.allSatisfy { type in
@@ -1209,7 +1240,9 @@ final class Verification {
         let formatting = view.toolbar.convert(view.toolbar.bounds, to: nil)
         let mode = view.mode.convert(view.mode.bounds, to: nil)
         check(
-            workspace.window.toolbar === view.header.bar && view.header.formatting.isVisible
+            workspace.window.toolbar === view.header.bar && workspace.window.titlebarAppearsTransparent
+                && view.header.formatting.isVisible && formatting.height == FormattingLayout.height
+                && formatting.maxY <= workspace.window.frame.height - 7
                 && !view.header.formatting.isBordered && view.header.modeItem.isVisible && view.mode.isEnabled
                 && view.header.sidebar.isVisible && view.header.brand.isVisible
                 && view.back.isVisible && view.forward.isVisible && abs(formatting.midY - mode.midY) <= 2

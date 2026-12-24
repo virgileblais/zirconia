@@ -25,6 +25,20 @@ extension NSMenu {
     }
 }
 
+private final class FavoritesMenu: NSMenu, NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        removeAllItems()
+        guard let workspace = NSApp.keyWindow?.delegate as? Workspace, !workspace.nav.favorites.isEmpty else {
+            addItem(withTitle: "No Favorites", action: nil, keyEquivalent: "").isEnabled = false
+            return
+        }
+        for path in workspace.nav.favorites {
+            command(Entry(path: path).title) { $0.open(path) }
+            items.last?.toolTip = path
+        }
+    }
+}
+
 extension Workspace {
     static func installMenu() {
         let root = NSMenu()
@@ -49,6 +63,7 @@ extension Workspace {
         let hasFile = { (w: Workspace) in w.file != nil }
         let markdown = { (w: Workspace) in w.file != nil && w.editor.markdown }
         let hasSelection = { (w: Workspace) in !w.current.isEmpty }
+        let canTrash = { (w: Workspace) in w.trashSelection != nil }
         let file = root.branch("File")
         file.command("New Tab", "plus", key: "t", when: hasVault) { $0.window.newWindowForTab(nil) }
         file.command("New Note", "square.and.pencil", key: "n", when: hasVault) { $0.create() }
@@ -63,9 +78,21 @@ extension Workspace {
         file.command("Open Folder…", "folder", key: "o") { $0.chooseFolder() }
         file.command("Open File…", "doc", key: "o", flags: [.command, .shift]) { $0.chooseFile() }
         file.command("Quick Open…", "magnifyingglass", key: "p", when: hasVault) { $0.quickOpen() }
+        let favorites = FavoritesMenu(title: "Favorites")
+        favorites.delegate = favorites
+        let favoriteItem = file.addItem(withTitle: "Favorites", action: nil, keyEquivalent: "")
+        favoriteItem.image = symbol("star")
+        favoriteItem.submenu = favorites
+        file.command("Show Folder in Finder", "folder", when: hasVault) {
+            if let url = $0.vault?.root { NSWorkspace.shared.open(url) }
+        }
+        file.command("Refresh Index", "arrow.clockwise", when: hasVault) { $0.session?.events([], full: true) }
         file.separator()
         file.command("Rename", "pencil", key: "r", when: hasSelection) { $0.beginRename(Entry(path: $0.current)) }
         file.command("Toggle Favorite", "star", key: "d", when: hasSelection) { $0.favorite($0.current) }
+        file.command("Move to Trash…", "trash", when: canTrash) {
+            if let item = $0.trashSelection { $0.trash(item) }
+        }
         file.separator()
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
@@ -153,6 +180,12 @@ extension Workspace {
         display.command("Toggle Formatting Bar", "textformat", key: "t", flags: [.command, .shift]) {
             $0.view.formatVisible.toggle()
             $0.prefs.set(!$0.view.formatVisible, forKey: "hideToolbar")
+        }
+        display.command("Customize Toolbar…", "slider.horizontal.3", when: markdown) {
+            $0.view.formatVisible = true
+            $0.prefs.set(false, forKey: "hideToolbar")
+            $0.window.contentView?.layoutSubtreeIfNeeded()
+            $0.view.toolbar.customize()
         }
         display.separator()
         let left = String(UnicodeScalar(NSLeftArrowFunctionKey)!)

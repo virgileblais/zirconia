@@ -8,6 +8,8 @@ Press **⌘N** and type a title into the first heading. A title of **Foo Bar** n
 
 Select text and try the highlighter. You can write ==blue:blue== or ==green:green== highlights, *italics*, **bold**, ~~strikeout~~, H~2~O and x^2^. Right-click the highlighter to change a color. Use Raw to edit front matter.
 
+Choose **View → Customize Toolbar…** and drag a button, divider or spacer onto the formatting bar. The Mermaid button opens the diagram editor.
+
 ## Navigation
 
 - **⌘P** finds a file by name.

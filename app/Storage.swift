@@ -21,6 +21,24 @@ func isLocalFile(_ url: URL) -> Bool {
         && (info.st_flags & UInt32(SF_DATALESS)) == 0
 }
 
+// A sheet can stay open while a sync provider moves or replaces its target.
+// Identify the entry without opening the file or hydrating its contents.
+struct TrashTarget: Equatable {
+    let url: URL
+    private let device: dev_t
+    private let inode: ino_t
+
+    init?(_ item: Entry, in vault: Vault) {
+        url = vault.url(item.path)
+        var info = stat()
+        guard !item.path.isEmpty, vault.relative(url) == item.path,
+            lstat(url.path, &info) == 0, info.st_mode & S_IFMT == (item.directory ? S_IFDIR : S_IFREG)
+        else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+    }
+}
+
 struct FileText {
     let content: String
     let encoding: String.Encoding

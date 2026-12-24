@@ -60,7 +60,7 @@ extension Verification {
         app.view.sidebarWidth = 310
         try await captureWindow("window-min")
         check(
-            abs(app.nav.bounds.width - 310) <= 1 && app.view.bounds.width >= 469,
+            abs(app.nav.bounds.width + 2 * WorkspaceSplit.gutter - 310) <= 1 && app.view.bounds.width >= 469,
             "Respect the sidebar divider and minimum document width")
         app.view.sidebarWidth = 248
     }

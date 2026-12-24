@@ -67,7 +67,11 @@ test-headless:
 	cargo test --locked
 	$(MAKE) core-test CONFIG=debug
 
-test: test-headless
+.PHONY: test-views
+test-views:
+	$(MAKE) view-test CONFIG=debug
+
+test: test-headless test-views
 	$(MAKE) verify CONFIG=debug
 
 # Closing the app early can return a successful process status. Only a
@@ -90,8 +94,16 @@ bench:
 .PHONY: core-test
 core-test: $(LIB)
 	mkdir -p $(OUTPUT)
-	swiftc $(SWIFT_FLAGS) app/Core.swift app/Storage.swift app/Projection.swift app/TextSearch.swift app/FolderEdits.swift app/FormattingLayout.swift app/TableNavigation.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
+	swiftc $(SWIFT_FLAGS) app/Core.swift app/Storage.swift app/Projection.swift app/TextSearch.swift app/FolderEdits.swift app/FormattingLayout.swift app/FileSearch.swift app/NavigationHistory.swift app/TableNavigation.swift app/Theme.swift app/Styles.swift app/TaskCheckbox.swift tests/TextKitChecks.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
 	$(OUTPUT)/CoreChecks
+
+# Instantiate real AppKit controls in memory. Do not link the entry point
+# that starts the application or gives it input focus.
+.PHONY: view-test
+view-test: $(LIB)
+	mkdir -p $(OUTPUT)
+	swiftc $(SWIFT_FLAGS) $(filter-out app/main.swift,$(SWIFT)) tests/ViewChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/ViewChecks
+	$(OUTPUT)/ViewChecks
 
 .PHONY: stress
 stress: all

@@ -93,11 +93,9 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
     private let scroll = NSScrollView()
     private let table = NSTableView()
     private let empty = label("", 13, .regular, .secondaryLabelColor)
-    private var pending: DispatchWorkItem?
-    private var generation = 0
-    private var returnWhenReady = false
+    let request = FileSearch()
     var onEmptyReturn: (() -> Void)?
-    var matches = [Entry]()
+    var matches: [Entry] { request.matches }
     var activated: ((Entry) -> Void)?
     var icon: ((String) -> FileIcon?)?
 
@@ -130,6 +128,9 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
         empty.maximumNumberOfLines = 3
         empty.lineBreakMode = .byWordWrapping
         addSubview(empty)
+        empty.isHidden = true
+        request.onChange = { [weak self] in self?.reload() }
+        request.onReturn = { [weak self] in self?.activateSelection() }
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
@@ -137,41 +138,21 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
         empty.place(5, 26, bounds.width - 10, 54)
         table.sizeLastColumnToFit()
     }
-    func discard() {
-        pending?.cancel()
-        pending = nil
-        returnWhenReady = false
-        generation += 1
-    }
-    func search(_ query: String, vault: Vault, names: Bool) {
-        discard()
-        let id = generation
-        let job = DispatchWorkItem { [weak self] in
-            let results = Result { try vault.search(query, names: names, limit: 150) }
-            DispatchQueue.main.async {
-                guard let self, self.generation == id else { return }
-                self.pending = nil
-                switch results {
-                case .success(let list):
-                    self.matches = list
-                    self.empty.stringValue = list.isEmpty ? "No matches" : ""
-                case .failure(let error):
-                    self.matches = []
-                    self.empty.stringValue = error.localizedDescription
-                }
-                self.table.reloadData()
-                if !self.matches.isEmpty {
-                    self.table.selectRowIndexes([0], byExtendingSelection: false)
-                    self.table.scrollRowToVisible(0)
-                }
-                if self.returnWhenReady {
-                    self.returnWhenReady = false
-                    self.openSelected()
-                }
-            }
+    private func reload() {
+        empty.stringValue = request.message
+        empty.isHidden = request.message.isEmpty
+        let selection = table.selectedRow
+        table.deselectAll(nil)
+        table.reloadData()
+        if matches.isEmpty {
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        } else {
+            let row = matches.indices.contains(selection) ? selection : 0
+            table.selectRowIndexes([row], byExtendingSelection: false)
+            if selection == -1 { table.scrollRowToVisible(0) }
         }
-        pending = job
-        vault.searching.asyncAfter(deadline: .now() + 0.055, execute: job)
+        needsLayout = true
     }
     func select(_ offset: Int) {
         guard !matches.isEmpty else { return }
@@ -179,12 +160,8 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
         table.selectRowIndexes(IndexSet(integer: next), byExtendingSelection: false)
         table.scrollRowToVisible(next)
     }
-    @objc func openSelected() {
-        // Return during the debounce interval must use the latest query.
-        if pending != nil {
-            returnWhenReady = true
-            return
-        }
+    @objc func openSelected() { request.accept() }
+    private func activateSelection() {
         let i = table.selectedRow
         if matches.indices.contains(i) { activated?(matches[i]) } else if matches.isEmpty { onEmptyReturn?() }
     }
@@ -240,6 +217,8 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
         field.controlSize = .large
         field.font = .systemFont(ofSize: 16)
         field.delegate = self
+        field.sendsSearchStringImmediately = true
+        field.sendsWholeSearchString = false
         divider.place(16, 61, 538, 1)
         results.place(11, 69, 548, 322)
         tip.place(23, 396, 525, 18)
@@ -259,7 +238,7 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
         panel.acceptTarget =
             allowTarget
             ? { [weak self] in
-                if let self { self.finish(self.field.stringValue.trimmed) }
+                if let self { self.finish(self.field.liveValue.trimmed) }
             } : nil
         self.names = names
         field.placeholderString = prompt
@@ -268,7 +247,7 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
             allowTarget
             ? "↑ ↓   Navigate       ↩   Select file       ⌘↩   Use typed target       esc   Cancel"
             : "↑ ↓   Navigate        ↩   Select        esc   Cancel"
-        results.search("", vault: vault, names: names)
+        results.request.search("", vault: vault, names: names)
         let anchor = NSPoint(
             x: window.frame.midX - panel.frame.width / 2, y: window.frame.midY - panel.frame.height / 2 + 60)
         panel.setFrameOrigin(anchor)
@@ -281,14 +260,18 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     private func finish(_ path: String?) {
         let action = picked
         picked = nil
-        results.discard()
+        results.request.discard()
         vault = nil
         panel.sheetParent?.endSheet(panel)
         panel.orderOut(nil)
         if let path, !path.isEmpty { action?(path) }
     }
+    func controlTextDidBeginEditing(_ obj: Notification) { preparePatternInput(field) }
     func controlTextDidChange(_ obj: Notification) {
-        if let vault { results.search(field.stringValue, vault: vault, names: names) }
+        if let vault { results.request.search(field.liveValue, vault: vault, names: names) }
+    }
+    func searchFieldDidEndSearching(_ sender: NSSearchField) {
+        if let vault, sender.liveValue.isEmpty { results.request.search("", vault: vault, names: names) }
     }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
         switch command {
@@ -296,9 +279,10 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
         case #selector(NSResponder.moveUp(_:)): results.select(-1)
         case #selector(NSResponder.cancelOperation(_:)): finish(nil)
         case #selector(NSResponder.insertNewline(_:)):
-            if allowTarget && (NSEvent.modifierFlags.contains(.command) || field.stringValue.contains("://")) {
-                finish(field.stringValue.trimmed)
+            if allowTarget && (NSEvent.modifierFlags.contains(.command) || textView.string.contains("://")) {
+                finish(textView.string.trimmed)
             } else {
+                if let vault { results.request.search(textView.string, vault: vault, names: names) }
                 results.openSelected()
             }
         default: return false

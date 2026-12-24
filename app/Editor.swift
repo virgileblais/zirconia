@@ -201,9 +201,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     private var embeds = [InlineContent]()
     private var lastBlockSource = [Int: String]()
     private var selectionTick = 0
-    private var viewportHeight: CGFloat {
-        max(1, scroll.contentSize.height - scroll.contentInsets.top - scroll.contentInsets.bottom)
-    }
+    private var viewportHeight: CGFloat { max(1, scroll.contentSize.height) }
     private var parseQueue = DispatchQueue(label: "Zirconia.parse", qos: .userInitiated)
     private var observer: NSObjectProtocol?
     private var visibleStyled: NSRange?
@@ -257,6 +255,11 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.borderType = .noBorder
+        // The page is constrained below the title, tabs and Find accessory.
+        // An inset alone leaves TextKit free to draw behind the tab strip.
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets()
+        scroll.contentView.clipsToBounds = true
         scroll.documentView = text
         scroll.pin(to: self)
         scroll.contentView.postsBoundsChangedNotifications = true
@@ -302,8 +305,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         setInsets()
         updating = false
         redraw(selection: NSRange(location: 0, length: 0), keepScroll: false)
-        // AppKit includes the toolbar in the clip view's scrollable inset.
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentInsets.top))
+        scroll.contentView.scroll(to: .zero)
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
@@ -507,7 +509,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         timing.mark("Place AppKit blocks")
         if keepScroll {
-            // The clip view accounts for the toolbar and the Find accessory.
+            // Constrain the old position to the newly laid out page.
             let clip = scroll.contentView
             let target = NSRect(origin: oldOrigin, size: clip.bounds.size)
             clip.scroll(to: clip.constrainBoundsRect(target).origin)
@@ -596,9 +598,25 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         guard live, let line = editingLine, !text.hasMarkedText() else { return }
         updating = true
         defer { updating = false }
-        let visible = projection.visibleRange(line).clamped(to: storage.length)
-        var next = style.typing
+        var visible = projection.visibleRange(line).clamped(to: storage.length)
+        let body = style.typing
+        var next = body
         storage.beginEditing()
+        // A newline typed at the end of a heading can inherit its font.
+        // Normalize just the line breaks bordering this edit, including the
+        // one left behind when a paragraph is erased.
+        let string = storage.mutableString
+        if visible.location > 0, inserted.includes(visible.location - 1),
+            string.character(at: visible.location - 1) == 10
+        {
+            storage.setAttributes(body, range: NSRange(location: visible.location - 1, length: 1))
+        }
+        if visible.length > 0 && string.character(at: visible.end - 1) == 10 {
+            visible.length -= 1
+            if visible.length == 0 || inserted.includes(visible.end) {
+                storage.setAttributes(body, range: NSRange(location: visible.end, length: 1))
+            }
+        }
         let inherited = continuedHeading?.line == line.location ? continuedHeading?.level : nil
         if let level = EditorStyle.headingLevel(in: source, line: line) ?? inherited,
             !model.spans.contains(where: { $0.kind == "codeblock" && $0.range.includes(line.location) })
@@ -611,11 +629,6 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         } else if visible.length > 0 && storage.attribute(.kern, at: visible.location, effectiveRange: nil) != nil {
             storage.removeAttribute(.kern, range: visible)
             storage.addAttributes(next, range: visible)
-        }
-        let string = storage.mutableString
-        for i in inserted.location..<min(inserted.end + 1, storage.length)
-        where string.character(at: i) == 10 && (i == 0 || string.character(at: i - 1) == 10) {
-            storage.addAttribute(.font, value: EditorStyle.separator, range: NSRange(location: i, length: 1))
         }
         storage.endEditing()
         text.typingAttributes = next
@@ -838,6 +851,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         if canPatch && before == editingLine {
             updating = true
             text.setSelectedRange(projection.visibleRange(r).clamped(to: storage.length))
+            setTypingStyle(at: r.location)
             updating = false
         } else if !canPatch || !repaintLines([before, editingLine].compactMap { $0 }, selection: r) {
             redraw(selection: r)

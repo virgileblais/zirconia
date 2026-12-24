@@ -19,26 +19,6 @@ extension Workspace {
         if panel.runModal() == .OK, let url = panel.url { openURL(url) }
     }
 
-    func foldersMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.entry("Open Folder…", "folder", key: "o") { [weak self] in self?.chooseFolder() }
-        menu.entry("Open File…", "doc") { [weak self] in self?.chooseFile() }
-        if !nav.favorites.isEmpty {
-            menu.separator()
-            let branch = menu.branch("Favorites", "star")
-            for file in nav.favorites {
-                branch.entry(Entry(path: file).title) { [weak self] in self?.open(file) }
-            }
-        }
-        menu.separator()
-        menu.entry("Find and Replace in Folder…", "arrow.triangle.2.circlepath") { [weak self] in self?.findInFolder() }
-        menu.entry("Show Folder in Finder", "folder") { [weak self] in
-            if let url = self?.vault?.root { NSWorkspace.shared.open(url) }
-        }
-        menu.entry("Refresh Index", "arrow.clockwise") { [weak self] in self?.session?.events([], full: true) }
-        return menu
-    }
-
     @discardableResult func fileMenu(_ item: Entry?, into menu: NSMenu = NSMenu()) -> NSMenu {
         let parent = item?.directory == true ? item!.path : item?.path.parentPath ?? ""
         menu.entry("New Note", "square.and.pencil") { [weak self] in self?.create(in: parent) }
@@ -258,20 +238,48 @@ extension Workspace {
             return false
         }
     }
-    private func trash(_ item: Entry) {
-        guard let vault else { return }
-        guard
-            alert(
-                "Move “\(item.name)” to the Trash?",
-                item.directory ? "All files in this folder will also move to the Trash." : "",
-                buttons: ["Move to Trash", "Cancel"]) == 0,
-            saveAffectedEditors(item)
-        else { return }
-        do {
-            try FileManager.default.trashItem(at: vault.url(item.path), resultingItemURL: nil)
-            updatePaths { item.contains($0) ? nil : $0 }
-            session?.events([item.path])
-        } catch { show(error) }
+    var trashSelection: Entry? {
+        nav.focusedEntry ?? (current.isEmpty ? nil : Entry(path: current))
+    }
+
+    static func trashConfirmation(for item: Entry) -> NSAlert {
+        let sheet = NSAlert()
+        sheet.alertStyle = .warning
+        sheet.messageText = "Move “\(item.name)” to the Trash?"
+        sheet.informativeText =
+            item.directory
+            ? "This will move the folder and everything inside it to the Trash."
+            : "This will move the file to the Trash and close it in all Zirconia tabs."
+        let move = sheet.addButton(withTitle: "Move to Trash")
+        move.hasDestructiveAction = true
+        move.keyEquivalent = ""
+        let cancel = sheet.addButton(withTitle: "Cancel")
+        sheet.window.defaultButtonCell = cancel.cell as? NSButtonCell
+        return sheet
+    }
+
+    func trash(_ item: Entry) {
+        guard let vault, window.attachedSheet == nil, !item.path.isEmpty else { return }
+        // Finish our own atomic writes before capturing the file identity.
+        // A pending autosave can legitimately replace the inode.
+        guard saveAffectedEditors(item) else { return }
+        guard let target = TrashTarget(item, in: vault) else {
+            view.notice("This item has moved or is no longer available.")
+            return
+        }
+        Self.trashConfirmation(for: item).beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self, self.vault === vault else { return }
+            guard self.saveAffectedEditors(item) else { return }
+            guard TrashTarget(item, in: vault) == target else {
+                self.view.notice("The item changed while the dialog was open. Nothing was deleted.")
+                return
+            }
+            do {
+                try FileManager.default.trashItem(at: target.url, resultingItemURL: nil)
+                self.updatePaths { item.contains($0) ? nil : $0 }
+                self.session?.events([item.path])
+            } catch { self.show(error) }
+        }
     }
 
     func quickOpen() {

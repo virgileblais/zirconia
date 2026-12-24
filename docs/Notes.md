@@ -10,9 +10,11 @@ Adding or changing the first top-level H1 in a Markdown or MDX file updates the 
 
 Drag a file or directory onto a folder to move it. Drop it on the background of the tree to return it to the root. Icons, favorites and navigation history follow the move. Links inside other files keep their original text. Right-click the item and choose **Change Icon…** to pick a symbol, emoji or color. Use **Choose Image…** for an SVG, PNG, or another image supported by macOS. Zirconia keeps a small copy in this Mac’s preferences. Moving the original image leaves your icon intact. **Reset** restores the default. The sort button beside **Files** orders each directory by name, file type, date created or date modified. Choose the direction from the same menu.
 
-Click a folder in the top-left breadcrumb trail to reveal it in the sidebar. The trail contains only parent folders inside the open folder, so it stays empty for files at the root. To pin a file, right-click it and choose **Add to Favorites** or press **⌘D** while reading it.
+Click a folder in the top-left breadcrumb trail to reveal it in the sidebar. The trail contains only parent folders inside the open folder, so it stays empty for files at the root. To pin a file, right-click it and choose **Add to Favorites** or press **⌘D** while reading it. **File → Favorites** lists all your pinned files.
 
 Command-click or middle-click a file in the tree to open it in a new tab. **⌘T** creates a blank tab in the same folder. Use **Window → Move Tab to New Window** to split a tab out. **⌥⌘N** duplicates the current view in a second window. Each tab keeps its own selection, navigation and undo history. Use **⌘O** to change folders in the active tab.
+
+Right-click a file or folder and choose **Move to Trash…** or press Delete on a selected file-tree row. The sheet names the item and defaults to **Cancel**. When the active file is removed, its tab stays open. Use **Back**, **⌘[**, or the mouse’s Back button to return to the previous available document.
 
 When two tabs show the same note, changes automatically appear in a clean tab. If there are competing changes, choose **Keep Editing**, **Reload from Disk** or **Replace on Disk**. Keep Editing preserves the version in your editor while you review it. Copy any material you want to keep before choosing which version to use.
 
@@ -20,9 +22,11 @@ When two tabs show the same note, changes automatically appear in a clean tab. I
 
 **Live** shows formatted Markdown and reveals the source on the active line. **Raw** shows all the source, including YAML front matter. SVG, text OBJ, text STL and RTF files use the same switch between the rendered view and source. Binary files stay in Live. MDX components remain text. Documents above 1 MiB use Raw with visible-range coloring.
 
-The **Text** menu switches between a paragraph and six heading levels. Block Quote has its own button. The list menu offers bullet, numbered and checkbox lists. The toolbar also includes superscript and subscript.
+The **Text** menu switches between a paragraph and six heading levels. Block Quote has its own button. The list menu offers bullet, numbered and checkbox lists. The toolbar also includes superscript, subscript and Mermaid. In Live, click a checkbox to toggle its Markdown marker.
 
-Drag a button along the formatting bar to reposition it. Drag it off the bar to remove it. Under **… → Customize Toolbar**, check a tool to add it or choose **Restore Defaults**. The layout applies across windows on this Mac. When space is tight, the **…** menu holds commands that no longer fit.
+Open **View → Customize Toolbar…** or **… → Customize Toolbar…** in a Markdown or MDX note. Drag a labeled button from the panel onto the formatting bar. The insertion line shows where it will go. Add **Divider** for a vertical line or **Spacer** for a gap. You can use either more than once. **Horizontal Rule** inserts `---` in the note.
+
+Drag a button, divider or spacer along the bar to reposition it, or drag it off the bar to remove it. In a narrow window, move the drag to either end to scroll the strip. Choose **Restore Defaults** to reset the layout or **Done** to close the panel. Changes apply immediately across windows on this Mac. The **…** menu holds commands that no longer fit.
 
 - Copy or cut a complete formatted span in Live to include its delimiters. Selecting just part of a word copies that part. Select the `###` on an active line to copy the literal markers. Raw always copies the selected source.
 - Select text, then type `**`, `_`, `~~`, `==`, `^`, `~` or a backtick to wrap it. Write `H~2~O` for a subscript and `x^2^` for a superscript.
@@ -71,7 +75,7 @@ Drag a button along the formatting bar to reposition it. Drag it off the bar to 
 | `property:status` | Notes with a top-level YAML status key |
 | `property:status=In progress` | Notes with that exact value |
 
-The date format is `MM-DD-YYYY`. Both boundaries exclude the named day. The index reads the first 4 MiB of eligible text files. Search results appear during indexing, up to 150 at a time. Use **Refresh Index** under **Folder options** if a provider delays file change notifications.
+The date format is `MM-DD-YYYY`. Both boundaries exclude the named day. The index reads the first 4 MiB of eligible text files. Search results appear during indexing, up to 150 at a time. Use **File → Refresh Index** if a provider delays file change notifications.
 
 ## Find and replace
 
@@ -95,7 +99,7 @@ Each write rechecks the on-disk bytes. This also applies to Undo. Conflicting fi
 
 ## Mermaid diagrams
 
-Use **Format → Insert Mermaid Diagram** or the paperclip menu in Markdown and MDX. You can also write a fenced `mermaid` block.
+Click the **Mermaid Diagram** button on the formatting bar or choose **Format → Insert Mermaid Diagram…** in Markdown or MDX. You can also write a fenced `mermaid` block.
 
 ```mermaid
 flowchart LR

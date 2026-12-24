@@ -21,6 +21,24 @@ import Foundation
         let saved = wide.placing(.divider, at: first)
         precondition(FormattingTool.restore(saved.map(\.rawValue) + ["removed", "divider"]) == saved)
         precondition(FormattingTool.restore([]) == [] && FormattingTool.restore(nil) == standard)
+        let legacy = standard.filter { !$0.isLayoutItem && $0 != .mermaid }.map(\.rawValue)
+        precondition(FormattingTool.restore(legacy, legacy: true) == standard)
+        precondition(FormattingTool.restore([], legacy: true).isEmpty)
+        let spaced: [FormattingTool] = [.bold, .spacer, .spacer, .italic, .separator, .width, .separator, .text]
+        precondition(FormattingTool.restore(spaced.map(\.rawValue)) == spaced)
+        let repeated = FormattingLayout(tools: spaced)
+        precondition(
+            repeated.placing(.spacer, moving: 2, at: .remove) == [
+                .bold, .spacer, .italic, .separator, .width, .separator, .text,
+            ])
+        precondition(
+            repeated.placing(.separator, moving: 6, at: .insert(0)) == [
+                .separator, .bold, .spacer, .spacer, .italic, .separator, .width, .text,
+            ])
+        precondition(repeated.placing(.separator, at: .insert(2)).filter { $0 == .separator }.count == 3)
+        precondition(repeated.placing(.bold, at: .insert(6)).filter { $0 == .bold }.count == 1)
+        precondition(repeated.placing(.spacer, at: .remove) == spaced)
+        precondition(repeated.placing(.italic, moving: 2, at: .remove) == spaced)
         let hidden = FormattingLayout(tools: [], available: 65)
         precondition(hidden.slots.isEmpty && hidden.width <= 65)
         let compact = FormattingLayout(tools: standard, available: 176)
@@ -31,23 +49,97 @@ import Foundation
         precondition(!removed.slots.contains { $0.tool == .width } && !removed.overflow.contains(.width))
         for available in 48...1000 {
             let layout = FormattingLayout(tools: standard, available: CGFloat(available))
-            let all = layout.slots.map(\.tool) + layout.overflow
+            let all = layout.slots.map(\.tool).filter { !$0.isLayoutItem } + layout.overflow
             let visible = layout.slots.map(\.tool)
             if available >= 103 { precondition(visible.contains(.width) && visible.contains(.highlight)) }
-            precondition(standard.filter(visible.contains) == visible)
+            if available >= 240 { precondition(visible.contains(.mermaid)) }
+            precondition(layout.slots.map { standard[$0.index] } == visible)
+            precondition(!layout.overflow.contains { $0.isLayoutItem })
+            precondition(layout.slots.map(\.index) == layout.slots.map(\.index).sorted())
             precondition(layout.width <= CGFloat(available))
-            precondition(Set(all) == Set(FormattingTool.allCases) && all.count == FormattingTool.allCases.count)
+            let commands = FormattingTool.allCases.filter { !$0.isLayoutItem }
+            precondition(Set(all) == Set(commands) && all.count == commands.count)
             precondition(layout.slots.allSatisfy { $0.frame.maxX <= layout.more.minX })
             for (index, slot) in layout.slots.enumerated() {
-                precondition(layout.placing(slot.tool, at: .insert(index)) == standard)
-                precondition(layout.placing(slot.tool, at: .insert(index + 1)) == standard)
-                let moved = layout.placing(slot.tool, at: .insert(layout.slots.count))
+                precondition(layout.placing(slot.tool, moving: slot.index, at: .insert(index)) == standard)
+                precondition(layout.placing(slot.tool, moving: slot.index, at: .insert(index + 1)) == standard)
+                let moved = layout.placing(slot.tool, moving: slot.index, at: .insert(layout.slots.count))
                 precondition(moved.filter { $0 != slot.tool } == standard.filter { $0 != slot.tool })
-                precondition(moved.filter(visible.contains).last == slot.tool)
+                if !slot.tool.isLayoutItem {
+                    precondition(moved.filter { !$0.isLayoutItem && visible.contains($0) }.last == slot.tool)
+                }
             }
         }
     }
+    private static func testHistory() {
+        typealias Visit = NavigationHistory.Visit
+        let a = Visit(path: "A.md", selection: NSRange(location: 3, length: 7))
+        let b = Visit(path: "Folder/B.md", selection: nil)
+        let c = Visit(path: "C.md", selection: nil)
+        let blank = Visit(path: "", selection: nil)
+        let resolve: (String) -> URL? = { URL(fileURLWithPath: $0) }
+        var history = NavigationHistory()
+        history.record(leaving: a)
+        history.record(leaving: b)
+        precondition(history.move(back: true, leaving: c, resolve: resolve)?.0 == b)
+        precondition(history.update(b) { $0.hasPrefix("Folder/") ? nil : $0 } == nil)
+        precondition(history.canNavigate(back: true) && history.canNavigate(back: false))
+        precondition(history.move(back: true, leaving: blank, resolve: resolve)?.0 == a)
+        precondition(!history.canNavigate(back: true))
+        precondition(history.move(back: false, leaving: a, resolve: resolve)?.0 == c)
+        precondition(!history.canNavigate(back: false))
+        precondition(history.update(c) { $0 == c.path ? nil : "renamed.md" } == nil)
+        let restored = history.move(back: true, leaving: blank, resolve: resolve)?.0
+        precondition(restored == Visit(path: "renamed.md", selection: a.selection))
+        precondition(!history.canNavigate(back: false))
+        history.record(leaving: a)
+        history.record(leaving: b)
+        let skipped = history.move(back: true, leaving: c) { $0 == b.path ? nil : resolve($0) }
+        precondition(skipped?.0 == a)
+        history.record(leaving: blank)
+        precondition(!history.canNavigate(back: false) && !history.canNavigate(back: true))
+    }
+
+    private static func testFileSearch(_ vault: Vault) throws {
+        let search = FileSearch()
+        func waitForResults() throws {
+            let deadline = Date().addingTimeInterval(4)
+            while search.isPending && deadline.timeIntervalSinceNow > 0 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            guard !search.isPending else { throw AppError("Search did not finish") }
+        }
+        var accepted = [String]()
+        search.onReturn = { [weak search] in accepted.append(search?.matches.first?.path ?? "") }
+        search.search("waves", vault: vault, names: false)
+        try waitForResults()
+        precondition(search.matches.map(\.path) == ["Test.md"])
+        search.search("no_such_match", vault: vault, names: false)
+        precondition(search.matches.isEmpty)
+        try waitForResults()
+        precondition(search.matches.isEmpty && search.message == "No matches")
+        search.search("after:99-99-0000", vault: vault, names: false)
+        try waitForResults()
+        precondition(search.matches.isEmpty && !search.message.isEmpty && search.message != "No matches")
+        search.search("waves", vault: vault, names: false)
+        search.accept()
+        search.search("testencoding3", vault: vault, names: false)
+        search.accept()
+        for _ in 0..<50 { search.refresh() }
+        try waitForResults()
+        precondition(accepted == ["50% [A|B] #2 💎.md"] && search.message.isEmpty)
+        search.discard()
+        precondition(search.matches.isEmpty && search.query == nil)
+        search.search("waves", vault: vault, names: false)
+        search.discard()
+        search.search("Test", vault: vault, names: true)
+        try waitForResults()
+        precondition(search.matches.map(\.path) == ["Test.md"] && accepted.count == 1)
+    }
+
     private static func run() throws {
+        testHistory()
+        try TextKitChecks.run()
         testFormattingLayout()
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("ZirconiaCheck-\(UUID().uuidString)")
         let folder = path.appendingPathComponent("Workspace")
@@ -111,7 +203,7 @@ import Foundation
         precondition(active.display.contains("[[One#Two|notes]]"))
         let folded = Projection(source: original, model: d, live: true, active: nil, folded: [d.headings[1].start])
         precondition(!folded.display.contains("Hello"))
-        let attachment = rendered.display.ns.range(of: "\u{fffc}")
+        let attachment = rendered.changes.first { $0.block != nil && $0.text == "\u{fffc}" }!.visible
         precondition(original.slice(rendered.rawRange(attachment)) == "![[test.mp3#t=31,47|420]]")
         var edited = rendered
         let r = original.ns.range(of: "Test")
@@ -200,6 +292,7 @@ import Foundation
             let indexed = try v.search("testencoding\(i)")
             precondition(indexed.first?.path == odd, "Unicode index \(i)")
         }
+        try testFileSearch(v)
         precondition(v.resolve(note.links[0].target, from: "Test.md") == odd, "Escaped Markdown destination")
         let script = folder.appendingPathComponent("script.py")
         try Data("#!/usr/bin/env python3\n".utf8).write(to: script)
@@ -233,6 +326,15 @@ import Foundation
         try v.refresh(["naming test.md", "Naming Test.md"])
         let foundNames = try v.search("naming", names: true).map(\.path)
         guard foundNames == ["Naming Test.md"] else { throw AppError("Quick Open after changing case: \(foundNames)") }
+        let confirm = Entry(path: "Naming Test.md")
+        let target = TrashTarget(confirm, in: v)
+        precondition(target != nil && TrashTarget(confirm, in: v) == target)
+        precondition(TrashTarget(Entry(path: "", directory: true), in: v) == nil)
+        precondition(TrashTarget(Entry(path: confirm.path, directory: true), in: v) == nil)
+        try FileManager.default.moveItem(at: v.url(confirm.path), to: v.url("Moved.md"))
+        precondition(TrashTarget(confirm, in: v) == nil)
+        try Data("Replacement".utf8).write(to: v.url(confirm.path))
+        precondition(TrashTarget(confirm, in: v) != target)
         try testFolderReplacement(v)
         print("Core checks passed: Rust bridge, live offsets, links, folds, tables, saves and conflicts")
     }

@@ -1,10 +1,10 @@
-# Zirconia 3.0.0
+# Zirconia 3.1.0
 
 Zirconia is a native Mac editor for folders of Markdown, code, documents, recordings and 3D models. Write directly in your files, open several notes in tabs, and follow links into individual paragraphs, table cells or moments in a recording.
 
-The window uses AppKit’s native toolbar, sidebar and Liquid Glass views. The logo stays visible when the sidebar closes. Click a parent folder in the breadcrumb trail to reveal it in the file tree.
+The window uses an AppKit toolbar and a resizable, floating Liquid Glass sidebar. The logo stays visible when the sidebar closes. Click a parent folder in the breadcrumb trail to reveal it in the file tree.
 
-Drag a formatting button to reorder it or drag it out to remove it. Use **… → Customize Toolbar** to add tools or restore the defaults. Right-click a file or folder and choose **Change Icon… → Choose Image…** to give it an SVG, PNG or another image supported by macOS.
+Open **View → Customize Toolbar…** and drag buttons, dividers or spacers from the panel to the formatting bar. Drag items along the bar to reorder them or drag them off to remove them. Right-click a file or folder and choose **Change Icon… → Choose Image…** to give it an SVG, PNG or another image supported by macOS.
 
 ## Start writing
 
@@ -25,22 +25,23 @@ make package
 open build/release/Zirconia.app
 ```
 
-This builds for the host architecture and creates `build/release/Zirconia-3.0.0.zip`, its `.sha256` checksum and `Zirconia.zip` for compatibility. The package uses an ad hoc signature. Distribution to other Macs may require Developer ID signing and notarization.
+This builds for the host architecture and creates `build/release/Zirconia-3.1.0.zip`, its `.sha256` checksum and `Zirconia.zip` for compatibility. The package uses an ad hoc signature. Distribution to other Macs may require Developer ID signing and notarization.
 
-The 3.0.0 package was built for Apple silicon on macOS 27.2.1, Xcode 27.3 and the official Rust 1.99.1 compiler and standard library. Use a Rust distribution whose standard library supports the macOS 26 deployment target. The build host's Homebrew Rust package targets macOS 27. Running on macOS 26 remains unverified.
+The 3.1.0 package was built for Apple silicon on macOS 27.2.1, Xcode 27.3 and the official Rust 1.99.1 compiler and standard library. Use a Rust distribution whose standard library supports the macOS 26 deployment target. The build host's Homebrew Rust package targets macOS 27. Running on macOS 26 remains unverified.
 
 | Command | What it does |
 | --- | --- |
 | `make debug` | Builds under `build/debug` |
 | `make check` | Checks formatting, Clippy diagnostics and Swift types |
 | `make test-headless` | Runs Rust and Swift core tests without opening the app or requesting input focus |
-| `make test` | Runs Rust tests, Swift core checks and a native debug session |
+| `make test-views` | Checks AppKit controls and TextKit layout in memory without launching the app |
+| `make test` | Runs the core and view checks, then a native debug session |
 | `make verify` | Exercises the optimized app and writes component snapshots to `build/release/verification` |
 | `make screenshots` | Captures the system-rendered test window and its sheets in `build/debug/verification` |
 | `make bench` | Measures indexing, a repeat scan, searches and a single-file refresh |
 | `make stress` | Opens, edits, switches and searches notes in a 100,000-file folder |
 
-The [performance report](docs/Performance.md) explains the workloads and results. The `test`, `verify`, `screenshots` and `stress` targets open app windows and can take keyboard focus. Use `test-headless` and `bench` for terminal-only checks. Optional `ffmpeg` and `cwebp` executables generate codec test files. The test notebook lives under `tests/` and stays out of the app bundle.
+The [performance report](docs/Performance.md) explains the workloads and results. The `test`, `verify`, `screenshots` and `stress` targets open app windows and can take keyboard focus. Use `test-headless`, `test-views` and `bench` for terminal-only checks. Optional `ffmpeg` and `cwebp` executables generate codec test files. The test notebook lives under `tests/` and stays out of the app bundle.
 
 The debug screenshot runner uses ScreenCaptureKit to capture only the current process’s sample window and its sheets. It exercises light and dark appearances, narrow layouts, search, and media controls. The release build excludes that runner.
 

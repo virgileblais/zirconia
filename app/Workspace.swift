@@ -26,17 +26,13 @@ final class Workspace: NSObject, NSWindowDelegate {
     private var readGeneration = 0
     private var pendingRead: DispatchWorkItem?
     private var saveBlocked = false
-    private struct Visit {
-        let path: String
-        let selection: NSRange?
-    }
+    private typealias Visit = NavigationHistory.Visit
     // A second history command can arrive before the first read completes.
     private var pendingSelection: NSRange?
     private var visit: Visit {
         Visit(path: current, selection: file == nil ? pendingSelection : editor.sourceSelection)
     }
-    private var previous = [Visit]()
-    private var future = [Visit]()
+    private var history = NavigationHistory()
     private var savedOffsets = [String: Int]()
     let attachments = DispatchQueue(label: "Zirconia.attachments", qos: .userInitiated)
     var pendingFileOperations = 0
@@ -65,8 +61,8 @@ final class Workspace: NSObject, NSWindowDelegate {
         window.tab.title = "New Tab"
         window.isReleasedWhenClosed = false
         window.toolbarStyle = .unified
+        window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        window.isMovableByWindowBackground = true
         window.backgroundColor = .page
         window.contentMinSize = NSSize(width: 760, height: 540)
         let split = WorkspaceSplit(view)
@@ -151,6 +147,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             if let self { self.manager.newTab(from: self, path: path) }
         }
         nav.onRename = { [weak self] item, name in self?.rename(item, to: name) }
+        nav.onTrash = { [weak self] item in self?.trash(item) }
         nav.onMove = { [weak self] item, path in self?.relocate(item, to: path) ?? false }
         nav.onSort = { [weak self] order in
             guard let self else { return }
@@ -159,8 +156,6 @@ final class Workspace: NSObject, NSWindowDelegate {
         nav.onSearchEnd = { [weak self] in if let self { self.window.makeFirstResponder(self.editor.text) } }
         nav.newNote.run = { [weak self] in self?.create() }
         nav.newFolder.run = { [weak self] in self?.create(folder: true) }
-        nav.open.run = { [weak self] in self?.chooseFolder() }
-        nav.settings.run = { [weak self] in if let self { self.foldersMenu().show(below: self.nav.settings) } }
         updateHistoryButtons()
         view.back.run = { [weak self] in self?.navigate(back: true) }
         view.forward.run = { [weak self] in self?.navigate(back: false) }
@@ -172,10 +167,12 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
         view.mode.onChange = { [weak self] live in self?.setLive(live) }
         let toolbarKey = "formattingToolbarItems"
-        view.toolbar.restore(prefs.stringArray(forKey: toolbarKey))
+        let layoutVersion = "formattingToolbarLayoutVersion"
+        view.toolbar.restore(prefs.stringArray(forKey: toolbarKey), legacy: prefs.integer(forKey: layoutVersion) == 0)
         view.toolbar.onCustomize = { [weak manager] items in
             guard let manager else { return }
             manager.prefs.set(items, forKey: toolbarKey)
+            manager.prefs.set(1, forKey: layoutVersion)
             for workspace in manager.workspaces { workspace.view.toolbar.restore(items) }
         }
         view.toolbar.onLink = { [weak self] in self?.insertLink() }
@@ -260,8 +257,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             pendingRead?.cancel()
             session?.detach(self)
             session = nextSession
-            previous = []
-            future = []
+            history = NavigationHistory()
             updateHistoryButtons()
             savedOffsets = [:]
             pendingSelection = nil
@@ -287,15 +283,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                 let selection = source?.current == initial ? source?.visit.selection : nil
                 open(initial, asSource: selection != nil, selection: selection)
             } else {
-                editor.load("", path: "", live: false)
-                let placeholder = EmptyPreview(
-                    next.root.lastPathComponent,
-                    detail: "Choose a file in the sidebar or press ⌘P to find one.", icon: "folder", button: "New Note"
-                ) { [weak self] in self?.create() }
-                view.show(path: "", view: placeholder, fileKind: .other)
-                window.title = next.root.lastPathComponent + " — Zirconia"
-                window.tab.title = blank ? "New Tab" : next.root.lastPathComponent
-                window.tab.toolTip = next.root.path
+                showEmptyTab(in: next, blank: blank)
                 if blank { return true }
                 loading.async { [weak self] in
                     let candidates = try? next.entries(in: "")
@@ -313,6 +301,19 @@ final class Workspace: NSObject, NSWindowDelegate {
             show(error)
             return false
         }
+    }
+
+    private func showEmptyTab(in vault: Vault, blank: Bool) {
+        if window.firstResponder === editor.text { window.makeFirstResponder(nil) }
+        editor.load("", path: "", live: false)
+        let placeholder = EmptyPreview(
+            vault.root.lastPathComponent,
+            detail: "Choose a file in the sidebar or press ⌘P to find one.", icon: "folder", button: "New Note"
+        ) { [weak self] in self?.create() }
+        view.show(path: "", view: placeholder, fileKind: .other)
+        window.title = vault.root.lastPathComponent + " — Zirconia"
+        window.tab.title = blank ? "New Tab" : vault.root.lastPathComponent
+        window.tab.toolTip = vault.root.path
     }
 
     func checkExternalChange() {
@@ -356,11 +357,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             return
         }
         if !force && !flush() { return }
-        if record && !current.isEmpty && current != path {
-            previous.append(visit)
-            if previous.count > 200 { previous.removeFirst() }
-            future.removeAll()
-        }
+        if record && current != path { history.record(leaving: visit) }
         let sourceLink: Bool
         switch NoteAnchor(fragment) {
         case .line, .text: sourceLink = true
@@ -495,17 +492,13 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
     }
     private func updateHistoryButtons() {
-        view.back.isEnabled = !previous.isEmpty
-        view.forward.isEnabled = !future.isEmpty
+        view.back.isEnabled = history.canNavigate(back: true)
+        view.forward.isEnabled = history.canNavigate(back: false)
     }
     func updateHistoryPaths(_ transform: (String) -> String?) {
-        func updated(_ entry: Visit) -> Visit? {
-            transform(entry.path).map { Visit(path: $0, selection: entry.selection) }
-        }
-        previous = previous.compactMap(updated)
-        future = future.compactMap(updated)
+        let next = history.update(visit, paths: transform)
         updateHistoryButtons()
-        if let next = updated(visit) {
+        if let next {
             if next.path != current {
                 if let file, let vault, loaded, editor.markdown, current.parentPath == next.path.parentPath,
                     current.ext == next.path.ext
@@ -526,26 +519,39 @@ final class Workspace: NSObject, NSWindowDelegate {
                 }
             }
         } else if let vault {
-            // The displayed file was trashed. Show the same folder's empty state or first note.
-            use(vault.root, path: "")
+            // The active file was trashed. Keep the folder session and its
+            // filtered history. Invalidate pending reads before clearing the tab.
+            readGeneration += 1
+            pendingRead?.cancel()
+            pendingRead = nil
+            pendingSelection = nil
+            autoSave?.cancel()
+            autoSave = nil
+            resetHeading()
+            file = nil
+            preview = nil
+            current = ""
+            loaded = false
+            edited = false
+            saveBlocked = false
+            nav.select("", reveal: false)
+            showEmptyTab(in: vault, blank: true)
         }
         savedOffsets = Dictionary(
             savedOffsets.compactMap { path, offset in transform(path).map { ($0, offset) } },
             uniquingKeysWith: { _, second in second })
     }
     func canNavigate(back: Bool) -> Bool {
-        window.attachedSheet == nil && NSApp.modalWindow == nil && !(back ? previous : future).isEmpty
+        window.attachedSheet == nil && NSApp.modalWindow == nil && history.canNavigate(back: back)
     }
     func navigate(back: Bool) {
         guard let vault, canNavigate(back: back), flush() else { return }
-        // Missing files must not add a duplicate of the current note to the opposite stack.
-        while let next = back ? previous.popLast() : future.popLast() {
-            guard next.path != current, let url = fileURL(next.path, notify: false) else { continue }
-            if back { future.append(visit) } else { previous.append(visit) }
-            load(next.path, url: url, in: vault, asSource: next.selection != nil, selection: next.selection)
+        let destination = history.move(back: back, leaving: visit) { self.fileURL($0, notify: false) }
+        guard let (next, url) = destination else {
+            updateHistoryButtons()
             return
         }
-        updateHistoryButtons()
+        load(next.path, url: url, in: vault, asSource: next.selection != nil, selection: next.selection)
     }
     func follow(_ target: String) {
         guard let vault else { return }
@@ -724,6 +730,8 @@ final class Workspace: NSObject, NSWindowDelegate {
 
     func shutdown() {
         iconPopover?.close()
+        view.toolbar.palette?.close()
+        view.header.stopTracking()
         resetHeading()
         readGeneration += 1
         pendingRead?.cancel()

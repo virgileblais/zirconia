@@ -114,7 +114,7 @@ struct Projection {
                 switch span.kind {
                 case "hide": replacement = ""
                 case "bullet": replacement = "•"
-                case "task": replacement = span.arg == "1" ? "☑︎" : "☐"
+                case "task": replacement = "\u{fffc}"
                 case "rule": replacement = "───────────────────────────"
                 default: continue
                 }
