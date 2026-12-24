@@ -347,9 +347,10 @@ final class Verification {
                 self.editor.blockView(at: start) === table && table.sheet.values.first?.last == "499.7",
                 "Recalculate without replacing the native grid")
             self.editor.jump("col=C")
-            self.check(table.selectedValues == "499.7\n565.6\n731.2", "Link to a calculated column")
+            self.check(
+                table.selectedValues == table.sheet.headers[2] + "\n499.7\n565.6\n731.2", "Link to a calculated column")
             self.editor.jump("row=3")
-            self.check(table.selectedValues == "Violet\t410\t731.2", "Link to a table row")
+            self.check(table.selectedValues == "\tViolet\t410\t731.2", "Link to a table row")
             table.apply("column")
             table.select(0, 3)
             table.apply("paste", value: "10\t20\r\n15\t35\r\n")

@@ -191,7 +191,7 @@ import simd
         guard let grid = table.subviews.compactMap({ $0 as? NSScrollView }).first?.documentView as? NSTableView else {
             throw AppError("Missing table grid")
         }
-        func click(_ row: Int, _ column: Int, count: Int = 1) {
+        func click(_ row: Int, _ column: Int, count: Int = 1, eventType: NSEvent.EventType = .leftMouseDown) {
             let target: NSView = row == -1 ? grid.headerView! : grid
             let cell =
                 row == -1
@@ -199,13 +199,17 @@ import simd
                 : grid.frameOfCell(atColumn: column + 1, row: row)
             let point = target.convert(NSPoint(x: cell.midX, y: cell.midY), to: nil)
             let event = NSEvent.mouseEvent(
-                with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil,
+                with: eventType, location: point, modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil,
                 eventNumber: 1, clickCount: count, pressure: 1)!
             if row >= 0 {
                 let hit = table.hitTest(table.superview!.convert(point, from: nil))
                 precondition(hit === grid, "A cell label intercepted the click")
             }
-            target.mouseDown(with: event)
+            switch eventType {
+            case .leftMouseDragged: target.mouseDragged(with: event)
+            case .leftMouseUp: target.mouseUp(with: event)
+            default: target.mouseDown(with: event)
+            }
         }
         click(0, 2, count: 2)
         guard let field = host.firstResponder as? NSTextView, field.isFieldEditor, field.string == "=A1*B1" else {
@@ -234,6 +238,53 @@ import simd
         precondition(table.sheet.rows[1] == ["8", "1", "=A2*B2"])
         let reopened = try Sheet.read(table.sheet.source)
         precondition(reopened.rowTitles == ["", "South"] && reopened.values[0][2] == "15")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        click(1, 2)
+        click(0, 1, eventType: .leftMouseDragged)
+        click(0, 1, eventType: .leftMouseUp)
+        precondition(table.selectedValues == "9\t15\n1\t8")
+        precondition(table.menuForSelection().item(withTitle: "Cut") != nil)
+        table.writeSelection(to: board, cut: true)
+        precondition(board.string(forType: .string) == "9\t15\n1\t8")
+        precondition(table.sheet.rows == [["6", "", ""], ["8", "", ""]])
+        table.paste(from: board)
+        precondition(table.sheet.rows == reopened.rows)
+        table.select(0, 1)
+        precondition(table.handleKey(125, shift: true) && table.handleKey(124, shift: true))
+        precondition(table.selectedValues == "9\t15\n1\t8")
+        var edits = 0
+        table.onChange = { _ in edits += 1 }
+        click(0, 1)
+        click(0, 0, eventType: .leftMouseDragged)
+        click(0, 0, eventType: .leftMouseUp)
+        precondition(edits == 1 && table.sheet.rows[0] == ["9", "=A1+A1", ""])
+        table.select(0, 0)
+        precondition(table.apply("paste", value: "6\t9\t=A1+B1\n8\t1\t=A2*B2"))
+        table.onChange = nil
+        table.select(-1, 2)
+        table.writeSelection(to: board, cut: false)
+        precondition(board.string(forType: .string) == "Cost\n15\n8")
+        table.writeSelection(to: board, cut: true)
+        precondition(table.sheet.headers == ["Unit", "Count"])
+        precondition(table.apply("column"))
+        table.select(1, 2)
+        table.paste(from: board)
+        precondition(table.sheet.rows == reopened.rows && table.sheet.headers == reopened.headers)
+        table.select(1, -1)
+        table.writeSelection(to: board, cut: false)
+        precondition(board.string(forType: .string) == "South\t8\t1\t8")
+        table.writeSelection(to: board, cut: true)
+        precondition(table.sheet.rowTitles == [""])
+        precondition(table.apply("row"))
+        table.select(1, 2)
+        table.paste(from: board)
+        precondition(table.sheet.rows == reopened.rows && table.sheet.rowTitles == reopened.rowTitles)
+        table.select(1, 1)
+        table.writeSelection(to: board, cut: true)
+        precondition(table.sheet.rows[1][1].isEmpty && board.string(forType: .string) == "1")
+        table.paste(from: board)
+        precondition(table.sheet.rows == reopened.rows)
         click(1, 2, count: 2)
         (host.firstResponder as? NSTextView)?.doCommand(by: #selector(NSResponder.insertTab(_:)))
         precondition(table.row == 1 && table.col == 3 && table.sheet.headers.count == 4)

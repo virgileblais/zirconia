@@ -4,6 +4,28 @@ enum TableAdvance {
     case enter, tab, backtab
 }
 
+struct GridArea: Equatable {
+    let top: Int
+    let left: Int
+    let bottom: Int
+    let right: Int
+
+    init(_ row: Int, _ col: Int, to endRow: Int, _ endCol: Int) {
+        top = min(row, endRow)
+        bottom = max(row, endRow)
+        left = min(col, endCol)
+        right = max(col, endCol)
+    }
+    var indices: [Int] { [top, left, bottom, right] }
+    var multiple: Bool { top != bottom || left != right }
+    func contains(_ row: Int, _ col: Int) -> Bool {
+        (top...bottom).contains(row) && (left...right).contains(col)
+    }
+    func shifted(rows: Int, columns: Int) -> GridArea {
+        GridArea(top + rows, left + columns, to: bottom + rows, right + columns)
+    }
+}
+
 extension Sheet {
     // AppKit asks about -1 before it starts a drag. The first real column
     // is 1 because column 0 is the fixed row-number gutter.
@@ -22,12 +44,13 @@ extension Sheet {
 
     func edit(
         _ action: String, row: Int, col: Int, value: String = "", op: String = "", color: String = "",
-        target: Int? = nil
+        target: Int? = nil, area: GridArea? = nil
     ) throws -> Sheet {
         var options: [String: Any] = [
             "action": action, "row": row, "col": col, "value": value, "op": op, "color": color,
         ]
         options["target"] = target
+        options["area"] = area?.indices
         return try Sheet.read(source, action: options)
     }
 
