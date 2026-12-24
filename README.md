@@ -1,4 +1,4 @@
-# Zirconia 3.0.0
+# Zirconia 3.1.0
 
 Zirconia is a native Mac editor for folders of Markdown, code, documents, recordings and 3D models. Write directly in your files, open several notes in tabs, and follow links into individual paragraphs, table cells or moments in a recording.
 
@@ -25,9 +25,9 @@ make package
 open build/release/Zirconia.app
 ```
 
-This builds for the host architecture and creates `build/release/Zirconia-3.0.0.zip`, its `.sha256` checksum and `Zirconia.zip` for compatibility. The package uses an ad hoc signature. Distribution to other Macs may require Developer ID signing and notarization.
+This builds for the host architecture and creates `build/release/Zirconia-3.1.0.zip`, its `.sha256` checksum and `Zirconia.zip` for compatibility. The package uses an ad hoc signature. Distribution to other Macs may require Developer ID signing and notarization.
 
-The 3.0.0 package was built for Apple silicon on macOS 27.2.1, Xcode 27.3 and the official Rust 1.99.1 compiler and standard library. Use a Rust distribution whose standard library supports the macOS 26 deployment target. The build host's Homebrew Rust package targets macOS 27. Running on macOS 26 remains unverified.
+The 3.1.0 package was built for Apple silicon on macOS 27.2.1, Xcode 27.3 and the official Rust 1.99.1 compiler and standard library. Use a Rust distribution whose standard library supports the macOS 26 deployment target. The build host's Homebrew Rust package targets macOS 27. Running on macOS 26 remains unverified.
 
 | Command | What it does |
 | --- | --- |
