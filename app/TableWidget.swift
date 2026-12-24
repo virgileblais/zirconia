@@ -12,7 +12,9 @@ private final class GridHeader: NSTableHeaderCell {
         NSRect(x: frame.minX, y: frame.maxY - 1, width: frame.width, height: 1).fill()
         let p = NSMutableParagraphStyle()
         p.lineBreakMode = .byTruncatingTail
-        let rect = NSRect(x: frame.minX + 11, y: frame.midY - 8, width: max(0, frame.width - 34), height: 17)
+        let rect = NSRect(
+            x: frame.minX + 11, y: frame.midY - 8, width: max(0, frame.width - max(34, 22 + 7 * CGFloat(letter.count))),
+            height: 17)
         stringValue.draw(
             in: rect,
             withAttributes: [
@@ -56,6 +58,10 @@ private final class GridTable: NSTableView {
     var select: ((Int, Int, Bool) -> Void)?
     var menuFor: ((Int, Int) -> NSMenu?)?
     var onBlur: (() -> Void)?
+    override var acceptsFirstResponder: Bool { true }
+    // Row views and their labels are presentation-only. Even a hit directly
+    // on the rendered value must go through the same selection/edit path.
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
     override func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
         onBlur?()
@@ -66,10 +72,11 @@ private final class GridTable: NSTableView {
         let row = row(at: p)
         let col = column(at: p)
         if col >= 0 && (row >= 0 || numberOfRows == 0) {
-            select?(max(0, row), col - 1, col > 0 && event.clickCount == 2)
+            let editing = event.clickCount == 2
+            select?(max(0, row), col - 1, editing)
             // The gutter starts an AppKit row drag. Inside a data cell
             // the same gesture is reserved for the inline editor.
-            if col == 0 && row >= 0 { super.mouseDown(with: event) }
+            if col == 0 && row >= 0 && !editing { super.mouseDown(with: event) }
         } else {
             super.mouseDown(with: event)
         }
@@ -107,6 +114,15 @@ private final class GridTable: NSTableView {
 
 private final class GridCell: Panel {
     let value = label("", 13)
+    var header: GridHeader? {
+        didSet {
+            value.isHidden = header != nil
+            needsDisplay = true
+        }
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        if let header { header.draw(withFrame: bounds, in: self) } else { super.draw(dirtyRect) }
+    }
     override init(frame: NSRect) {
         super.init(frame: frame)
         addSubview(value)
@@ -179,10 +195,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         grid.onBlur = { [weak self] in
             if self?.editing == nil { self?.deactivate() }
         }
-        grid.startTyping = { [weak self] event in
-            self?.startEditing()
-            self?.input.currentEditor()?.keyDown(with: event)
-        }
+        grid.startTyping = { [weak self] event in self?.startEditing(typing: event.characters) }
         grid.key = { [weak self] code, shift in self?.handleKey(code, shift: shift) ?? false }
         scroll.hasHorizontalScroller = true
         scroll.hasVerticalScroller = true
@@ -190,6 +203,12 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         scroll.scrollerStyle = .overlay
         scroll.borderType = .noBorder
         scroll.documentView = grid
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(positionInput), name: NSView.boundsDidChangeNotification,
+            object: scroll.contentView)
+        input.isEditable = true
+        input.isSelectable = true
         input.isBordered = false
         input.focusRingType = .none
         input.drawsBackground = false
@@ -208,13 +227,12 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         gridWidth = 0
         for i in -1..<sheet.headers.count {
             let column = NSTableColumn(identifier: .init(String(i)))
-            let head = GridHeader(textCell: i < 0 ? "" : sheet.headers[i])
+            let head = GridHeader(textCell: i < 0 ? "Row" : sheet.headers[i])
             head.dataIndex = i
             head.letter = i < 0 ? "" : NoteAnchor.column(i)
             column.headerCell = head
-            column.minWidth = i < 0 ? 38 : 95
-            column.width = i < 0 ? 38 : 135
-            if i < 0 { column.maxWidth = 38 }
+            column.minWidth = 95
+            column.width = i < 0 ? 120 : 135
             grid.addTableColumn(column)
         }
         grid.reloadData()
@@ -232,9 +250,12 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         if gridWidth != w {
             gridWidth = w
             let columns = CGFloat(sheet.headers.count)
-            let width = max(96, floor((w - 40) / columns))
+            let gutter = min(156, max(104, floor(w * 0.2)))
+            grid.tableColumns.first?.width = gutter
+            let available = w - 2 - gutter
+            let width = max(96, floor(available / columns))
             for (i, column) in grid.tableColumns.enumerated() where i > 0 {
-                column.width = i == grid.tableColumns.count - 1 ? max(96, w - 40 - width * (columns - 1)) : width
+                column.width = i == grid.tableColumns.count - 1 ? max(96, available - width * (columns - 1)) : width
             }
         }
         positionInput()
@@ -252,28 +273,32 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         let active =
             (selection == .row && r == row) || (selection == .column && c == col)
             || (selection == .cell && r == row && c == col)
-        let color = c < 0 ? "" : sheet.colors[r][c]
+        if c < 0 {
+            let header = cell.header ?? GridHeader(textCell: "")
+            header.stringValue = sheet.rowTitles[r]
+            header.letter = String(r + 1)
+            header.selected = active
+            cell.header = header
+            cell.toolTip = "Double-click to name row \(r + 1). Drag to move it."
+            return cell
+        }
+        cell.header = nil
+        let color = sheet.colors[r][c]
         cell.fill =
             active
             ? NSColor.zircon.withAlphaComponent(0.085)
             : color.isEmpty ? nil : NSColor.named(color).withAlphaComponent(0.14)
         cell.stroke = active && selection == .cell ? NSColor.labelColor.withAlphaComponent(0.55) : nil
-        let value = c < 0 ? String(r + 1) : sheet.values[r][c]
+        let value = sheet.values[r][c]
         cell.value.stringValue = value
-        let mono = c < 0 || (c >= 0 && sheet.rows[r][c].hasPrefix("="))
+        let mono = sheet.rows[r][c].hasPrefix("=")
         cell.value.font =
-            mono ? .monospacedDigitSystemFont(ofSize: c < 0 ? 11 : 13, weight: .medium) : .systemFont(ofSize: 13)
+            mono ? .monospacedDigitSystemFont(ofSize: 13, weight: .medium) : .systemFont(ofSize: 13)
         cell.value.textColor =
-            c < 0
-            ? .secondaryLabelColor
-            : !color.isEmpty ? .named(color) : value.hasPrefix("#") && mono ? .systemRed : mono ? .zircon : .ink
-        if c < 0 {
-            cell.value.alignment = .center
-        } else {
-            let a = sheet.alignment[c]
-            cell.value.alignment = a.hasSuffix(":") ? (a.hasPrefix(":") ? .center : .right) : .left
-        }
-        cell.toolTip = c >= 0 ? sheet.rows[r][c] : "Drag to move row \(r + 1)"
+            !color.isEmpty ? .named(color) : value.hasPrefix("#") && mono ? .systemRed : mono ? .zircon : .ink
+        let a = sheet.alignment[c]
+        cell.value.alignment = a.hasSuffix(":") ? (a.hasPrefix(":") ? .center : .right) : .left
+        cell.toolTip = sheet.rows[r][c]
         return cell
     }
 
@@ -358,40 +383,52 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         grid.reloadData()
     }
 
-    private func positionInput() {
+    @objc private func positionInput() {
         guard let editing else { return }
         let rect: NSRect
         if editing == .column, let header = grid.headerView {
-            rect = header.headerRect(ofColumn: col + 1)
+            rect = convert(header.headerRect(ofColumn: col + 1), from: header)
         } else {
-            rect = grid.frameOfCell(atColumn: col + 1, row: row)
+            rect = convert(grid.frameOfCell(atColumn: editing == .row ? 0 : col + 1, row: row), from: grid)
         }
         editorBox.frame = rect
-        input.place(8, (rect.height - 19) / 2, rect.width - 16, 19)
+        input.place(8, (rect.height - 20) / 2, rect.width - 16, 20)
     }
 
-    private func startEditing() {
-        guard isActive && editing == nil else { return }
+    private func startEditing(typing: String? = nil) {
+        guard let selection, editing == nil else { return }
         if selection != .column && sheet.rows.isEmpty { apply("row") }
-        if selection == .column, let header = grid.headerView {
-            editing = .column
-            input.stringValue = sheet.headers[col]
-            input.setAccessibilityLabel("Column name")
-            header.addSubview(editorBox, positioned: .above, relativeTo: nil)
-        } else {
-            guard sheet.rows.indices.contains(row) else { return }
-            editing = .cell
-            input.stringValue = sheet.rows[row][col]
-            input.setAccessibilityLabel("Value or formula for \(address)")
-            grid.addSubview(editorBox, positioned: .above, relativeTo: nil)
+        guard selection == .column || sheet.rows.indices.contains(row) else { return }
+        let initial: String
+        let label: String
+        switch selection {
+        case .column:
+            initial = sheet.headers[col]
+            label = "Column name"
+        case .row:
+            initial = sheet.rowTitles[row]
+            label = "Row name"
+        case .cell:
+            initial = sheet.rows[row][col]
+            label = "Value or formula for \(address)"
         }
+        editing = selection
+        input.stringValue = typing ?? initial
+        input.setAccessibilityLabel(label)
+        // NSTableView manages its own row subviews and can discard a field
+        // attached to one during selection or a reload. Keep it above the scroll view.
+        addSubview(editorBox, positioned: .above, relativeTo: scroll)
         positionInput()
-        if window?.makeFirstResponder(input) == true {
-            input.selectText(nil)
-        } else {
+        guard window?.makeFirstResponder(input) == true else {
             editing = nil
             editorBox.removeFromSuperview()
+            return
         }
+        // makeFirstResponder already acquired the shared field editor.
+        // Calling selectText here ends the same edit on modern AppKit.
+        input.currentEditor()?.selectedRange =
+            typing.map { NSRange(location: $0.units, length: 0) }
+            ?? NSRange(location: 0, length: initial.units)
     }
 
     private var address: String { NoteAnchor.column(col) + String(row + 1) }
@@ -449,6 +486,13 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
             case .tab: select(-1, col + 1, edit: true)
             case .backtab: select(-1, col - 1, edit: true)
             }
+        } else if editing == .row {
+            if value != sheet.rowTitles[row] { apply("rowTitle", value: value) }
+            switch step {
+            case .enter: select(row, 0)
+            case .tab: select(row, 0, edit: true)
+            case .backtab: select(max(0, row - 1), -1, edit: true)
+            }
         } else {
             advance(step, value: value)
         }
@@ -464,6 +508,8 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         guard obj.userInfo?["NSTextMovement"] as? Int != NSTextMovement.cancel.rawValue else { return }
         if editing == .column {
             if value != sheet.headers[col] { apply("header", value: value) }
+        } else if editing == .row {
+            if sheet.rows.indices.contains(row), value != sheet.rowTitles[row] { apply("rowTitle", value: value) }
         } else if sheet.rows.indices.contains(row), value != sheet.rows[row][col] {
             apply("set", value: value)
         }

@@ -1,8 +1,8 @@
 import AppKit
 import simd
 
-/// Exercise AppKit views without an application event loop, window or input events.
-/// AppKit may allocate private, hidden text services. Nothing may be ordered onscreen.
+/// Exercise AppKit without an application event loop or onscreen windows.
+/// A hidden host provides a real field editor for native table tests.
 @MainActor @main struct ViewChecks {
     static func main() throws {
         checkFocus()
@@ -11,6 +11,7 @@ import simd
         testImageFit()
         testCube()
         testInlineDiagrams()
+        try testTableInput()
         testCaret()
         testHeadingTransitions()
         testWorkspace()
@@ -171,6 +172,68 @@ import simd
                 precondition(editor.source.slice(editor.sourceSelection).lowercased() == query.lowercased())
             }
         }
+        checkFocus()
+    }
+
+    private static func testTableInput() throws {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 680, height: 240)
+        let host = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer {
+            host.contentView = nil
+            host.close()
+        }
+        let source = "| Unit | Qty | Cost |\n|---|---|---|\n| 6 | 2 | =A1*B1 |\n| 8 | 1 | =A2*B2 |"
+        let table = try TableWidget(raw: source)
+        host.contentView = table
+        table.layoutSubtreeIfNeeded()
+        guard let grid = table.subviews.compactMap({ $0 as? NSScrollView }).first?.documentView as? NSTableView else {
+            throw AppError("Missing table grid")
+        }
+        func click(_ row: Int, _ column: Int, count: Int = 1) {
+            let target: NSView = row == -1 ? grid.headerView! : grid
+            let cell =
+                row == -1
+                ? grid.headerView!.headerRect(ofColumn: column + 1)
+                : grid.frameOfCell(atColumn: column + 1, row: row)
+            let point = target.convert(NSPoint(x: cell.midX, y: cell.midY), to: nil)
+            let event = NSEvent.mouseEvent(
+                with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil,
+                eventNumber: 1, clickCount: count, pressure: 1)!
+            if row >= 0 {
+                let hit = table.hitTest(table.superview!.convert(point, from: nil))
+                precondition(hit === grid, "A cell label intercepted the click")
+            }
+            target.mouseDown(with: event)
+        }
+        click(0, 2, count: 2)
+        guard let field = host.firstResponder as? NSTextView, field.isFieldEditor, field.string == "=A1*B1" else {
+            throw AppError("Double-click editing did not show the source formula")
+        }
+        field.insertText("=A1+B1", replacementRange: NSRange(location: 0, length: field.string.units))
+        host.makeFirstResponder(nil)
+        precondition(table.sheet.values[0][2] == "8" && !table.isActive)
+        click(0, 1)
+        guard host.firstResponder === grid,
+            let key = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                characters: "9", charactersIgnoringModifiers: "9", isARepeat: false, keyCode: 25)
+        else { throw AppError("The table did not take focus") }
+        grid.keyDown(with: key)
+        guard (host.firstResponder as? NSTextView)?.string == "9" else { throw AppError("First keystroke lost") }
+        host.makeFirstResponder(nil)
+        precondition(table.sheet.rows[0][1] == "9" && table.sheet.values[0][2] == "15")
+        for (row, col, name) in [(1, -1, "South"), (-1, 1, "Count")] {
+            click(row, col, count: 2)
+            let field = host.firstResponder as! NSTextView
+            field.insertText(name, replacementRange: field.selectedRange())
+            host.makeFirstResponder(nil)
+        }
+        precondition(table.sheet.headers == ["Unit", "Count", "Cost"] && table.sheet.rowTitles == ["", "South"])
+        precondition(table.sheet.rows[1] == ["8", "1", "=A2*B2"])
+        let reopened = try Sheet.read(table.sheet.source)
+        precondition(reopened.rowTitles == ["", "South"] && reopened.values[0][2] == "15")
         checkFocus()
     }
 
