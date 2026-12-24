@@ -286,10 +286,10 @@ extension Workspace {
         guard let vault else { return }
         quick.show(in: window, vault: vault, prompt: "Find a file…") { [weak self] name in self?.open(name) }
     }
-    func insertLink(embed: Bool = false, range: NSRange? = nil) {
+    func insertLink(embed: Bool = false) {
         guard file != nil, editor.markdown, let vault else { return }
-        let r = range ?? editor.sourceSelection
-        let alias = range == nil ? editor.source.slice(r).trimmed : ""
+        let r = editor.sourceSelection
+        let alias = editor.source.slice(r).trimmed
         let original = current
         quick.show(
             in: window, vault: vault,
@@ -298,15 +298,15 @@ extension Workspace {
         ) { [weak self] target in
             guard let self, self.current == original else { return }
             let media = MediaTarget(target)
-            let name = vault.resolve(target, from: original)
+            let (name, external) = vault.destination(target, from: original)
             let dest =
                 name.map { "/" + $0.wikiComponent + (media.fragment.isEmpty ? "" : "#" + media.fragment.wikiComponent) }
-                ?? target
+                ?? external?.absoluteString ?? target
             if embed {
                 self.editor.insertBlock("![[\(dest)]]")
-            } else if media.isRemote {
-                let label = alias.isEmpty ? URL(string: target)?.host ?? target : alias
-                self.editor.replace(r, with: "[\(label)](\(target))")
+            } else if let external {
+                let label = alias.isEmpty ? external.host ?? target : alias
+                self.editor.replace(r, with: "[\(label)](\(dest))")
             } else {
                 let text = alias.isEmpty ? name.map { Entry(path: $0).title } ?? "" : alias
                 let canAlias =
@@ -320,8 +320,8 @@ extension Workspace {
             let input = prompt(
                 "Embed website", fields: [PromptField("URL", hint: "https://example.com")], accept: "Insert")
         else { return }
-        let target = input[0].trimmed
-        guard MediaTarget(target).isRemote, URL(string: target)?.host != nil else {
+        guard let target = MediaTarget.externalURL(input[0])?.absoluteString, MediaTarget(target).isRemote
+        else {
             view.notice("Enter an HTTP or HTTPS address.")
             return
         }

@@ -21,9 +21,15 @@ import Foundation
         let saved = wide.placing(.divider, at: first)
         precondition(FormattingTool.restore(saved.map(\.rawValue) + ["removed", "divider"]) == saved)
         precondition(FormattingTool.restore([]) == [] && FormattingTool.restore(nil) == standard)
-        let legacy = standard.filter { !$0.isLayoutItem && $0 != .mermaid }.map(\.rawValue)
-        precondition(FormattingTool.restore(legacy, legacy: true) == standard)
-        precondition(FormattingTool.restore([], legacy: true).isEmpty)
+        let previous = standard.filter { $0 != .font && $0 != .textColor }
+        let legacy = previous.filter { !$0.isLayoutItem && $0 != .mermaid }.map(\.rawValue)
+        precondition(FormattingTool.restore(legacy, version: 0) == standard)
+        precondition(FormattingTool.restore(previous.map(\.rawValue), version: 1) == standard)
+        precondition(FormattingTool.restore(previous.map(\.rawValue)) == previous)
+        precondition(FormattingTool.restore([], version: 0).isEmpty)
+        precondition(FormattingTool.restore(["table", "spacer", "width"], version: 1) == [.table, .spacer, .width])
+        let custom = FormattingTool.restore(["table", "spacer", "italic", "width", "highlight"], version: 1)
+        precondition(custom == [.table, .spacer, .font, .italic, .width, .textColor, .highlight])
         let spaced: [FormattingTool] = [.bold, .spacer, .spacer, .italic, .separator, .width, .separator, .text]
         precondition(FormattingTool.restore(spaced.map(\.rawValue)) == spaced)
         let repeated = FormattingLayout(tools: spaced)
@@ -217,6 +223,27 @@ import Foundation
         if case .grid(1, nil, 27) = NoteAnchor("col=AB") {} else { fatalError("column reference") }
         if case .heading("CO2") = NoteAnchor("heading=CO2") {} else { fatalError("explicit heading") }
         precondition(NoteAnchor("text=one").locate(in: original, model: d) == original.ns.range(of: "One"))
+        let lines = "A bright prism\n✨ A bright prism\nFirst draft ^b9ce5bd8\n[[Draft#^b9ce5bd8]]"
+        let anchored = try Markdown.parse(lines)
+        let offset = lines.ns.range(of: "✨").location
+        let link = NoteAnchor.blockLink(path: "Draft.md", source: lines, at: offset, model: anchored)
+        precondition(link == "[[/Draft.md#block=a-bright-prism&occurrence=2|A bright prism]]")
+        let styled = "==blue:First== reading\n<span style=\"color:#FA7882\">First</span> [[project.md|reading]]\n"
+        let styledModel = try Markdown.parse(styled)
+        let second = styled.ns.range(of: "<span").location
+        let clean = NoteAnchor.blockLink(path: "Lab.md", source: styled, at: second, model: styledModel)
+        precondition(clean == "[[/Lab.md#block=first-reading&occurrence=2|First reading]]", clean)
+        let changed = styled.replacingOccurrences(of: "#FA7882", with: "#3456A9")
+        let changedModel = try Markdown.parse(changed)
+        precondition(
+            NoteAnchor("block=first-reading&occurrence=2").locate(in: changed, model: changedModel)?.location == second)
+        let fragment = MediaTarget(try Markdown.parse(link).links[0].target).fragment
+        precondition(NoteAnchor(fragment).locate(in: lines, model: anchored) == lines.line(at: offset))
+        precondition(NoteAnchor("^b9ce5bd8").locate(in: lines, model: anchored) != nil)
+        precondition(
+            !Projection(source: lines, model: anchored, live: true, active: nil, folded: []).display.contains(
+                "b9ce5bd8"))
+        precondition(Projection(source: lines, model: anchored, live: false, active: nil, folded: []).display == lines)
         let sheet = try Sheet.read("| Rate | Days | Cost |\n|---|---|---|\n| 50 | 2 | =A1*B1 |")
         precondition(sheet.values[0][2] == "100")
         for source in 1...3 {
@@ -229,10 +256,12 @@ import Foundation
             precondition(!sheet.allowsColumnDrag(from: source, to: 2))
         }
         let appended = try sheet.advance(.tab, row: 0, col: 2)
-        precondition(appended.row == 1 && appended.col == 0 && appended.sheet.rows.count == 2)
-        let previous = try appended.sheet.advance(.backtab, row: 1, col: 0, value: "8")
-        precondition(previous.row == 0 && previous.col == 2 && previous.sheet.rows[1][0] == "8")
-        let inserted = try previous.sheet.advance(.enter, row: 0, col: 1, value: "3")
+        precondition(appended.row == 0 && appended.col == 3 && appended.sheet.rows.count == 1)
+        let previous = try appended.sheet.advance(.backtab, row: 0, col: 3, value: "8")
+        precondition(previous.row == 0 && previous.col == 2 && previous.sheet.rows[0][3] == "8")
+        let extra = try sheet.advance(.enter, row: 0, col: 1)
+        let entered = try extra.sheet.edit("set", row: 1, col: 0, value: "8")
+        let inserted = try entered.advance(.enter, row: 0, col: 1, value: "3")
         precondition(inserted.row == 1 && inserted.col == 1 && inserted.sheet.rows[1] == ["", "", ""])
         precondition(inserted.sheet.values[0][2] == "150" && inserted.sheet.rows[2][0] == "8")
         precondition(inserted.sheet.rowDestination(from: 0, above: 3) == 2)
@@ -242,8 +271,8 @@ import Foundation
         precondition(moved.rows.last == ["50", "3", "=A3*B3"])
         let reordered = try moved.edit("moveColumn", row: 0, col: 0, target: 2)
         precondition(reordered.headers == ["Days", "Cost", "Rate"] && reordered.values[2] == ["3", "150", "50"])
-        let nextRow = try inserted.sheet.advance(.tab, row: 0, col: 2)
-        precondition(nextRow.row == 1 && nextRow.col == 0 && nextRow.sheet.source == inserted.sheet.source)
+        let nextColumn = try inserted.sheet.advance(.tab, row: 0, col: 2)
+        precondition(nextColumn.row == 0 && nextColumn.col == 3 && nextColumn.sheet.rows.allSatisfy { $0.count == 4 })
         let empty = try Sheet.read("| Value |\n| --- |")
         let added = try empty.advance(.enter, row: 0, col: 0)
         precondition(added.sheet.rows == [[""]] && added.row == 0)
@@ -271,6 +300,19 @@ import Foundation
         precondition(scan.total == 1)
         let found = try v.search("waves")
         precondition(found.first?.path == "Test.md")
+        let urls = try Markdown.parse("[Wikipedia](wikipedia.com) [[wikipedia.com/wiki/Color#Blue]]")
+        let opened = urls.links.compactMap { v.destination($0.target, from: "Test.md").url?.absoluteString }
+        precondition(opened == ["https://wikipedia.com", "https://wikipedia.com/wiki/Color#Blue"])
+        precondition(MediaTarget.externalURL("en.wikipedia.org:8443/a?q=b#more")?.port == 8443)
+        precondition(MediaTarget.externalURL("http://localhost:8000")?.scheme == "http")
+        precondition(MediaTarget.externalURL("mailto:editor@example.org")?.scheme == "mailto")
+        for local in ["#heading", "../Notes.md", "a.png", "foo.pdf", "file:///etc", "javascript:alert(1)", "a..org"] {
+            precondition(MediaTarget.externalURL(local) == nil, local)
+        }
+        try Data().write(to: v.url("wikipedia.com.md"))
+        let collision = v.destination("wikipedia.com", from: "Test.md")
+        precondition(collision.path == "wikipedia.com.md" && collision.url == nil)
+        try FileManager.default.removeItem(at: v.url("wikipedia.com.md"))
         let odd = "50% [A|B] #2 💎.md"
         let url = folder.appendingPathComponent(odd)
         let noteLink = "[[/\(odd.wikiComponent)#text=A%20B|odd]]"

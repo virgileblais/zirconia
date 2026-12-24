@@ -1,7 +1,7 @@
 import Foundation
 
 enum FormattingTool: String, CaseIterable {
-    case text, bold, italic, highlight, strike, code, superscript, subscriptText
+    case text, font, bold, italic, textColor, highlight, strike, code, superscript, subscriptText
     case link, quote, list, table, mermaid, attachment, width
     case callout, codeBlock, divider
     case separator, spacer
@@ -9,32 +9,47 @@ enum FormattingTool: String, CaseIterable {
     var isLayoutItem: Bool { self == .separator || self == .spacer }
 
     static let standard: [Self] = [
-        .text, .separator, .bold, .italic, .highlight, .strike, .code, .superscript, .subscriptText,
+        .text, .separator, .font, .bold, .italic, .textColor, .highlight, .strike, .code, .superscript, .subscriptText,
         .separator, .link, .quote, .list, .table, .mermaid, .attachment, .separator, .width,
     ]
 
-    static func restore(_ saved: [String]?, legacy: Bool = false) -> [Self] {
+    static let layoutVersion = 2
+
+    static func restore(_ saved: [String]?, version: Int = layoutVersion) -> [Self] {
         guard let saved else { return standard }
         var seen = Set<Self>()
         var order = saved.compactMap(Self.init(rawValue:)).filter { $0.isLayoutItem || seen.insert($0).inserted }
-        guard legacy else { return order }
-        // In 3.0 dividers were implicit. Mermaid lived in the Embed menu.
-        if let embed = order.firstIndex(of: .attachment), !order.contains(.mermaid) {
-            order.insert(.mermaid, at: embed)
-        }
-        var result = [Self]()
-        for item in order {
-            if !result.isEmpty && (result.last == .text || item == .link || item == .width) {
-                result.append(.separator)
+        if version == 0 {
+            // In 3.0 dividers were implicit. Mermaid lived in the Embed menu.
+            if let embed = order.firstIndex(of: .attachment), !order.contains(.mermaid) {
+                order.insert(.mermaid, at: embed)
             }
-            result.append(item)
+            var result = [Self]()
+            for item in order {
+                if !result.isEmpty && (result.last == .text || item == .link || item == .width) {
+                    result.append(.separator)
+                }
+                result.append(item)
+            }
+            order = result
         }
-        return result
+        // Upgrade existing inline formatting groups while respecting a
+        // deliberately empty strip or a strip with only navigation tools.
+        let inline: Set<Self> = [.bold, .italic, .highlight, .strike, .code, .superscript, .subscriptText]
+        if version < 2, let group = order.firstIndex(where: inline.contains) {
+            if !order.contains(.font) { order.insert(.font, at: group) }
+            if !order.contains(.textColor) {
+                order.insert(.textColor, at: order.firstIndex(of: .highlight) ?? group + 1)
+            }
+        }
+        return order
     }
 
     var title: String {
         switch self {
         case .text: return "Paragraph Style"
+        case .font: return "Font"
+        case .textColor: return "Text Color"
         case .bold: return "Bold"
         case .italic: return "Italic"
         case .highlight: return "Highlight"
@@ -60,6 +75,8 @@ enum FormattingTool: String, CaseIterable {
     var symbol: String {
         switch self {
         case .text: return "textformat"
+        case .font: return "textformat.alt"
+        case .textColor: return "paintpalette"
         case .bold: return "bold"
         case .italic: return "italic"
         case .highlight: return "highlighter"

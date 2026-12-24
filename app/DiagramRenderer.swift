@@ -49,7 +49,7 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
             return
         }
         if job.source.utf8.count > 100_000 {
-            finish(.failure(AppError("Diagram exceeds the 100 KB preview limit. Edit it in Raw.")))
+            finish(.failure(AppError("Diagram exceeds the 100 KB preview limit. Click to edit its source.")))
             return
         }
         let timer = DispatchWorkItem { [weak self] in

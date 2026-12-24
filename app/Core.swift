@@ -98,7 +98,7 @@ struct Markdown: Decodable {
 struct Sheet: Decodable {
     struct Rule: Decodable { let col: Int }
     let source: String
-    let headers, alignment: [String]
+    let headers, alignment, rowTitles: [String]
     let rows, values, colors: [[String]]
     let rules: [Rule]
     static func read(_ text: String, action: [String: Any] = [:]) throws -> Sheet {
@@ -146,7 +146,7 @@ struct IndexState: Decodable {
 
 enum FileKind: String {
     case markdown, text, image, audio, video, pdf, document, model, other
-    init(_ path: String) {
+    init(_ path: String, inferType: Bool = true) {
         let ext = (path as NSString).pathExtension.lowercased()
         switch ext {
         case "md", "mdx", "markdown", "mdown", "mkd", "markdn": self = .markdown
@@ -165,7 +165,7 @@ enum FileKind: String {
             "cjs", "mjs", "jsonl", "ipynb", "ex", "jl", "vim":
             self = .text
         default:
-            if let type = UTType(filenameExtension: ext) {
+            if inferType, let type = UTType(filenameExtension: ext) {
                 if type.conforms(to: .image) {
                     self = .image
                 } else if type.conforms(to: .audio) {
@@ -250,6 +250,14 @@ final class Vault: @unchecked Sendable {
     }
     func resolve(_ target: String, from source: String) -> String? {
         try? core("resolve", source, target, vault: handle) as String?
+    }
+    func destination(_ target: String, from source: String) -> (path: String?, url: URL?) {
+        if !MediaTarget(target).isRemote, !target.lowercased().hasPrefix("mailto:"),
+            let path = resolve(target, from: source)
+        {
+            return (path, nil)
+        }
+        return (nil, MediaTarget.externalURL(target))
     }
     func backlinks(_ path: String) throws -> [Entry] { try core("backlinks", path, vault: handle) }
 }

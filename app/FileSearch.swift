@@ -1,8 +1,10 @@
 import Foundation
 
-/// The sidebar and Quick Open each own a search. Only the current request
+/// The sidebar, Quick Open and inline links each own a search. Only the current request
 /// may replace its rows, display an error, or act on a pending Return.
 final class FileSearch {
+    private let limit: Int
+    private let delay: TimeInterval
     private(set) var query: String?
     private(set) var matches = [Entry]()
     private(set) var message = ""
@@ -15,6 +17,11 @@ final class FileSearch {
     var onChange: (() -> Void)?
     var onReturn: (() -> Void)?
     var isPending: Bool { pending != nil }
+
+    init(limit: Int = 150, delay: TimeInterval = 0.055) {
+        self.limit = limit
+        self.delay = delay
+    }
 
     func discard() {
         guard query != nil else { return }
@@ -65,8 +72,8 @@ final class FileSearch {
     private func schedule() {
         guard let vault, let query else { return }
         let id = generation
-        let job = DispatchWorkItem { [weak self, names] in
-            let result = Result { try vault.search(query, names: names, limit: 150) }
+        let job = DispatchWorkItem { [weak self, names, limit] in
+            let result = Result { try vault.search(query, names: names, limit: limit) }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == id else { return }
                 self.pending = nil
@@ -88,6 +95,6 @@ final class FileSearch {
             }
         }
         pending = job
-        vault.searching.asyncAfter(deadline: .now() + 0.055, execute: job)
+        vault.searching.asyncAfter(deadline: .now() + delay, execute: job)
     }
 }

@@ -38,6 +38,11 @@ final class NoteTextView: NSTextView {
     // The native manager would replay a second edit in projected coordinates.
     // All note edits (including text input) use SourceEditor.undo instead.
     override var undoManager: UndoManager? { nil }
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        editor?.suggestions.dismiss()
+        return true
+    }
     override func mouseDown(with event: NSEvent) {
         if editor?.handleClick(event) == true { return }
         super.mouseDown(with: event)
@@ -156,10 +161,14 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     let undo = UndoManager()
     private final class TextPatch {
         var range: NSRange
+        weak var previous: TextPatch?
+        var calculations: [(range: NSRange, previous: String)] = []
         var lastEdit = ProcessInfo.processInfo.systemUptime
         init(_ range: NSRange) { self.range = range }
     }
     private var typingPatch: TextPatch?
+    private var latestPatch: TextPatch?
+    private var pendingCalculation = false
     private var attachmentPositions = [UUID: NSRange]()
     private(set) var source = ""
     private(set) var positions = LineIndex()
@@ -169,7 +178,10 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         didSet { if markdown { onModeChanged?(live) } }
     }
     private var requestedLive = true
-    private(set) var model = Markdown()
+    private var hasCalculations = false
+    private(set) var model = Markdown() {
+        didSet { hasCalculations = model.spans.contains { $0.kind == "mathResult" } }
+    }
     private(set) var projection = Projection(source: "", model: Markdown(), live: false, active: nil, folded: [])
     private(set) var folds = Set<Int>()
     private(set) var large = false
@@ -184,7 +196,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     var onOpen: ((String) -> Void)?
     var onSearch: ((String) -> Void)?
     var onAttachments: (([IncomingAttachment]) -> Void)?
-    var onWiki: ((NSRange) -> Void)?
+    lazy var suggestions = EditorSuggestions(self)
     var onNotice: ((String) -> Void)?
     var makeBlock: ((Block, String) -> InlineContent?)?
 
@@ -194,6 +206,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     private(set) var revision = 0
     private var parsed = 0
     private var lastWidth: CGFloat = 0
+    private var lastMediaHeight: CGFloat = 0
     private var pendingChange: (NSRange, String)?
     private var scheduled: DispatchWorkItem?
     private var repaint: DispatchWorkItem?
@@ -269,12 +282,14 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         ) { [weak self] _ in
             self?.styleVisible()
             self?.updateEmbeds()
+            self?.suggestions.position()
         }
     }
     required init?(coder: NSCoder) { fatalError() }
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
     func load(_ content: String, path: String, live requested: Bool, prepared: PreparedSource? = nil) {
+        suggestions.dismiss()
         updating = true
         scheduled?.cancel()
         repaint?.cancel()
@@ -294,6 +309,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         editingLine = nil
         folds.removeAll()
         typingPatch = nil
+        latestPatch = nil
+        pendingCalculation = false
         undo.removeAllActions()
         attachmentPositions.removeAll()
         pendingChange = nil
@@ -301,10 +318,12 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         model = input.model
         localTyping = false
         parsed = revision
+        var start = NSRange(location: 0, length: 0)
+        recalculate(&start)
         lastWidth = 0
         setInsets()
         updating = false
-        redraw(selection: NSRange(location: 0, length: 0), keepScroll: false)
+        redraw(selection: start, keepScroll: false)
         scroll.contentView.scroll(to: .zero)
         scroll.reflectScrolledClipView(scroll.contentView)
     }
@@ -313,7 +332,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         super.layout()
         guard bounds.width > 0, !updating else { return }
         let changed = setInsets()
-        if changed && !activeBlocks.isEmpty {
+        let resizedMedia = abs(lastMediaHeight - viewportHeight) > 1 && embeds.contains { $0 is EmbedWidget }
+        if (changed && !activeBlocks.isEmpty) || resizedMedia {
             repaint?.cancel()
             let job = DispatchWorkItem { [weak self] in self?.redraw() }
             repaint = job
@@ -321,6 +341,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         let height = viewportHeight
         if text.minSize.height != height { text.minSize.height = height }
+        suggestions.position()
     }
 
     @discardableResult private func setInsets() -> Bool {
@@ -337,6 +358,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     func setLive(_ value: Bool) {
         guard markdown else { return }
+        suggestions.dismiss()
         if large && value {
             onNotice?("Live view is paused above 1 MiB. You can still edit the Markdown source.")
             return
@@ -435,6 +457,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         lastBlockSource.removeAll()
         var retained = Set<ObjectIdentifier>()
         var placements = [(Int, InlineContent, NSSize)]()
+        lastMediaHeight = viewportHeight
         for c in projection.changes where c.visible.length == 1 {
             guard let b = c.block, b.kind != "meta" else { continue }
             let content = source.slice(c.raw)
@@ -466,10 +489,12 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             }
             widget.onSource = { [weak self, weak widget] in
                 guard let self, let widget, let raw = self.rangeFor(widget) else { return }
-                self.focus(NSRange(location: raw.location, length: 0))
+                let start = widget is DiagramWidget ? self.source.line(at: raw.location).end : raw.location
+                self.focus(NSRange(location: min(start, raw.end), length: 0))
             }
             widget.onOpen = onOpen
             widget.onHeightChange = { [weak self] in self?.redraw() }
+            (widget as? EmbedWidget)?.maximumMediaHeight = max(72, lastMediaHeight - 46)
             let size = widget.preferredSize(width: max(80, lastWidth - 3))
             let spacer = NSTextAttachment(data: nil, ofType: nil)
             spacer.bounds = NSRect(origin: .zero, size: size)
@@ -690,6 +715,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         revision += 1
         let selection = sourceSelection
         let caret = selection.location
+        pendingCalculation = pendingCalculation || hasCalculations || inserted.contains("<!--calc-->")
         let sizeChanged = reconsiderSize()
         editingLine = live ? source.line(at: caret) : nil
         if sizeChanged && large {
@@ -700,19 +726,12 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         onChanged?(source)
         scheduleParse()
-        if !text.hasMarkedText(), markdown, inserted == "[", caret >= 2,
-            source.slice(NSRange(location: caret - 2, length: 2)) == "[["
-        {
-            let stamp = revision
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.revision == stamp else { return }
-                self.onWiki?(NSRange(location: caret - 2, length: 2))
-            }
-        }
+        suggestions.typed(inserted)
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
         guard !updating, pendingChange == nil else { return }
+        suggestions.selectionChanged()
         selectionTick += 1
         let tick = selectionTick
         DispatchQueue.main.async { [weak self] in
@@ -743,7 +762,9 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
 
     private func syncModel() {
-        scheduled?.cancel()
+        // Moving the caret or folding a section while a calculation is
+        // pending must not cancel its update. Stale revisions are ignored.
+        if !pendingCalculation { scheduled?.cancel() }
         if parsed != revision {
             if markdown && !large { model = (try? .parse(source)) ?? Markdown() }
             parsed = revision
@@ -766,12 +787,16 @@ final class SourceEditor: Panel, NSTextViewDelegate {
                 guard let self, self.revision == stamp, !self.text.hasMarkedText() else { return }
                 self.model = doc
                 self.parsed = stamp
-                if !self.localTyping
-                    || !self.repaintLines([self.editingLine].compactMap { $0 }, selection: self.sourceSelection)
+                var selection = self.sourceSelection
+                let corrected = self.recalculate(&selection)
+                if corrected || !self.localTyping
+                    || !self.repaintLines([self.editingLine].compactMap { $0 }, selection: selection)
                 {
-                    self.redraw()
+                    self.redraw(selection: selection)
                 }
+                if corrected { self.onChanged?(self.source) }
                 self.localTyping = false
+                self.suggestions.parsed()
             }
         }
         scheduled = job
@@ -792,12 +817,26 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         let original = source.slice(range)
         let patch = TextPatch(NSRange(location: range.location, length: inserted.units))
+        if !undo.isUndoing { patch.previous = latestPatch }
+        latestPatch = patch
         typingPatch = single ? patch : nil
         let standalone = !undo.isUndoing && !undo.isRedoing && undo.groupingLevel == 0
         if standalone { undo.beginUndoGrouping() }
         undo.registerUndo(withTarget: self) { editor in
+            // Restore derived values first so the original edit's offsets
+            // are valid even if a result earlier in the note gained digits.
+            editor.restoreCalculations(patch)
             editor.replace(
                 patch.range, with: original, select: NSRange(location: range.end, length: 0), reveal: reveal)
+            if editor.undo.isUndoing {
+                // Two distinct edits may arrive before a parse. Undo then
+                // computes the intermediate answers for the first time.
+                // Both Undo and Redo leave that state via its original offsets.
+                if let calculated = editor.latestPatch?.calculations, !calculated.isEmpty {
+                    patch.previous?.calculations = calculated
+                }
+                editor.latestPatch = patch.previous
+            }
         }
         undo.setActionName(typing ? "Typing" : "Edit")
         if standalone { undo.endUndoGrouping() }
@@ -820,18 +859,84 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             })
     }
 
+    // Calculated values are ordinary text on disk. Only Tab-accepted
+    // results are eligible, and every update belongs to its input's undo.
+    @discardableResult private func recalculate(_ selection: inout NSRange) -> Bool {
+        pendingCalculation = false
+        guard hasCalculations, !large else { return false }
+        let original = source.ns
+        let changes = model.spans.filter {
+            $0.kind == "mathResult" && $0.end <= original.length && original.substring(with: $0.range) != $0.arg
+        }
+        guard !changes.isEmpty else { return false }
+        let buffer = NSMutableString(string: source)
+        var low = selection.location
+        var high = selection.end
+        // Parser emits answer spans in source order. Apply in descending
+        // order and store the inverse operations in their execution order.
+        for edit in changes.reversed() {
+            let delta = edit.arg.units - edit.range.length
+            func moved(_ offset: Int) -> Int {
+                if offset <= edit.start { return offset }
+                if offset < edit.end { return edit.start + min(offset - edit.start, edit.arg.units) }
+                return offset + delta
+            }
+            low = moved(low)
+            high = moved(high)
+            let after = NSRange(location: edit.start, length: edit.arg.units)
+            latestPatch?.calculations.append((after, original.substring(with: edit.range)))
+            shiftSourceMarkers(edit.range, by: delta)
+            buffer.replaceCharacters(in: edit.range, with: edit.arg)
+        }
+        typingPatch = nil
+        source = buffer as String
+        positions = LineIndex(source)
+        selection = NSRange(location: low, length: high - low)
+        if editingLine != nil { editingLine = source.line(at: low) }
+        revision += 1
+        reconsiderSize()
+        syncModel()
+        return true
+    }
+
+    private func restoreCalculations(_ patch: TextPatch) {
+        guard !patch.calculations.isEmpty else { return }
+        let buffer = NSMutableString(string: source)
+        for edit in patch.calculations.reversed() {
+            shiftSourceMarkers(edit.range, by: edit.previous.units - edit.range.length)
+            buffer.replaceCharacters(in: edit.range, with: edit.previous)
+        }
+        source = buffer as String
+        positions = LineIndex(source)
+    }
+
+    // A file switch or quit can precede the background parse. Flush the
+    // latest results before the storage layer finishes its coordinated write.
+    func finishCalculations() {
+        guard pendingCalculation, !large, !text.hasMarkedText() else { return }
+        scheduled?.cancel()
+        syncModel()
+        var selection = sourceSelection
+        if recalculate(&selection) {
+            redraw(selection: selection)
+            onChanged?(source)
+        }
+    }
+
     func replace(_ range: NSRange, with replacement: String, select: NSRange? = nil, reveal: Bool = true) {
         guard text.isEditable, range.end <= source.units, !replacement.utf8.contains(0) else { return }
+        suggestions.dismiss()
         registerEdit(range, text: replacement, reveal: reveal)
         shiftSourceMarkers(range, by: replacement.units - range.length)
         positions.replace(range, with: replacement)
         source = source.replacing(range, with: replacement)
         revision += 1
         reconsiderSize()
-        let selection = (select ?? NSRange(location: range.location + replacement.units, length: 0)).clamped(
+        var selection = (select ?? NSRange(location: range.location + replacement.units, length: 0)).clamped(
             to: source.units)
         editingLine = reveal && live ? source.line(at: selection.location) : nil
         syncModel()
+        recalculate(&selection)
         redraw(selection: selection)
         if reveal {
             window?.makeFirstResponder(text)
@@ -841,6 +946,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
 
     func focus(_ range: NSRange, edit: Bool = true, revealSyntax: Bool = false) {
+        suggestions.dismiss()
         typingPatch = nil
         let r = range.clamped(to: source.units)
         let canPatch = parsed == revision && folds.isEmpty
@@ -940,6 +1046,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if markdown && !text.hasMarkedText() {
+            if suggestions.handle(commandSelector) { return true }
             if commandSelector == #selector(NSResponder.insertBacktab(_:)) { return indentList(outdent: true) }
             if commandSelector == #selector(NSResponder.insertTab(_:)) { return indentList(outdent: false) }
         }
@@ -1062,19 +1169,41 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
 
     func highlight(_ color: String? = "yellow") {
-        let selection = sourceSelection
         let prefix = color.map { $0 == "yellow" ? "==" : "==\($0):" } ?? ""
-        let suffix = color == nil ? "" : "=="
+        decorate("highlight", prefix: prefix, suffix: "==")
+    }
+
+    func textColor(_ hex: String?) {
+        guard hex == nil || hex?.range(of: #"^#[0-9a-fA-F]{6}$"#, options: .regularExpression) != nil else { return }
+        decorate("textColor", prefix: hex.map { "<span style=\"color:\($0)\">" } ?? "", suffix: "</span>")
+    }
+
+    func fontFace(_ face: String?) {
+        if let face,
+            face.isEmpty || face.utf8.count > 256
+                || face.rangeOfCharacter(from: CharacterSet(charactersIn: "\";<>\\\r\n{}")) != nil
+        {
+            return
+        }
+        decorate("font", prefix: face.map { "<span style=\"font-family:\($0)\">" } ?? "", suffix: "</span>")
+    }
+
+    private func decorate(_ kind: String, prefix: String, suffix: String) {
+        let selection = sourceSelection
         let current = parsed == revision ? model : (try? Markdown.parse(source)) ?? Markdown()
-        if let mark = current.spans.first(where: {
-            $0.kind == "highlight" && $0.start <= selection.location && $0.end >= selection.end
-        }), let opening = current.spans.first(where: { $0.kind == "hide" && $0.start == mark.start }) {
-            let content = source.slice(NSRange(location: opening.end, length: mark.end - opening.end - 2))
-            let value = prefix + content + suffix
+        if let mark = current.spans.filter({
+            $0.kind == kind && $0.start <= selection.location && $0.end >= selection.end
+        }).min(by: { $0.range.length < $1.range.length }),
+            let opening = current.spans.first(where: { $0.kind == "hide" && $0.start == mark.start }),
+            let closing = current.spans.first(where: { $0.kind == "hide" && $0.end == mark.end }),
+            opening.end <= closing.start
+        {
+            let content = source.slice(NSRange(location: opening.end, length: closing.start - opening.end))
+            let value = prefix.isEmpty ? content : prefix + content + suffix
             if value == source.slice(mark.range) { return }
             replace(
                 mark.range, with: value, select: NSRange(location: mark.start + prefix.units, length: content.units))
-        } else if color != nil {
+        } else if !prefix.isEmpty {
             wrap(prefix, suffix)
         }
     }
@@ -1114,7 +1243,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         let value = paths.map { "![[/\($0.wikiComponent)]]" }.joined(separator: "\n\n")
         insertBlock(value, at: range)
     }
-    func insertBlock(_ value: String, at savedRange: NSRange? = nil) {
+    @discardableResult func insertBlock(_ value: String, at savedRange: NSRange? = nil) -> NSRange {
         let selection = sourceSelection
         let r = savedRange ?? selection
         let left = source.ns.substring(to: r.location)
@@ -1133,6 +1262,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         replace(r, with: replacement, select: restore, reveal: false)
         if let restore, window?.firstResponder === text { focus(restore) }
         text.scrollRangeToVisible(text.selectedRange())
+        return NSRange(location: r.location + before.units, length: value.units)
     }
 
     func insertTable() {
@@ -1188,15 +1318,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
     func copyBlockLink() {
         syncModel()
-        let line = source.line(at: sourceSelection.location)
-        var name = model.spans.first(where: { $0.kind == "blockID" && line.includes($0.start) })?.arg
-        if name == nil {
-            let id = "^" + UUID().uuidString.lowercased().prefix(8)
-            let at = line.end - (source.slice(line).hasSuffix("\n") ? 1 : 0)
-            replace(NSRange(location: at, length: 0), with: " " + id)
-            name = id
-        }
-        copyString("[[/\(path.wikiComponent)#\(name!)]]")
+        copyString(NoteAnchor.blockLink(path: path, source: source, at: sourceSelection.location, model: model))
         onNotice?("Block link copied")
     }
     func zoom(_ delta: CGFloat) {

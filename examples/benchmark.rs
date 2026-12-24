@@ -54,6 +54,27 @@ fn main() -> Result<()> {
         stats.indexed
     );
     let unique = format!("specimen{}", count.saturating_sub(1));
+    // The link popover requests five destinations plus the current file.
+    // Include a common prefix, an exact name, and a mid-word match.
+    for query in ["", "ob", "Observation 3050", "vation 1234"] {
+        let mut samples = vec![];
+        for _ in 0..11 {
+            let now = Instant::now();
+            let matches = vault.search(query, true, 6)?;
+            samples.push(now.elapsed());
+            if count >= 100_000 {
+                assert_eq!(matches.len(), 6);
+                if query == "Observation 3050" {
+                    assert!(matches[0].path.ends_with("/Observation 3050.md"));
+                }
+            }
+        }
+        samples.sort_unstable();
+        println!(
+            "Link lookup {query:?}: median {:?}, slowest {:?}",
+            samples[5], samples[10]
+        );
+    }
     for query in [
         unique.as_str(),
         "Observation 3050",

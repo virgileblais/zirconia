@@ -165,7 +165,7 @@ final class Verification {
         if let start = blocks.first(where: { $0.kind == "embed" })?.start,
             let embed = editor.blockView(at: start) as? EmbedWidget
         {
-            check(embed.preview?.content is NSImageView, "Render SVG in the note")
+            check(embed.preview?.content is ImageViewport, "Render SVG in the note")
             embed.hovered = true
             embed.layoutSubtreeIfNeeded()
             let surface = embed.subviews.compactMap { $0 as? Glass }.first
@@ -315,8 +315,10 @@ final class Verification {
                 table.handleKey(36) && table.row == 2 && table.col == 2 && table.sheet.rows.count == 4,
                 "Return inserts a row beneath the selected cell")
             self.check(
-                table.handleKey(48) && table.row == 3 && table.col == 0 && table.handleKey(48, shift: true)
-                    && table.row == 2 && table.col == 2, "Tab crosses rows in both directions")
+                table.handleKey(48) && table.row == 2 && table.col == 3 && table.handleKey(48, shift: true)
+                    && table.row == 2 && table.col == 2, "Tab appends a column and Shift-Tab returns")
+            table.apply("deleteColumn", atColumn: 3)
+            table.select(2, 2)
             table.apply("deleteRow")
             let beforeMove = table.sheet.source
             table.select(2, -1)
@@ -345,9 +347,10 @@ final class Verification {
                 self.editor.blockView(at: start) === table && table.sheet.values.first?.last == "499.7",
                 "Recalculate without replacing the native grid")
             self.editor.jump("col=C")
-            self.check(table.selectedValues == "499.7\n565.6\n731.2", "Link to a calculated column")
+            self.check(
+                table.selectedValues == table.sheet.headers[2] + "\n499.7\n565.6\n731.2", "Link to a calculated column")
             self.editor.jump("row=3")
-            self.check(table.selectedValues == "Violet\t410\t731.2", "Link to a table row")
+            self.check(table.selectedValues == "\tViolet\t410\t731.2", "Link to a table row")
             table.apply("column")
             table.select(0, 3)
             table.apply("paste", value: "10\t20\r\n15\t35\r\n")
@@ -882,7 +885,7 @@ final class Verification {
                 )
                 self.editor.scroll.reflectScrolledClipView(self.editor.scroll.contentView)
                 self.after(0.65) {
-                    self.check(widgets.last?.preview?.content is NSImageView, "Load the final image after scrolling")
+                    self.check(widgets.last?.preview?.content is ImageViewport, "Load the final image after scrolling")
                     self.check(widgets.dropFirst(audio ? 2 : 1).first?.preview == nil, "Release distant decoded images")
                     if let image = widgets.last {
                         image.resizeEmbed(by: NSSize(width: -30, height: 20), done: false)
@@ -956,7 +959,7 @@ final class Verification {
                 }
                 self.after(1.8) {
                     self.check(
-                        embed.preview?.content is NSImageView && embed.frame.height == 210,
+                        embed.preview?.content is ImageViewport && embed.frame.height == 210,
                         "Render an attachment that arrives after its note")
                     self.check(
                         self.editor.source == content && !self.app.edited,
@@ -1054,7 +1057,7 @@ final class Verification {
                 self.check(
                     path.hasPrefix("Attachments/Pasted image ") && path.hasSuffix(".png") && bytes == png,
                     "Preserve original image bytes in the vault")
-                self.check(image.preview?.content is NSImageView, "Display the pasted image in Live mode")
+                self.check(image.preview?.content is ImageViewport, "Display the pasted image in Live mode")
                 self.editor.undo.undo()
                 self.check(
                     self.editor.source == original && self.fm.fileExists(atPath: file.path),

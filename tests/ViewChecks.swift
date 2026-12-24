@@ -1,12 +1,19 @@
 import AppKit
+import simd
 
-/// Exercise AppKit views without an application event loop, window or input events.
-/// AppKit may allocate private, hidden text services. Nothing may be ordered onscreen.
+/// Exercise AppKit without an application event loop or onscreen windows.
+/// A hidden host provides a real field editor for native table tests.
 @MainActor @main struct ViewChecks {
     static func main() throws {
         checkFocus()
         try testToolbar()
         try testSearch()
+        testImageFit()
+        testCube()
+        testInlineDiagrams()
+        testMathInput()
+        try testTableInput()
+        try testTableInsideNote()
         testCaret()
         testHeadingTransitions()
         testWorkspace()
@@ -41,12 +48,51 @@ import AppKit
         }
         precondition(item.submenu == nil && item.action != nil)
         precondition(toolbar.buttons[.mermaid]?.isHidden == false)
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        editor.load("Sample", path: "Highlights.md", live: true)
+        editor.focus(NSRange(location: 0, length: 6))
+        toolbar.editor = editor
+        toolbar.highlight.run?()
+        precondition(editor.source == "==Sample==")
+        let button = toolbar.highlight
+        let point = toolbar.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), from: button)
+        guard let colors = toolbar.highlightMenu(at: point), colors.indexOfItem(withTitle: "Green") >= 0 else {
+            throw AppError("Highlighter context menu was unreachable")
+        }
+        colors.performActionForItem(at: colors.indexOfItem(withTitle: "Green"))
+        precondition(editor.source == "==green:Sample==")
+        colors.performActionForItem(at: colors.indexOfItem(withTitle: "Remove Highlight"))
+        precondition(editor.source == "Sample" && toolbar.highlightMenu(at: .zero) == nil)
+        precondition(toolbar.buttons[.textColor]?.isHidden == false && toolbar.buttons[.font]?.isHidden == false)
+        let foreground = toolbar.submenu(.textColor)!
+        foreground.performActionForItem(at: foreground.indexOfItem(withTitle: "Red"))
+        precondition(editor.source == "<span style=\"color:#E04343\">Sample</span>")
+        foreground.performActionForItem(at: foreground.indexOfItem(withTitle: "Blue"))
+        precondition(editor.source == "<span style=\"color:#3478F6\">Sample</span>")
+        foreground.performActionForItem(at: foreground.indexOfItem(withTitle: "Use Default Text Color"))
+        precondition(editor.source == "Sample")
+        let fonts = FontPicker()
+        _ = fonts.view
+        fonts.filter("menlo regular")
+        precondition(fonts.faces.contains("Menlo-Regular") && fonts.table.numberOfRows == fonts.faces.count)
+        fonts.choose = { [weak editor] in editor?.fontFace($0) }
+        precondition(
+            fonts.control(fonts.search, textView: editor.text, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        precondition(editor.source == "<span style=\"font-family:Menlo-Regular\">Sample</span>")
+        editor.fontFace("Georgia")
+        precondition(editor.source == "<span style=\"font-family:Georgia\">Sample</span>")
+        editor.fontFace(nil)
+        precondition(editor.source == "Sample")
+        fonts.filter("zz-no-such-font-zz")
+        precondition(fonts.table.numberOfRows == 0)
         let narrow: CGFloat = 176
         toolbar.fit(in: narrow)
         toolbar.layoutSubtreeIfNeeded()
         precondition(toolbar.buttons[.mermaid]?.isHidden == true)
         precondition(toolbar.moreMenu().items.filter { $0.title == FormattingTool.mermaid.title }.count == 1)
         toolbar.restore([])
+        toolbar.layoutSubtreeIfNeeded()
+        precondition(toolbar.highlightMenu(at: point) == nil)
         toolbar.appendOrReveal(.bold)
         toolbar.appendOrReveal(.spacer)
         toolbar.appendOrReveal(.spacer)
@@ -65,9 +111,28 @@ import AppKit
         defer { try? FileManager.default.removeItem(at: path) }
         try Data("glass".utf8).write(to: folder.appendingPathComponent("Light.md"))
         try Data("glass wave".utf8).write(to: folder.appendingPathComponent("Color.md"))
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent("One/Two"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent("Closed"), withIntermediateDirectories: true)
+        try Data().write(to: folder.appendingPathComponent("One/Two/Deep.md"))
+        try Data().write(to: folder.appendingPathComponent("Closed/Hidden.md"))
         let vault = try Vault(root: folder, cache: path.appendingPathComponent("cache"))
         try vault.scan()
-        nav.use(vault, expanded: [], order: FileOrder())
+        try testInlineLinks(vault)
+        nav.use(vault, expanded: ["One", "One/Two"], order: FileOrder())
+        let loaded = Date().addingTimeInterval(4)
+        while nav.row(for: "One/Two/Deep.md") == nil && loaded.timeIntervalSinceNow > 0 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(nav.row(for: "One/Two/Deep.md") != nil)
+        for _ in 0..<2 {
+            nav.toggleFolders()
+            precondition(nav.expandedPaths.isEmpty && nav.row(for: "One/Two/Deep.md") == nil)
+            nav.toggleFolders()
+            precondition(nav.expandedPaths.sorted() == ["One", "One/Two"])
+            precondition(nav.row(for: "One/Two/Deep.md") != nil && nav.row(for: "Closed/Hidden.md") == nil)
+        }
         let results = nav.subviews.compactMap { $0 as? Results }.first!
         let scroll = results.subviews.compactMap { $0 as? NSScrollView }.first!
         let table = scroll.documentView as! NSTableView
@@ -91,6 +156,249 @@ import AppKit
                 precondition(results.subviews.compactMap { $0 as? NSTextField }.allSatisfy(\.isHidden))
             }
         }
+        checkFocus()
+    }
+
+    private static func testInlineLinks(_ vault: Vault) throws {
+        let frame = NSRect(x: 0, y: 0, width: 640, height: 440)
+        let host = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer {
+            host.contentView = nil
+            host.close()
+        }
+        let editor = SourceEditor(frame: frame)
+        host.contentView = editor
+        editor.suggestions.repository = { vault }
+        let text = editor.text
+        func start(_ s: String, offset: Int? = nil, live: Bool = true) {
+            editor.load(s, path: "Light.md", live: live)
+            editor.layoutSubtreeIfNeeded()
+            editor.focus(NSRange(location: offset ?? s.units, length: 0))
+        }
+        func type(_ s: String) { text.insertText(s, replacementRange: text.selectedRange()) }
+        func waitForResults() {
+            let limit = Date().addingTimeInterval(3)
+            while editor.suggestions.pending && limit.timeIntervalSinceNow > 0 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            precondition(!editor.suggestions.pending && host.firstResponder === text)
+        }
+        start("- look at ")
+        type("[")
+        type("[")
+        waitForResults()
+        precondition(editor.suggestions.entries.count == 3)
+        let panel = editor.subviews.compactMap { $0 as? Glass }.first!
+        precondition(!panel.isHidden && editor.bounds.contains(panel.frame))
+        text.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        precondition(editor.suggestions.index == 1)
+        text.doCommand(by: #selector(NSResponder.moveUp(_:)))
+        precondition(editor.suggestions.index == 0)
+        type("D")
+        type("ee")
+        type("p")
+        waitForResults()
+        precondition(editor.suggestions.entries.map(\.path) == ["One/Two/Deep.md"])
+        text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(editor.source == "- look at [[/One/Two/Deep.md|Deep]]")
+        precondition(panel.superview == nil && editor.suggestions.entries.isEmpty)
+        text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(editor.source.hasPrefix("\t- look at "))
+        start("![[]]", offset: 3, live: false)
+        type("Color")
+        precondition(editor.suggestions.pending)
+        text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        waitForResults()
+        precondition(editor.source == "![[/Color.md]]")
+        start("[[#Topic|old title]]", offset: 2)
+        type("Deep")
+        waitForResults()
+        text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(editor.source == "[[/One/Two/Deep.md#Topic|old title]]")
+        start("- ")
+        type("[[notfound")
+        waitForResults()
+        precondition(editor.suggestions.entries.isEmpty)
+        text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(editor.source == "\t- [[notfound")
+        start("~~~js\nlet x = \n~~~", offset: 14)
+        type("[[")
+        precondition(!editor.suggestions.pending)
+        start("")
+        type("[[Color")
+        text.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        precondition(!editor.suggestions.pending)
+        type("]]")
+        precondition(editor.source == "[[Color]]")
+        start("")
+        type("[[Hidden")
+        start("A different note")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        precondition(editor.source == "A different note" && editor.suggestions.entries.isEmpty)
+        precondition(LinkDraft("\\[[", caret: 3) == nil)
+        precondition(LinkDraft("[[Title|alias", caret: 13) == nil)
+        precondition(LinkDraft("[[C", caret: 3)?.link(to: Entry(path: "C# [1].md")) == "[[/C%23 %5B1%5D.md]]")
+        checkFocus()
+    }
+
+    private static func testMathInput() {
+        let frame = NSRect(x: 0, y: 0, width: 620, height: 440)
+        let host = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer {
+            host.contentView = nil
+            host.close()
+        }
+        let editor = SourceEditor(frame: frame)
+        host.contentView = editor
+        let text = editor.text
+        func start(_ s: String) {
+            editor.load(s, path: "Math notes.md", live: true)
+            editor.layoutSubtreeIfNeeded()
+            editor.focus(NSRange(location: s.units, length: 0))
+        }
+        func type(_ s: String) { text.insertText(s, replacementRange: text.selectedRange()) }
+        func tab() { text.doCommand(by: #selector(NSResponder.insertTab(_:))) }
+        func awaitAnswer(_ result: String) {
+            let limit = Date().addingTimeInterval(3)
+            while editor.suggestions.answer == nil && limit.timeIntervalSinceNow > 0 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            precondition(editor.suggestions.answer == result && host.firstResponder === text)
+            let hint = editor.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == result }
+            precondition(hint?.isHidden == false && hint?.textColor == .secondaryLabelColor)
+            precondition(editor.bounds.contains(hint!.frame))
+        }
+        start("12*8")
+        type("=")
+        awaitAnswer("96")
+        precondition(text.string == "12*8=" && editor.source == text.string)
+        type("97")
+        precondition(editor.suggestions.answer == nil && editor.source == "12*8=97")
+        start("- 12*8")
+        type("=")
+        tab()
+        precondition(editor.source == "- 12*8=96<!--calc-->" && text.string == "- 12*8=96")
+        precondition(editor.sourceSelection == NSRange(location: editor.source.units, length: 0))
+        editor.undo.undo()
+        precondition(editor.source == "- 12*8=")
+        editor.undo.redo()
+        precondition(editor.source == "- 12*8=96<!--calc-->")
+        text.deleteBackward(nil)
+        precondition(editor.source == "- 12*8=9" && editor.suggestions.answer == nil)
+        start("- missing")
+        type("=")
+        tab()
+        precondition(editor.source == "\t- missing=")
+        start("x = 3\nspeed = 4 * x\nspeed * 8")
+        type("=")
+        awaitAnswer("96")
+        tab()
+        precondition(text.string == "x = 3\nspeed = 4 * x\nspeed * 8=96")
+        let first = editor.source
+        editor.replace(first.ns.range(of: "3"), with: "42")
+        precondition(text.string == "x = 42\nspeed = 4 * x\nspeed * 8=1344")
+        let second = editor.source
+        editor.undo.undo()
+        precondition(editor.source == first)
+        editor.undo.redo()
+        precondition(editor.source == second)
+        editor.replace(second.ns.range(of: "* 8"), with: "/ 0")
+        precondition(text.string.hasSuffix("speed / 0=?"))
+        editor.undo.undo()
+        precondition(editor.source == second)
+        editor.setLive(false)
+        precondition(text.string.hasSuffix("speed * 8=1344<!--calc-->"))
+        editor.setLive(true)
+        precondition(!text.string.contains("<!--"))
+        // Reopen a note edited elsewhere and update results before and
+        // after the active line without disturbing the user's selection.
+        start("📏: speed*8=1<!--calc-->\nspeed=2*x\nx=3\nx*10=1<!--calc-->")
+        let old = editor.source
+        precondition(
+            text.string == "📏: speed*8=48\nspeed=2*x\nx=3\nx*10=30",
+            "Live \(text.string.debugDescription), source \(editor.source.debugDescription)")
+        var saved = ""
+        editor.onChanged = { saved = $0 }
+        editor.focus(NSRange(location: old.ns.range(of: "x=3").location + 2, length: 1))
+        type("202")
+        let limit = Date().addingTimeInterval(3)
+        while !saved.contains("2020<!--") && limit.timeIntervalSinceNow > 0 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(text.string == "📏: speed*8=3232\nspeed=2*x\nx=202\nx*10=2020")
+        precondition(saved == editor.source && saved.contains("3232<!--calc-->"))
+        precondition(editor.sourceSelection.location == saved.ns.range(of: "x=202").end)
+        let revised = saved
+        for _ in 0..<2 {
+            editor.undo.undo()
+            precondition(editor.source == old && saved == old)
+            editor.undo.redo()
+            precondition(editor.source == revised && saved == revised)
+        }
+        editor.focus(NSRange(location: revised.ns.range(of: "x=202").location + 2, length: 3))
+        type("5")
+        editor.finishCalculations()
+        precondition(text.string == "📏: speed*8=80\nspeed=2*x\nx=5\nx*10=50")
+        precondition(saved == editor.source)
+        editor.onChanged = nil
+        // Two disjoint edits before the debounced calculation finishes.
+        start("x*y=6<!--calc-->\nx=2\ny=3")
+        let initial = editor.source
+        editor.focus(NSRange(location: editor.source.ns.range(of: "x=2").end - 1, length: 1))
+        type("23")
+        editor.focus(NSRange(location: editor.source.ns.range(of: "y=3").end - 1, length: 1))
+        type("4")
+        editor.finishCalculations()
+        precondition(text.string == "x*y=92\nx=23\ny=4")
+        for _ in 0..<3 {
+            editor.undo.undo()
+            precondition(text.string == "x*y=69\nx=23\ny=3")
+            editor.undo.undo()
+            precondition(editor.source == initial, editor.source)
+            editor.undo.redo()
+            precondition(text.string == "x*y=69\nx=23\ny=3")
+            editor.undo.redo()
+            precondition(text.string == "x*y=92\nx=23\ny=4")
+        }
+        // Alternate input widths across multiple pending and completed
+        // parses, then walk the entire history without losing coordinates.
+        var states = [text.string]
+        var x = 23
+        var y = 4
+        for (i, value) in [1, 114, 900, 81, 6, 3, 11, 20, 4, 5, 160].enumerated() {
+            let editX = i.isMultiple(of: 2)
+            let oldValue = String(editX ? x : y)
+            let start = editor.source.ns.range(of: editX ? "x=" : "y=", options: .backwards).end
+            editor.focus(NSRange(location: start, length: oldValue.units))
+            type(String(value))
+            if editX { x = value } else { y = value }
+            if i.isMultiple(of: 3) { editor.finishCalculations() }
+            states.append("x*y=\(x*y)\nx=\(x)\ny=\(y)")
+        }
+        editor.finishCalculations()
+        precondition(text.string == states.last!)
+        for _ in 0..<2 {
+            for expected in states.dropLast().reversed() {
+                editor.undo.undo()
+                precondition(text.string == expected, "\(text.string) instead of \(expected)")
+            }
+            for expected in states.dropFirst() {
+                editor.undo.redo()
+                precondition(text.string == expected, "\(text.string) instead of \(expected)")
+            }
+        }
+        start("2*3")
+        type("=")
+        type("manual")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        precondition(editor.suggestions.answer == nil && editor.source == "2*3=manual")
+        start("2*3")
+        type("=")
+        text.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        precondition(editor.suggestions.answer == nil && editor.source == "2*3=")
         checkFocus()
     }
 
@@ -133,6 +441,263 @@ import AppKit
             }
         }
         checkFocus()
+    }
+
+    private static func testTableInput() throws {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 680, height: 240)
+        let host = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer {
+            host.contentView = nil
+            host.close()
+        }
+        let source = "| Unit | Qty | Cost |\n|---|---|---|\n| 6 | 2 | =A1*B1 |\n| 8 | 1 | =A2*B2 |"
+        let table = try TableWidget(raw: source)
+        host.contentView = table
+        table.layoutSubtreeIfNeeded()
+        guard let grid = table.subviews.compactMap({ $0 as? NSScrollView }).first?.documentView as? NSTableView else {
+            throw AppError("Missing table grid")
+        }
+        func click(_ row: Int, _ column: Int, count: Int = 1, eventType: NSEvent.EventType = .leftMouseDown) {
+            let target: NSView = row == -1 ? grid.headerView! : grid
+            let cell =
+                row == -1
+                ? grid.headerView!.headerRect(ofColumn: column + 1)
+                : grid.frameOfCell(atColumn: column + 1, row: row)
+            let point = target.convert(NSPoint(x: cell.midX, y: cell.midY), to: nil)
+            let event = NSEvent.mouseEvent(
+                with: eventType, location: point, modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil,
+                eventNumber: 1, clickCount: count, pressure: 1)!
+            if row >= 0 {
+                let hit = table.hitTest(table.superview!.convert(point, from: nil))
+                precondition(hit === grid, "A cell label intercepted the click")
+            }
+            switch eventType {
+            case .leftMouseDragged: target.mouseDragged(with: event)
+            case .leftMouseUp: target.mouseUp(with: event)
+            default: target.mouseDown(with: event)
+            }
+        }
+        click(0, 2, count: 2)
+        guard let field = host.firstResponder as? NSTextView, field.isFieldEditor, field.string == "=A1*B1" else {
+            throw AppError("Double-click editing did not show the source formula")
+        }
+        field.insertText("=A1+B1", replacementRange: NSRange(location: 0, length: field.string.units))
+        host.makeFirstResponder(nil)
+        precondition(table.sheet.values[0][2] == "8" && !table.isActive)
+        click(0, 1)
+        guard host.firstResponder === grid,
+            let key = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                characters: "9", charactersIgnoringModifiers: "9", isARepeat: false, keyCode: 25)
+        else { throw AppError("The table did not take focus") }
+        grid.keyDown(with: key)
+        guard (host.firstResponder as? NSTextView)?.string == "9" else { throw AppError("First keystroke lost") }
+        host.makeFirstResponder(nil)
+        precondition(table.sheet.rows[0][1] == "9" && table.sheet.values[0][2] == "15")
+        for (row, col, name) in [(1, -1, "South"), (-1, 1, "Count")] {
+            click(row, col, count: 2)
+            let field = host.firstResponder as! NSTextView
+            field.insertText(name, replacementRange: field.selectedRange())
+            host.makeFirstResponder(nil)
+        }
+        precondition(table.sheet.headers == ["Unit", "Count", "Cost"] && table.sheet.rowTitles == ["", "South"])
+        precondition(table.sheet.rows[1] == ["8", "1", "=A2*B2"])
+        let reopened = try Sheet.read(table.sheet.source)
+        precondition(reopened.rowTitles == ["", "South"] && reopened.values[0][2] == "15")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        click(1, 2)
+        click(0, 1, eventType: .leftMouseDragged)
+        click(0, 1, eventType: .leftMouseUp)
+        precondition(table.selectedValues == "9\t15\n1\t8")
+        precondition(table.menuForSelection().item(withTitle: "Cut") != nil)
+        table.writeSelection(to: board, cut: true)
+        precondition(board.string(forType: .string) == "9\t15\n1\t8")
+        precondition(table.sheet.rows == [["6", "", ""], ["8", "", ""]])
+        table.paste(from: board)
+        precondition(table.sheet.rows == reopened.rows)
+        table.select(0, 1)
+        precondition(table.handleKey(125, shift: true) && table.handleKey(124, shift: true))
+        precondition(table.selectedValues == "9\t15\n1\t8")
+        var edits = 0
+        table.onChange = { _ in edits += 1 }
+        click(0, 1)
+        click(0, 0, eventType: .leftMouseDragged)
+        click(0, 0, eventType: .leftMouseUp)
+        precondition(edits == 1 && table.sheet.rows[0] == ["9", "=A1+A1", ""])
+        table.select(0, 0)
+        precondition(table.apply("paste", value: "6\t9\t=A1+B1\n8\t1\t=A2*B2"))
+        table.onChange = nil
+        table.select(-1, 2)
+        table.writeSelection(to: board, cut: false)
+        precondition(board.string(forType: .string) == "Cost\n15\n8")
+        table.writeSelection(to: board, cut: true)
+        precondition(table.sheet.headers == ["Unit", "Count"])
+        precondition(table.apply("column"))
+        table.select(1, 2)
+        table.paste(from: board)
+        precondition(table.sheet.rows == reopened.rows && table.sheet.headers == reopened.headers)
+        table.select(1, -1)
+        table.writeSelection(to: board, cut: false)
+        precondition(board.string(forType: .string) == "South\t8\t1\t8")
+        table.writeSelection(to: board, cut: true)
+        precondition(table.sheet.rowTitles == [""])
+        precondition(table.apply("row"))
+        table.select(1, 2)
+        table.paste(from: board)
+        precondition(table.sheet.rows == reopened.rows && table.sheet.rowTitles == reopened.rowTitles)
+        table.select(1, 1)
+        table.writeSelection(to: board, cut: true)
+        precondition(table.sheet.rows[1][1].isEmpty && board.string(forType: .string) == "1")
+        table.paste(from: board)
+        precondition(table.sheet.rows == reopened.rows)
+        click(1, 2, count: 2)
+        (host.firstResponder as? NSTextView)?.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(table.row == 1 && table.col == 3 && table.sheet.headers.count == 4)
+        host.makeFirstResponder(nil)
+        click(-1, 3, count: 2)
+        let last = host.firstResponder as! NSTextView
+        last.insertText("Final", replacementRange: last.selectedRange())
+        last.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(table.sheet.headers[3] == "Final" && table.sheet.headers.count == 5 && table.col == 4)
+        host.makeFirstResponder(nil)
+        table.select(-1, 4)
+        precondition(table.handleKey(51) && table.sheet.headers.count == 4)
+        table.select(0, -1)
+        precondition(table.handleKey(117) && table.sheet.rowTitles == ["South"])
+        precondition(table.sheet.rows[0][2] == "=A1*B1")
+        checkFocus()
+    }
+
+    private static func testTableInsideNote() throws {
+        let frame = NSRect(x: 0, y: 0, width: 620, height: 440)
+        let host = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer {
+            host.contentView = nil
+            host.close()
+        }
+        let editor = SourceEditor(frame: frame)
+        editor.makeBlock = { block, source in block.kind == "table" ? try? TableWidget(raw: source) : nil }
+        host.contentView = editor
+        let raw = "Before\n\n| Count | Total |\n| --- | --- |\n| 3 | =A1*2 |\n\nAfter"
+        let start = raw.ns.range(of: "| Count").location
+        editor.load(raw, path: "Costs.md", live: true)
+        editor.layoutSubtreeIfNeeded()
+        guard let widget = editor.blockView(at: start) as? TableWidget else { throw AppError("Missing live table") }
+        widget.select(0, 0, edit: true)
+        let field = host.firstResponder as! NSTextView
+        field.insertText("14", replacementRange: field.selectedRange())
+        field.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(widget.sheet.values[0] == ["14", "28"] && editor.source.contains("| 14 | =A1*2 |"))
+        precondition(editor.blockView(at: start) === widget)
+        guard let total = host.firstResponder as? NSTextView, total.isFieldEditor, total.string == "=A1*2"
+        else { throw AppError("Lost live formula field on Tab") }
+        total.insertText("=A1*3", replacementRange: total.selectedRange())
+        total.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(widget.sheet.headers.count == 3 && widget.sheet.values[0][1] == "42")
+        let third = host.firstResponder as! NSTextView
+        third.insertText("ok", replacementRange: third.selectedRange())
+        third.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        precondition(widget.sheet.rows.count == 2 && editor.source.contains("| 14 | =A1*3 | ok |"))
+        precondition(host.firstResponder is NSTableView && widget.row == 1 && widget.col == 2)
+        for command in [#selector(NSText.copy(_:)), #selector(NSText.cut(_:)), #selector(NSText.paste(_:))] {
+            precondition(host.firstResponder?.responds(to: command) == true)
+        }
+        widget.select(0, -1, edit: true)
+        let title = host.firstResponder as! NSTextView
+        title.insertText("North", replacementRange: title.selectedRange())
+        host.makeFirstResponder(editor.text)
+        precondition(!widget.isActive && widget.sheet.rowTitles[0] == "North")
+        precondition(editor.source.contains("| North | 14 | =A1*3 | ok |") && editor.source.hasSuffix("\n\nAfter"))
+        precondition(editor.blockView(at: start) === widget && widget.sheet.values[0][1] == "42")
+        editor.undo.undo()
+        precondition(!editor.source.contains("North") && editor.source.contains("| 14 | =A1*3 | ok |"))
+        editor.undo.undo()
+        editor.undo.undo()
+        editor.undo.undo()
+        precondition(editor.source == raw && editor.blockView(at: start) is TableWidget)
+        checkFocus()
+    }
+
+    private static func testInlineDiagrams() {
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 680, height: 540))
+        editor.makeBlock = { block, _ in block.kind == "mermaid" ? DiagramWidget(block: block) : nil }
+        let source = "Flow\n\n~~~~Mermaid title\nflowchart LR\n    A-->B\n~~~~\n\nAfter"
+        editor.load(source, path: "Flow.mdx", live: true)
+        let start = source.ns.range(of: "~~~~").location
+        let diagram = editor.blockView(at: start) as! DiagramWidget
+        precondition(diagram.hitTest(NSPoint(x: diagram.frame.midX, y: diagram.frame.midY)) === diagram)
+        precondition(diagram.accessibilityPerformPress())
+        precondition(
+            editor.text.string == source && editor.sourceSelection.location == source.ns.range(of: "flowchart").location
+        )
+        editor.focus(source.ns.range(of: "A-->B"))
+        editor.text.insertText("First-->Last", replacementRange: editor.text.selectedRange())
+        editor.focus(NSRange(location: editor.source.units, length: 0))
+        precondition(editor.blockView(at: start) is DiagramWidget && !editor.text.string.contains("flowchart"))
+        precondition(editor.source == source.replacingOccurrences(of: "A-->B", with: "First-->Last"))
+        editor.undo.undo()
+        precondition(editor.source == source)
+        editor.load("", path: "New.md", live: true)
+        editor.insertDiagram()
+        precondition(editor.source.slice(editor.sourceSelection).hasPrefix("flowchart LR"))
+        precondition(editor.text.string == editor.source)
+        editor.undo.undo()
+        precondition(editor.source.isEmpty)
+    }
+
+    private static func testCube() {
+        var camera = ModelCamera()
+        let original = camera.scale
+        for precise in [true, false] {
+            camera.zoom(by: ModelCamera.scrollFactor(1, precise: precise), around: .zero)
+            precondition(camera.scale > original)
+            camera.zoom(by: ModelCamera.scrollFactor(-1, precise: precise), around: .zero)
+            precondition(abs(camera.scale - original) < 0.0001)
+        }
+        var directions = Set<SIMD3<Float>>()
+        let bounds = NSRect(x: 0, y: 0, width: 116, height: 116)
+        for face in ModelCamera.Face.allCases {
+            camera.align(face)
+            let plane = CubeFace(face, rotation: camera.rotation, bounds: bounds)!
+            precondition(plane.direction(at: NSPoint(x: 58, y: 58)) == face.normal)
+            for x in [-0.8, 0, 0.8] as [CGFloat] {
+                for y in [-0.8, 0, 0.8] as [CGFloat] {
+                    let local = NSPoint(x: x * plane.side, y: y * plane.side)
+                    let vector = plane.direction(at: local.applying(plane.transform))!
+                    precondition(plane.region(vector)?.contains(local) == true)
+                    directions.insert(vector)
+                    camera.align(direction: vector)
+                    precondition(camera.rotation.act(simd_normalize(vector)).z > 0.9999)
+                }
+            }
+        }
+        precondition(directions.count == 26)
+    }
+
+    private static func testImageFit() {
+        let image = NSImage(size: NSSize(width: 600, height: 1200))
+        let view = ImageViewport(image: image, label: "Portrait", embedded: false)
+        view.setFrameSize(NSSize(width: 800, height: 500))
+        view.layoutSubtreeIfNeeded()
+        let doc = view.documentView!
+        precondition(doc.frame.size == NSSize(width: 250, height: 500), String(describing: doc.frame))
+        precondition(abs(view.contentView.bounds.midX - doc.frame.midX) < 1)
+        view.zoom(1)
+        precondition(doc.frame.height == 625 && doc.frame.width * 2 == doc.frame.height)
+        view.zoom(-1)
+        precondition(view.zoomFactor == 1)
+        view.setFrameSize(NSSize(width: 250, height: 800))
+        view.layoutSubtreeIfNeeded()
+        precondition(doc.frame.size == NSSize(width: 250, height: 500))
+        view.setZoom(4, around: NSPoint(x: 80, y: 400))
+        precondition(abs(view.contentView.bounds.minX - 240) < 1)
+        view.zoom(0)
+        precondition(doc.frame.width == 250 && abs(view.contentView.bounds.midY - doc.frame.midY) < 1)
+        precondition(ImageViewport.fitted(NSSize(width: 4000, height: 1000), within: view.contentSize).height == 62.5)
     }
 
     private static func testHeadingTransitions() {

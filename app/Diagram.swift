@@ -104,66 +104,48 @@ final class DiagramPreview: Panel {
 
 final class DiagramWidget: InlineContent {
     private let source: String
-    private let original: String
-    private let badge = iconView("flowchart", .mutedInk, 13)
-    private let title = label("Mermaid", 12, .medium, .mutedInk)
-    private let edit = ActionButton("pencil", title: " Edit", tip: "Edit diagram", size: 12, weight: .medium)
-    private let reveal = ActionButton("chevron.left.forwardslash.chevron.right", tip: "Edit Markdown source", size: 12)
     let preview = DiagramPreview()
-    init(block: Block, raw: String) {
+
+    init(block: Block) {
         source = block.target
-        original = raw
         super.init(frame: .zero)
-        fill = .page
-        stroke = .hairline
-        radius = 12
-        add(badge, title, edit, reveal, preview)
-        edit.run = { [weak self] in self?.openEditor() }
-        reveal.run = { [weak self] in self?.onSource?() }
+        addSubview(preview)
         preview.onSize = { [weak self] in self?.onHeightChange?() }
+        toolTip = "Edit Mermaid source"
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Edit Mermaid source")
     }
     required init?(coder: NSCoder) { fatalError() }
-    @discardableResult func openEditor() -> DiagramEditor? {
-        guard let window else { return nil }
-        return DiagramEditor.show(in: window, source: source) { [weak self] updated in
-            guard let self, let change = self.onChange, (self.superview as? NoteTextView)?.isEditable == true
-            else { return false }
-            if updated != self.source { change(DiagramFence.wrap(updated, original: self.original)) }
-            return true
-        }
-    }
-    override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { openEditor() }
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override func mouseDown(with event: NSEvent) { onSource?() }
+    override func accessibilityPerformPress() -> Bool {
+        guard let onSource else { return false }
+        onSource()
+        return true
     }
     override func updateVisibility(nearby: NSRect, retained: NSRect) {
         if nearby.intersects(frame) { preview.show(source) } else if !retained.intersects(frame) { preview.discard() }
     }
     override func preferredSize(width: CGFloat) -> NSSize {
         let size = preview.naturalSize
-        let content = size.height * min(1, (width - 32) / max(1, size.width))
-        return NSSize(width: width, height: 58 + min(540, max(88, ceil(content))))
+        let content = size.height * min(1, (width - 24) / max(1, size.width))
+        return NSSize(width: width, height: 24 + min(540, max(72, ceil(content))))
     }
     override func layout() {
         super.layout()
-        badge.place(15, 11, 18, 18)
-        title.place(38, 11, bounds.width - 140, 18)
-        edit.place(bounds.width - 102, 6, 60, 28)
-        reveal.place(bounds.width - 39, 6, 28, 28)
-        preview.place(16, 39, bounds.width - 32, bounds.height - 58)
+        preview.frame = bounds.insetBy(dx: 12, dy: 12)
     }
 }
 
 extension SourceEditor {
     func insertDiagram() {
-        guard let window else { return }
-        let stamp = revision
-        let range = sourceSelection
-        let chosen = source.slice(range)
+        guard markdown, text.isEditable else { return }
+        let chosen = source.slice(sourceSelection)
         let input = chosen.isEmpty ? "flowchart LR\n    A[Idea] --> B[Note]" : chosen
-        DiagramEditor.show(in: window, source: input) { [weak self] text in
-            guard let self, self.revision == stamp, self.text.isEditable else { return false }
-            self.insertBlock(DiagramFence.wrap(text), at: range)
-            return true
-        }
+        let fenced = DiagramFence.wrap(input)
+        let inserted = insertBlock(fenced)
+        let start = inserted.location + fenced.line(at: 0).length
+        focus(NSRange(location: start, length: chosen.isEmpty ? input.units : 0))
     }
 }

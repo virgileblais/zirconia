@@ -279,7 +279,9 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
         case #selector(NSResponder.moveUp(_:)): results.select(-1)
         case #selector(NSResponder.cancelOperation(_:)): finish(nil)
         case #selector(NSResponder.insertNewline(_:)):
-            if allowTarget && (NSEvent.modifierFlags.contains(.command) || textView.string.contains("://")) {
+            if allowTarget
+                && (NSEvent.modifierFlags.contains(.command) || MediaTarget.externalURL(textView.string) != nil)
+            {
                 finish(textView.string.trimmed)
             } else {
                 if let vault { results.request.search(textView.string, vault: vault, names: names) }

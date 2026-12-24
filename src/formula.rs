@@ -1,6 +1,7 @@
 //! A bounded expression evaluator. Formulas never execute user code or access
 //! the filesystem. A1 is the first data cell (the header is not a data row).
 use regex::Regex;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 type Number = Result<f64, &'static str>;
 
@@ -200,6 +201,36 @@ pub fn shifted(value: &str, delta: isize) -> String {
     adjusted(value, Axis::Row, Change::Shift(delta))
 }
 
+/// Moving a rectangular selection carries direct references and ranges
+/// entirely inside it, including absolute references. Leave a larger range
+/// spanning the selection anchored to its original boundaries.
+pub fn moved_cells(
+    value: &str,
+    [top, left, bottom, right]: [usize; 4],
+    row: usize,
+    col: usize,
+) -> String {
+    REF.replace_all(value, |m: &regex::Captures<'_>| {
+        let relocate = |start| {
+            let mut cell = Cell::parse(m, start)?;
+            if !(top..=bottom).contains(&cell.row) || !(left..=right).contains(&cell.col) {
+                return None;
+            }
+            cell.row = row + (cell.row - top);
+            cell.col = col + (cell.col - left);
+            Some(cell.label())
+        };
+        match (relocate(1), m.get(5)) {
+            (Some(first), None) => first,
+            (Some(first), Some(_)) => {
+                relocate(5).map_or_else(|| m[0].to_owned(), |last| format!("{first}:{last}"))
+            }
+            _ => m[0].to_owned(),
+        }
+    })
+    .into_owned()
+}
+
 #[derive(Clone, Copy)]
 enum State {
     Empty,
@@ -209,6 +240,7 @@ enum State {
 
 struct Calc<'a> {
     rows: &'a [Vec<String>],
+    names: Option<&'a HashMap<&'a str, usize>>,
     cache: Vec<Vec<State>>,
     steps: usize,
 }
@@ -289,6 +321,21 @@ impl Reader<'_, '_, '_> {
             .checked_sub(1)?;
         Some((row, col))
     }
+    fn number(&mut self) -> Number {
+        let first = self.i;
+        self.take(|c| c.is_ascii_digit() || c == b'.');
+        if matches!(self.source.get(self.i), Some(b'e' | b'E')) {
+            self.i += 1;
+            if matches!(self.source.get(self.i), Some(b'-' | b'+')) {
+                self.i += 1;
+            }
+            self.take(|c| c.is_ascii_digit());
+        }
+        std::str::from_utf8(&self.source[first..self.i])
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .ok_or("#SYNTAX!")
+    }
     // IF must avoid evaluating unused references or arithmetic, including a
     // division by zero the condition was written to prevent.
     fn skip_branch(&mut self, delimiter: u8) -> Result<(), &'static str> {
@@ -343,7 +390,8 @@ impl Reader<'_, '_, '_> {
         let mut args = Vec::new();
         loop {
             let start = self.i;
-            if let Some((r1, c1)) = self.reference()
+            if self.calc.names.is_none()
+                && let Some((r1, c1)) = self.reference()
                 && self.eat(b':')
             {
                 let (r2, c2) = self.reference().ok_or("#REF!")?;
@@ -395,6 +443,15 @@ impl Reader<'_, '_, '_> {
             }
             "ABS" if args.len() == 1 => Ok(args[0].abs()),
             "SQRT" if args.len() == 1 => Ok(args[0].sqrt()),
+            "SIN" if args.len() == 1 => Ok(args[0].sin()),
+            "COS" if args.len() == 1 => Ok(args[0].cos()),
+            "TAN" if args.len() == 1 => Ok(args[0].tan()),
+            "LOG" | "LOG10" if args.len() == 1 => Ok(args[0].log10()),
+            "LN" if args.len() == 1 => Ok(args[0].ln()),
+            "EXP" if args.len() == 1 => Ok(args[0].exp()),
+            "FLOOR" if args.len() == 1 => Ok(args[0].floor()),
+            "CEIL" if args.len() == 1 => Ok(args[0].ceil()),
+            "POW" | "POWER" if args.len() == 2 => Ok(args[0].powf(args[1])),
             _ => Err("#NAME?"),
         }
     }
@@ -421,10 +478,24 @@ impl Reader<'_, '_, '_> {
                 let n = self.expr(4, depth + 1)?;
                 if sign == b'-' { -n } else { n }
             }
-            Some(b'0'..=b'9' | b'.') => self
-                .take(|c| c.is_ascii_digit() || c == b'.')
-                .parse()
-                .map_err(|_| "#SYNTAX!")?,
+            Some(b'0'..=b'9' | b'.') => self.number()?,
+            Some(b'a'..=b'z' | b'A'..=b'Z' | b'_' | 128..=255) if self.calc.names.is_some() => {
+                let start = self.i;
+                self.take(|c| c.is_ascii_alphanumeric() || c == b'_' || !c.is_ascii());
+                let name =
+                    std::str::from_utf8(&self.source[start..self.i]).map_err(|_| "#NAME?")?;
+                if self.eat(b'(') {
+                    self.function(&name.to_ascii_uppercase(), depth)?
+                } else if let Some(&r) = self.calc.names.and_then(|vars| vars.get(name)) {
+                    self.calc.cell(r, 0, depth + 1)?
+                } else {
+                    match name {
+                        "pi" | "PI" | "π" => std::f64::consts::PI,
+                        "e" => std::f64::consts::E,
+                        _ => return Err("#NAME?"),
+                    }
+                }
+            }
             Some(b'a'..=b'z' | b'A'..=b'Z' | b'$') => {
                 let start = self.i;
                 let name = self.take(|c| c.is_ascii_alphabetic()).to_ascii_uppercase();
@@ -479,9 +550,51 @@ impl Reader<'_, '_, '_> {
     }
 }
 
+fn display(n: f64) -> String {
+    if n == 0.0 {
+        "0".into()
+    } else if n.abs() < 1e-9 || n.abs() > 1e14 {
+        format!("{n:e}")
+    } else {
+        format!("{n:.10}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    }
+}
+
+/// Each note owns an independent set of bindings. Resolve on demand to
+/// support forward references and share the cycle/step limits with sheets.
+pub(crate) fn note_values(
+    expressions: &[&str],
+    names: &HashMap<&str, usize>,
+) -> Vec<Option<String>> {
+    let rows: Vec<_> = expressions
+        .iter()
+        .map(|s| {
+            let expr = s
+                .replace('×', "*")
+                .replace('÷', "/")
+                .replace('−', "-")
+                .replace('√', "sqrt");
+            vec![format!("={expr}")]
+        })
+        .collect();
+    let mut calc = Calc {
+        rows: &rows,
+        names: Some(names),
+        cache: vec![vec![State::Empty]; rows.len()],
+        steps: 250_000,
+    };
+    (0..rows.len())
+        .map(|r| calc.cell(r, 0, 0).ok().map(display))
+        .collect()
+}
+
 pub fn evaluate(rows: &[Vec<String>]) -> Vec<Vec<String>> {
     let mut calc = Calc {
         rows,
+        names: None,
         cache: rows
             .iter()
             .map(|row| vec![State::Empty; row.len()])
@@ -498,12 +611,7 @@ pub fn evaluate(rows: &[Vec<String>]) -> Vec<Vec<String>> {
                         return raw.clone();
                     }
                     match calc.cell(r, c, 0) {
-                        Ok(0.0) => "0".into(),
-                        Ok(n) if n.abs() < 1e-9 || n.abs() > 1e14 => format!("{n:e}"),
-                        Ok(n) => format!("{n:.10}")
-                            .trim_end_matches('0')
-                            .trim_end_matches('.')
-                            .to_owned(),
+                        Ok(n) => display(n),
                         Err(msg) => msg.into(),
                     }
                 })
@@ -515,6 +623,39 @@ pub fn evaluate(rows: &[Vec<String>]) -> Vec<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn math_names_are_scoped_and_bounded() {
+        let names = HashMap::from([("x", 0), ("speed", 1), ("time_2", 2), ("循环", 3)]);
+        let inputs = [
+            "speed * time_2",
+            "12.5",
+            "8",
+            "循环 + 1",
+            "x÷2",
+            "sin(π/2)",
+            "√(9)×3",
+            "1e3 − 900",
+            "x/0",
+            "missing+1",
+            "log10(1000)",
+            "2^3^2",
+            "IF(x>0,x,1/0)",
+        ];
+        let results = note_values(&inputs, &names);
+        assert_eq!(
+            results
+                .iter()
+                .map(|s| s.as_deref().unwrap_or("?"))
+                .collect::<Vec<_>>(),
+            [
+                "100", "12.5", "8", "?", "50", "1", "9", "100", "?", "?", "3", "512", "100"
+            ]
+        );
+        assert_eq!(
+            note_values(&["x", "1", "speed"], &HashMap::new()),
+            [None, Some("1".into()), None]
+        );
+    }
     #[test]
     fn formula_dependencies_errors() {
         let rows = [

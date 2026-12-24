@@ -196,7 +196,13 @@ fn split_link<'a>(raw: &'a str, target: &'a str, ty: LinkType) -> (&'a str, &'a 
     {
         let inside = &raw[bang + 2..raw.len() - 2];
         let (dest, alias) = inside.split_once('|').unwrap_or((inside, ""));
-        let label = if alias.is_empty() { dest } else { alias };
+        let label = if alias.is_empty() {
+            dest.split_once("#^")
+                .filter(|(file, id)| !file.is_empty() && !id.is_empty())
+                .map_or(dest, |(file, _)| file)
+        } else {
+            alias
+        };
         let before = bang + 2 + if alias.is_empty() { 0 } else { dest.len() + 1 };
         (dest.trim(), label, before, before + label.len())
     } else if raw.starts_with('<') && raw.ends_with('>') {
@@ -374,6 +380,41 @@ fn trimmed_end(text: &str, r: &Range<usize>) -> usize {
     r.start + text[r.clone()].trim_end_matches(['\r', '\n']).len()
 }
 
+// Keep the two inline styles portable to other Markdown readers. Only
+// recognize a single literal declaration, never interpret arbitrary HTML/CSS.
+fn text_style(tag: &str) -> Option<(&'static str, &str)> {
+    fn unquote(s: &str) -> Option<&str> {
+        let q = s.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        s.strip_prefix(q)?.strip_suffix(q)
+    }
+    let attr = tag.strip_prefix("<span")?.strip_suffix('>')?.trim();
+    let css = unquote(
+        attr.strip_prefix("style")?
+            .trim_start()
+            .strip_prefix('=')?
+            .trim(),
+    )?;
+    let (name, value) = css.trim().trim_end_matches(';').split_once(':')?;
+    let value = value.trim();
+    match name.trim() {
+        "color"
+            if value.len() == 7
+                && value.starts_with('#')
+                && value[1..].bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            Some(("textColor", value))
+        }
+        "font-family" => {
+            let face = unquote(value).unwrap_or(value).trim();
+            (!face.is_empty()
+                && face.len() <= 256
+                && !face.contains([';', '<', '>', '"', '\\', '\n', '\r', '{', '}']))
+            .then_some(("font", face))
+        }
+        _ => None,
+    }
+}
+
 pub fn parse(text: &str) -> Document {
     let pos = Positions::new(text);
     let mut doc = Document::default();
@@ -391,6 +432,9 @@ pub fn parse(text: &str) -> Document {
     let mut excluded: Vec<Range<usize>> = vec![];
     let mut sections: Vec<usize> = vec![];
     let mut list_depth = 0;
+    let mut open_spans = Vec::new();
+    let mut styles = Vec::new();
+    let mut emphasis = Vec::new();
     let mut heading = FirstHeading::default();
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
         heading.push(&event);
@@ -404,6 +448,18 @@ pub fn parse(text: &str) -> Document {
             ..Default::default()
         };
         match event {
+            Event::InlineHtml(_) if raw.starts_with("<span ") || raw == "<span>" => {
+                // Even an unstyled span must consume its own closing tag.
+                open_spans.push((a, b, text_style(raw)));
+                excluded.push(range);
+            }
+            Event::InlineHtml(_) if raw == "</span>" => {
+                if let Some((start, body, Some((kind, value)))) = open_spans.pop()
+                    && body < a
+                {
+                    styles.push((start, body, a, b, kind, value));
+                }
+            }
             Event::Start(Tag::List(_)) => list_depth += 1,
             Event::End(TagEnd::List(_)) => list_depth -= 1,
             Event::Start(Tag::MetadataBlock(_)) if a == 0 => {
@@ -516,7 +572,9 @@ pub fn parse(text: &str) -> Document {
                 let mut end = b;
                 for line in text[range.end..].split_inclusive('\n') {
                     let line = line.trim_end_matches(['\r', '\n']);
-                    if !line.starts_with("<!-- zirconia:format ") || !line.ends_with("-->") {
+                    if line != crate::sheet::ROW_HEADERS
+                        && !(line.starts_with("<!-- zirconia:format ") && line.ends_with("-->"))
+                    {
                         break;
                     }
                     let next = text[end..].trim_start_matches(['\r', '\n']);
@@ -595,9 +653,7 @@ pub fn parse(text: &str) -> Document {
                     _ => ("sup", 1),
                 };
                 if b >= a + 2 * size {
-                    span(style, a, b, "");
-                    span("hide", a, a + size, "");
-                    span("hide", b - size, b, "");
+                    emphasis.push((style, a, b, size));
                     if matches!(style, "sub" | "sup" | "strike") {
                         excluded.push(range);
                     }
@@ -680,11 +736,27 @@ pub fn parse(text: &str) -> Document {
         let i = excluded.partition_point(|r| r.start <= start);
         i == 0 || excluded[i - 1].end <= start
     };
+    let arithmetic = crate::math::annotate(text, allowed, &mut span);
+    let operator = |i| {
+        let n = arithmetic.partition_point(|r| r.start <= i);
+        n > 0 && arithmetic[n - 1].contains(&i)
+    };
+    // CommonMark can pair multiplication signs on entirely different lines.
+    // Resolve the math first so neither operator disappears in Live view.
+    for (style, a, b, size) in emphasis {
+        if !operator(a) && !operator(b - size) {
+            span(style, a, b, "");
+            span("hide", a, a + size, "");
+            span("hide", b - size, b, "");
+        }
+    }
     // Allow chemical and mathematical notation inside words, e.g. H~2~O.
     for found in SCRIPT.find_iter(text) {
         let (a, b) = (found.start(), found.end());
         let delimiter = text.as_bytes()[a];
         if !allowed(a)
+            || operator(a)
+            || operator(b - 1)
             || (a > 0 && [delimiter, b'\\'].contains(&text.as_bytes()[a - 1]))
             || text.as_bytes().get(b) == Some(&delimiter)
         {
@@ -736,6 +808,13 @@ pub fn parse(text: &str) -> Document {
             }
         }
     }
+    // Apply outer styles first so a local override wins inside a styled run.
+    styles.sort_unstable_by_key(|s| s.0);
+    for (a, body, close, b, kind, value) in styles {
+        span(kind, a, b, value);
+        span("hide", a, body, "");
+        span("hide", close, b, "");
+    }
     doc.spans = spans;
     doc.title = heading.finish();
     doc
@@ -744,6 +823,39 @@ pub fn parse(text: &str) -> Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inline_text_styles_are_balanced_and_portable() {
+        let s = "# <span style=\"color:#18ADf0\"><span style=\"font-family:'Avenir Next'\">**💎 Stone**</span></span>\n";
+        let doc = parse(s);
+        assert_eq!(doc.title.as_deref(), Some("💎 Stone"));
+        let styles: Vec<_> = doc
+            .spans
+            .iter()
+            .filter(|s| matches!(s.kind, "textColor" | "font"))
+            .collect();
+        assert_eq!(styles.len(), 2);
+        assert_eq!(styles[0].arg, "#18ADf0");
+        assert_eq!(styles[1].arg, "Avenir Next");
+        assert!(styles[0].start < styles[1].start && styles[0].end > styles[1].end);
+        assert_eq!(styles[0].end, s.trim_end().encode_utf16().count());
+        assert!(doc.spans.iter().any(|s| s.kind == "bold"));
+        for raw in [
+            "<span style=\"color:#bad\">x</span>",
+            "<span style=\"color:#fff000;display:none\">x</span>",
+            "<span style=\"font-family:Georgia\">unclosed",
+            "<span style=\"font-family:Georgia\"><span>one</span>",
+            "    <span style=\"font-family:Georgia\">code</span>",
+            "~~~\n<span style=\"font-family:Georgia\">code</span>\n~~~",
+        ] {
+            assert!(
+                !parse(raw)
+                    .spans
+                    .iter()
+                    .any(|s| matches!(s.kind, "textColor" | "font")),
+                "{raw}"
+            );
+        }
+    }
     #[test]
     fn note_name_uses_the_first_document_heading() {
         for (text, expected) in [

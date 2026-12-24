@@ -52,7 +52,7 @@ extension Markdown {
                 ends[span.end] = min(ends[span.end] ?? span.end, span.start)
             } else if span.end > selection.location && span.start < selection.end {
                 switch span.kind {
-                case "heading", "bold", "italic", "strike", "sub", "sup", "highlight",
+                case "heading", "bold", "italic", "strike", "sub", "sup", "highlight", "font", "textColor",
                     "code", "codeblock", "link", "quote":
                     wrappers.append(span.range)
                 default: break
@@ -109,10 +109,10 @@ struct Projection {
             for b in model.blocks where inactive(b.range) {
                 edits.append(Change(b.range, b.kind == "meta" ? "" : "\u{fffc}", b.kind, block: b))
             }
-            for span in model.spans where inactive(span.range) {
+            for span in model.spans where span.kind == "mathMarker" || inactive(span.range) {
                 let replacement: String
                 switch span.kind {
-                case "hide": replacement = ""
+                case "hide", "blockID", "mathMarker": replacement = ""
                 case "bullet": replacement = "•"
                 case "task": replacement = "\u{fffc}"
                 case "rule": replacement = "───────────────────────────"
@@ -177,7 +177,16 @@ struct Projection {
         if shown.location == 0 && shown.length > 0 && shown.length == display.units {
             return NSRange(location: 0, length: rawOffset(shown.end))
         }
-        return rawRange(shown)
+        var raw = rawRange(shown)
+        if raw.length > 0 {
+            // Replacing/deleting the last digit also removes the hidden
+            // calculation marker. Typing a replacement makes it plain text.
+            let i = boundary { $0.raw.location < raw.end }
+            if i < changes.count, changes[i].raw.location == raw.end, changes[i].kind == "mathMarker" {
+                raw.length += changes[i].raw.length
+            }
+        }
+        return raw
     }
     func visibleRange(_ raw: NSRange) -> NSRange {
         let start = visibleOffset(raw.location)
@@ -214,6 +223,29 @@ struct MediaTarget: Equatable {
     var stop: Double?
     var isRemote: Bool { file.lowercased().hasPrefix("https://") || file.lowercased().hasPrefix("http://") }
 
+    // Try this only after resolving local paths. A file named example.com
+    // in the current folder must still win over the website.
+    static func externalURL(_ input: String) -> URL? {
+        let value = input.trimmed
+        let lower = value.lowercased()
+        if lower.hasPrefix("mailto:") { return URL(string: value) }
+        let explicit = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+        guard !value.isEmpty, !value.contains("\\"), !value.contains(where: { $0.isNewline }),
+            let url = URL(string: explicit ? value : "https://" + value),
+            let host = url.host, !host.isEmpty, url.user == nil, url.password == nil
+        else { return nil }
+        if explicit { return url }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2, let suffix = labels.last, suffix.count >= 2,
+            suffix.allSatisfy(\.isLetter) || suffix.hasPrefix("xn--"),
+            labels.allSatisfy({ label in
+                !label.isEmpty && label.count <= 63 && label.first != "-" && label.last != "-"
+                    && label.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
+            }), FileKind(host, inferType: false) == .other
+        else { return nil }
+        return url
+    }
+
     init(_ raw: String) {
         let parts = raw.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
         file = parts.first.map(String.init) ?? ""
@@ -242,6 +274,7 @@ struct MediaTarget: Equatable {
 enum NoteAnchor {
     case line(Int)
     case block(String)
+    case namedBlock(String, Int)
     case text(String)
     case heading(String)
     case grid(table: Int, row: Int?, col: Int?)
@@ -258,6 +291,11 @@ enum NoteAnchor {
         }
         if fragment.hasPrefix("^") {
             self = .block(fragment)
+            return
+        }
+        if lower.hasPrefix("block=") {
+            let parts = lower.dropFirst(6).components(separatedBy: "&occurrence=")
+            self = .namedBlock(parts[0], parts.count == 2 ? max(1, Int(parts[1]) ?? 1) : 1)
             return
         }
         if lower.hasPrefix("text=") {
@@ -309,6 +347,52 @@ enum NoteAnchor {
         }
         return label
     }
+    // Pick words from what the reader sees. Formatting attributes, link
+    // destinations and calculation markers must never leak into the label.
+    private struct BlockLabels {
+        let projection: Projection
+        let rendered: NSString
+        init(_ source: String, _ model: Markdown) {
+            projection = Projection(source: source, model: model, live: true, active: nil, folded: [])
+            rendered = projection.display.ns
+        }
+        func label(_ line: NSRange) -> String {
+            let value = rendered.substring(with: projection.visibleRange(line))
+            return value.prefix(160).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).prefix(8)
+                .joined(separator: " ")
+        }
+        func slug(_ line: NSRange) -> String {
+            label(line).lowercased().replacingOccurrences(of: " ", with: "-")
+        }
+    }
+
+    // A block link should be copyable without modifying its source file.
+    // Preserve explicit IDs when present, otherwise use a readable anchor.
+    static func blockLink(path: String, source: String, at offset: Int, model: Markdown) -> String {
+        let line = source.line(at: offset)
+        let explicit = model.spans.first { $0.kind == "blockID" && line.includes($0.start) }
+        let labels = BlockLabels(source, model)
+        let label = labels.label(line)
+        let slug = labels.slug(line)
+        var fragment: String
+        if let explicit {
+            fragment = explicit.arg
+        } else if slug.isEmpty {
+            fragment = "L\(LineIndex(source).position(offset).line)"
+        } else {
+            var occurrence = 1
+            let text = source.ns
+            var start = 0
+            while start < line.location {
+                let part = text.lineRange(for: NSRange(location: start, length: 0))
+                if labels.slug(part) == slug { occurrence += 1 }
+                start = part.end
+            }
+            fragment = "block=" + slug + (occurrence > 1 ? "&occurrence=\(occurrence)" : "")
+        }
+        return "[[/\(path.wikiComponent)#\(fragment)|\(label.isEmpty ? "Block" : label)]]"
+    }
+
     func locate(in source: String, model: Markdown) -> NSRange? {
         switch self {
         case .line(let n):
@@ -322,6 +406,20 @@ enum NoteAnchor {
         case .block(let key):
             if let span = model.spans.first(where: { $0.kind == "blockID" && $0.arg == key }) {
                 return source.line(at: span.start)
+            }
+        case .namedBlock(let slug, let occurrence):
+            guard !slug.isEmpty else { return nil }
+            let text = source.ns
+            let labels = BlockLabels(source, model)
+            var start = 0
+            var remaining = occurrence
+            while start < text.length {
+                let line = text.lineRange(for: NSRange(location: start, length: 0))
+                if labels.slug(line) == slug {
+                    remaining -= 1
+                    if remaining == 0 { return line }
+                }
+                start = line.end
             }
         case .text(let text):
             let match = source.ns.range(of: text, options: [.caseInsensitive])

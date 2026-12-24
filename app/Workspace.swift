@@ -168,11 +168,11 @@ final class Workspace: NSObject, NSWindowDelegate {
         view.mode.onChange = { [weak self] live in self?.setLive(live) }
         let toolbarKey = "formattingToolbarItems"
         let layoutVersion = "formattingToolbarLayoutVersion"
-        view.toolbar.restore(prefs.stringArray(forKey: toolbarKey), legacy: prefs.integer(forKey: layoutVersion) == 0)
+        view.toolbar.restore(prefs.stringArray(forKey: toolbarKey), version: prefs.integer(forKey: layoutVersion))
         view.toolbar.onCustomize = { [weak manager] items in
             guard let manager else { return }
             manager.prefs.set(items, forKey: toolbarKey)
-            manager.prefs.set(1, forKey: layoutVersion)
+            manager.prefs.set(FormattingTool.layoutVersion, forKey: layoutVersion)
             for workspace in manager.workspaces { workspace.view.toolbar.restore(items) }
         }
         view.toolbar.onLink = { [weak self] in self?.insertLink() }
@@ -186,7 +186,8 @@ final class Workspace: NSObject, NSWindowDelegate {
         editor.onModeChanged = { [weak self] live in self?.view.mode.selectedSegment = live ? 0 : 1 }
         editor.onOpen = { [weak self] in self?.follow($0) }
         editor.onAttachments = { [weak self] items in self?.attach(items) }
-        editor.onWiki = { [weak self] range in self?.insertLink(range: range) }
+        editor.suggestions.repository = { [weak self] in self?.vault }
+        editor.suggestions.icon = { [weak self] path in self?.nav.icons[path] }
         editor.onNotice = { [weak self] in self?.view.notice($0) }
         editor.makeBlock = { [weak self] block, raw in
             guard let self, let vault = self.vault else { return nil }
@@ -202,7 +203,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                 embed.onNotice = self.editor.onNotice
                 return embed
             case "callout": return CalloutWidget(block: block, size: self.editor.fontSize)
-            case "mermaid": return DiagramWidget(block: block, raw: raw)
+            case "mermaid": return DiagramWidget(block: block)
             default: return nil
             }
         }
@@ -556,11 +557,12 @@ final class Workspace: NSObject, NSWindowDelegate {
     func follow(_ target: String) {
         guard let vault else { return }
         let anchor = MediaTarget(target)
-        if anchor.isRemote || target.lowercased().hasPrefix("mailto:") {
-            if let url = URL(string: target) { NSWorkspace.shared.open(url) }
+        let destination = vault.destination(target, from: current)
+        if let url = destination.url {
+            if !NSWorkspace.shared.open(url) { view.notice("Couldn’t open \(url.absoluteString)") }
             return
         }
-        guard let path = vault.resolve(target, from: current) else {
+        guard let path = destination.path else {
             if !anchor.file.contains("/") && !anchor.file.contains(":")
                 && (anchor.file.ext.isEmpty || FileKind(anchor.file) == .markdown),
                 !testing,
@@ -663,6 +665,7 @@ final class Workspace: NSObject, NSWindowDelegate {
 
     @discardableResult func flush(updateName: Bool = true) -> Bool {
         commitFieldEdit()
+        editor.finishCalculations()
         autoSave?.cancel()
         defer { if updateName { applyHeading() } }
         guard edited, let file else { return true }

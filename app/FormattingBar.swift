@@ -33,6 +33,9 @@ final class FormattingBar: Panel {
     private(set) var palette: ToolbarPalette?
     private let more = ActionButton("ellipsis", tip: "More formatting and toolbar customization", size: 15)
     private let dot = Panel(fill: .systemYellow, radius: 1.5)
+    private var fonts: NSPopover?
+    private let textWell = NSColorWell()
+    private var colorRequest: (revision: Int, selection: NSRange, path: String)?
     private var gaps = [Int: ToolbarGap]()
     private let insertion = Panel(fill: .labelColor, radius: 1)
     private let removal = iconView("minus.circle.fill", .labelColor, 16)
@@ -42,6 +45,16 @@ final class FormattingBar: Panel {
     private(set) var buttons = [FormattingTool: ActionButton]()
     private var arrangement = FormattingLayout(tools: FormattingTool.standard)
     var highlight: ActionButton { buttons[.highlight]! }
+
+    // NSToolbar handles secondary clicks before a custom item's subviews.
+    // Test the entire visible slot, including the yellow swatch above it.
+    func highlightMenu(at point: NSPoint) -> NSMenu? {
+        guard highlight.isEnabled, !highlight.isHiddenOrHasHiddenAncestor,
+            highlight.visibleRect.contains(highlight.convert(point, from: self))
+        else { return nil }
+        return highlight.menu
+    }
+
     var widthButton: ActionButton { buttons[.width]! }
     var onLink: (() -> Void)?
     var onEmbed: (() -> Void)?
@@ -129,8 +142,8 @@ final class FormattingBar: Panel {
         }
     }
 
-    func restore(_ saved: [String]?, legacy: Bool = false) {
-        setTools(FormattingTool.restore(saved, legacy: legacy), save: false)
+    func restore(_ saved: [String]?, version: Int = FormattingTool.layoutVersion) {
+        setTools(FormattingTool.restore(saved, version: version), save: false)
     }
 
     private func setTools(_ order: [FormattingTool], save: Bool = true) {
@@ -321,6 +334,7 @@ final class FormattingBar: Panel {
     private func apply(_ tool: FormattingTool) {
         guard let editor else { return }
         switch tool {
+        case .font: chooseFont()
         case .bold: editor.wrap("**")
         case .italic: editor.wrap("*")
         case .highlight: editor.highlight()
@@ -335,7 +349,7 @@ final class FormattingBar: Panel {
         case .callout: editor.insertCallout()
         case .codeBlock: editor.wrap("```\n", "\n```", placeholder: "code")
         case .divider: editor.insertBlock("---")
-        case .text, .list, .attachment, .width, .separator, .spacer: break
+        case .text, .textColor, .list, .attachment, .width, .separator, .spacer: break
         }
     }
 
@@ -354,6 +368,18 @@ final class FormattingBar: Panel {
             menu.entry("Numbered List", "list.number") { [weak self] in self?.editor?.prefix("1. ") }
             menu.entry("Checkbox List", "checklist") { [weak self] in self?.editor?.prefix("- [ ] ") }
         case .highlight: return colors()
+        case .textColor:
+            for (name, hex) in [
+                ("Red", "#E04343"), ("Orange", "#E48413"), ("Yellow", "#D4A107"), ("Green", "#209A59"),
+                ("Teal", "#128F97"), ("Blue", "#3478F6"), ("Purple", "#9856D4"), ("Pink", "#DF4C85"),
+                ("Gray", "#808080"),
+            ] {
+                let entry = menu.entry(name) { [weak self] in self?.editor?.textColor(hex) }
+                entry.image = symbol("circle.fill", 13)?.withSymbolConfiguration(.init(paletteColors: [.named(hex)]))
+            }
+            menu.separator()
+            menu.entry("Custom Color…", "eyedropper") { [weak self] in self?.chooseColor() }
+            menu.entry("Use Default Text Color", "eraser") { [weak self] in self?.editor?.textColor(nil) }
         case .attachment:
             menu.entry("Embed File…", "paperclip") { [weak self] in self?.onEmbed?() }
             menu.entry("Import and Embed…", "square.and.arrow.down") { [weak self] in self?.onImport?() }
@@ -361,6 +387,50 @@ final class FormattingBar: Panel {
         default: return nil
         }
         return menu
+    }
+
+    private func chooseFont() {
+        guard let editor, let button = buttons[.font] else { return }
+        let anchor = button.isHiddenOrHasHiddenAncestor ? more : button
+        let popover = NSPopover()
+        let picker = FontPicker()
+        let revision = editor.revision
+        let selection = editor.sourceSelection
+        picker.cancel = { [weak popover] in popover?.performClose(nil) }
+        picker.choose = { [weak editor, weak popover] face in
+            popover?.performClose(nil)
+            guard let editor, editor.revision == revision, editor.sourceSelection == selection else { return }
+            editor.fontFace(face)
+        }
+        popover.contentViewController = picker
+        popover.behavior = .transient
+        fonts?.performClose(nil)
+        fonts = popover
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    }
+
+    private func chooseColor() {
+        guard let editor else { return }
+        colorRequest = (editor.revision, editor.sourceSelection, editor.path)
+        textWell.target = self
+        textWell.action = #selector(applyColor)
+        textWell.isContinuous = false
+        textWell.activate(true)
+        NSColorPanel.shared.orderFront(nil)
+    }
+
+    @objc private func applyColor() {
+        guard let request = colorRequest, let editor, editor.path == request.path, editor.revision == request.revision,
+            editor.sourceSelection == request.selection, let color = textWell.color.usingColorSpace(.sRGB)
+        else {
+            textWell.deactivate()
+            return
+        }
+        let hex = [color.redComponent, color.greenComponent, color.blueComponent].map {
+            String(format: "%02X", Int((min(1, max(0, $0)) * 255).rounded()))
+        }.joined()
+        editor.textColor("#" + hex)
+        colorRequest = (editor.revision, editor.sourceSelection, editor.path)
     }
 
     private func colors() -> NSMenu {

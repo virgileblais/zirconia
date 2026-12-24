@@ -112,6 +112,7 @@ final class EmbedWidget: InlineContent {
     private var tools: NSView?
     private var grip: DragHandle?
     private var aspect: CGFloat = 16 / 9
+    var maximumMediaHeight: CGFloat = 580
     private var temporary: NSSize?
     private var dragStart: NSSize?
     private var available: CGFloat = 760
@@ -279,12 +280,12 @@ final class EmbedWidget: InlineContent {
         if block.height == 0 {
             switch kind {
             case .audio: h = 84
-            case .image: h = min(580, w / max(0.01, aspect))
-            case .video: h = w * 9 / 16
+            case .image, .video: h = w / max(0.01, aspect)
             case .model: h = min(420, w * 0.65)
             default: h = 370
             }
         }
+        if kind == .image || kind == .video { h = min(h, maximumMediaHeight) }
         if missing { h = 128 }
         return NSSize(width: floor(w), height: ceil(min(1600, max(kind == .audio ? 78 : 72, h))))
     }
