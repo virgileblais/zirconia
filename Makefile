@@ -8,6 +8,7 @@ CONFIG ?= release
 OUTPUT := build/$(CONFIG)
 APP := $(OUTPUT)/$(APP_NAME).app
 ARCHIVE := $(OUTPUT)/$(APP_NAME)-$(VERSION).zip
+DMG := $(OUTPUT)/$(APP_NAME)-$(VERSION).dmg
 EXE := $(APP)/Contents/MacOS/$(APP_NAME)
 LIB := target/$(CONFIG)/libzirconia.a
 SWIFT := $(wildcard app/*.swift)
@@ -109,8 +110,17 @@ view-test: $(LIB)
 stress: all
 	"$(EXE)" --stress-test "$(abspath $(OUTPUT))/verification"
 
+build/Installer.tiff: scripts/Installer.swift
+	mkdir -p build
+	swift -sdk "$(SDK)" -module-cache-path build/ModuleCache "$<" "$@"
+
+build/dmg-tools/.installed: scripts/dmg-requirements.txt
+	/usr/bin/python3 -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile \
+		--only-binary=:all: --require-hashes --upgrade --target build/dmg-tools -r "$<"
+	touch "$@"
+
 .PHONY: package
-package: all
+package: all build/Installer.tiff build/dmg-tools/.installed
 	plutil -lint "$(APP)/Contents/Info.plist"
 	@grep -Fqx 'version = "$(VERSION)"' Cargo.toml || { echo "Cargo and app versions differ" >&2; exit 1; }
 	@test ! -e "$(APP)/Contents/Resources/Fieldbook"
@@ -120,3 +130,6 @@ package: all
 	@unzip -p "$(ARCHIVE)" "$(APP_NAME).app/Contents/Info.plist" | plutil -extract CFBundleShortVersionString raw -o - - | grep -Fqx "$(VERSION)"
 	cd "$(OUTPUT)" && shasum -a 256 "$(notdir $(ARCHIVE))" > "$(notdir $(ARCHIVE)).sha256"
 	cp -p "$(ARCHIVE)" "$(OUTPUT)/$(APP_NAME).zip"
+	PYTHONPATH="$(abspath build/dmg-tools)" /usr/bin/python3 -sB scripts/package-dmg.py "$(APP)" "$(DMG)" build/Installer.tiff
+	cd "$(OUTPUT)" && shasum -a 256 "$(notdir $(DMG))" > "$(notdir $(DMG)).sha256"
+	cp -p "$(DMG)" "$(OUTPUT)/$(APP_NAME).dmg"
