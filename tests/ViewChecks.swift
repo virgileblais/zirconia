@@ -13,6 +13,7 @@ import simd
         testInlineDiagrams()
         testMathInput()
         try testTableInput()
+        try testTableInsideNote()
         testCaret()
         testHeadingTransitions()
         testWorkspace()
@@ -567,6 +568,57 @@ import simd
         table.select(0, -1)
         precondition(table.handleKey(117) && table.sheet.rowTitles == ["South"])
         precondition(table.sheet.rows[0][2] == "=A1*B1")
+        checkFocus()
+    }
+
+    private static func testTableInsideNote() throws {
+        let frame = NSRect(x: 0, y: 0, width: 620, height: 440)
+        let host = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer {
+            host.contentView = nil
+            host.close()
+        }
+        let editor = SourceEditor(frame: frame)
+        editor.makeBlock = { block, source in block.kind == "table" ? try? TableWidget(raw: source) : nil }
+        host.contentView = editor
+        let raw = "Before\n\n| Count | Total |\n| --- | --- |\n| 3 | =A1*2 |\n\nAfter"
+        let start = raw.ns.range(of: "| Count").location
+        editor.load(raw, path: "Costs.md", live: true)
+        editor.layoutSubtreeIfNeeded()
+        guard let widget = editor.blockView(at: start) as? TableWidget else { throw AppError("Missing live table") }
+        widget.select(0, 0, edit: true)
+        let field = host.firstResponder as! NSTextView
+        field.insertText("14", replacementRange: field.selectedRange())
+        field.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(widget.sheet.values[0] == ["14", "28"] && editor.source.contains("| 14 | =A1*2 |"))
+        precondition(editor.blockView(at: start) === widget)
+        guard let total = host.firstResponder as? NSTextView, total.isFieldEditor, total.string == "=A1*2"
+        else { throw AppError("Lost live formula field on Tab") }
+        total.insertText("=A1*3", replacementRange: total.selectedRange())
+        total.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(widget.sheet.headers.count == 3 && widget.sheet.values[0][1] == "42")
+        let third = host.firstResponder as! NSTextView
+        third.insertText("ok", replacementRange: third.selectedRange())
+        third.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        precondition(widget.sheet.rows.count == 2 && editor.source.contains("| 14 | =A1*3 | ok |"))
+        precondition(host.firstResponder is NSTableView && widget.row == 1 && widget.col == 2)
+        for command in [#selector(NSText.copy(_:)), #selector(NSText.cut(_:)), #selector(NSText.paste(_:))] {
+            precondition(host.firstResponder?.responds(to: command) == true)
+        }
+        widget.select(0, -1, edit: true)
+        let title = host.firstResponder as! NSTextView
+        title.insertText("North", replacementRange: title.selectedRange())
+        host.makeFirstResponder(editor.text)
+        precondition(!widget.isActive && widget.sheet.rowTitles[0] == "North")
+        precondition(editor.source.contains("| North | 14 | =A1*3 | ok |") && editor.source.hasSuffix("\n\nAfter"))
+        precondition(editor.blockView(at: start) === widget && widget.sheet.values[0][1] == "42")
+        editor.undo.undo()
+        precondition(!editor.source.contains("North") && editor.source.contains("| 14 | =A1*3 | ok |"))
+        editor.undo.undo()
+        editor.undo.undo()
+        editor.undo.undo()
+        precondition(editor.source == raw && editor.blockView(at: start) is TableWidget)
         checkFocus()
     }
 
