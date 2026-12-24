@@ -522,7 +522,9 @@ pub fn parse(text: &str) -> Document {
                 let mut end = b;
                 for line in text[range.end..].split_inclusive('\n') {
                     let line = line.trim_end_matches(['\r', '\n']);
-                    if !line.starts_with("<!-- zirconia:format ") || !line.ends_with("-->") {
+                    if line != crate::sheet::ROW_HEADERS
+                        && !(line.starts_with("<!-- zirconia:format ") && line.ends_with("-->"))
+                    {
                         break;
                     }
                     let next = text[end..].trim_start_matches(['\r', '\n']);
