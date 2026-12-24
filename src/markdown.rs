@@ -737,6 +737,7 @@ pub fn parse(text: &str) -> Document {
         let i = excluded.partition_point(|r| r.start <= start);
         i == 0 || excluded[i - 1].end <= start
     };
+    crate::math::annotate(text, allowed, &mut span);
     // Allow chemical and mathematical notation inside words, e.g. H~2~O.
     for found in SCRIPT.find_iter(text) {
         let (a, b) = (found.start(), found.end());
