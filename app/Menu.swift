@@ -216,9 +216,9 @@ extension Workspace {
             $0.editor.foldAll(false)
         }
         display.separator()
-        display.command("Zoom In", key: "=", when: { $0.canZoom }) { $0.zoom(1) }
-        display.command("Zoom Out", key: "-", when: { $0.canZoom }) { $0.zoom(-1) }
-        display.command("Reset Zoom", key: "0", when: { $0.canZoom }) { $0.zoom(0) }
+        display.command("Zoom In", key: "=", when: \.canZoom) { $0.zoom(1) }
+        display.command("Zoom Out", key: "-", when: \.canZoom) { $0.zoom(-1) }
+        display.command("Reset Zoom", key: "0", when: \.canZoom) { $0.zoom(0) }
         display.separator()
         display.addItem(
             withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f"
