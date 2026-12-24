@@ -1,10 +1,18 @@
-# Zirconia 3.1.0
+# Zirconia 4.0.0
 
 Zirconia is a native Mac editor for folders of Markdown, code, documents, recordings and 3D models. Write directly in your files, open several notes in tabs, and follow links into individual paragraphs, table cells or moments in a recording.
 
 The window uses an AppKit toolbar and a resizable, floating Liquid Glass sidebar. The logo stays visible when the sidebar closes. Click a parent folder in the breadcrumb trail to reveal it in the file tree.
 
 Open **View → Customize Toolbar…** and drag buttons, dividers or spacers from the panel to the formatting bar. Drag items along the bar to reorder them or drag them off to remove them. Right-click a file or folder and choose **Change Icon… → Choose Image…** to give it an SVG, PNG or another image supported by macOS.
+
+## New in 4.0
+
+- Type `[[` to see filenames at the caret and press Tab to complete a link. Bare domains open over HTTPS when no local note matches.
+- Type `12*8=` and press Tab to accept **96**. Define variables anywhere in the note and change an input to update dependent results.
+- Use **Font** and **Text Color** on the toolbar. Right-click the highlighter for its color palette. Click a Mermaid diagram to edit its source in place.
+- Double-click a table cell to edit a formula. Name rows and columns, drag a range to move it, and copy or cut selections with their headers. Tab at the right edge adds a column.
+- Images and videos fit their previews. Zoom an image or a 3D model with **⌘+** and **⌘−**. Use the ViewCube and Home to orient a model. Click the folder collapse button again to restore the previous tree.
 
 ## Start writing
 
@@ -18,7 +26,7 @@ Changes write automatically. The [writing guide](docs/Notes.md) covers naming, k
 
 ## Install or update on macOS
 
-Quit Zirconia. Open `Zirconia-3.1.0.dmg` and drag **Zirconia** onto **Applications**. Choose **Replace** if Finder asks, then eject the disk image and open Zirconia from Applications.
+Quit Zirconia. Open `Zirconia-4.0.0.dmg` and drag **Zirconia** onto **Applications**. Choose **Replace** if Finder asks, then eject the disk image and open Zirconia from Applications.
 
 ## Build on macOS
 
@@ -28,18 +36,19 @@ Use a Metal-capable Mac, macOS 26 or later, Xcode with the macOS 26 or newer SDK
 make package
 ```
 
-The first packaging run uses Xcode’s Python to download the hash-pinned installer tools into `build/dmg-tools`. They run only during packaging. The build creates `Zirconia-3.1.0.dmg` and `Zirconia-3.1.0.zip` under `build/release`, each with a `.sha256` checksum and an unversioned copy. It mounts the DMG read-only without opening Finder and checks the app, signature, Applications shortcut and icon layout.
+The first packaging run uses Xcode’s Python to download the hash-pinned installer tools into `build/dmg-tools`. They run only during packaging. The build creates `Zirconia-4.0.0.dmg` and `Zirconia-4.0.0.zip` under `build/release`, each with a `.sha256` checksum and an unversioned copy. It mounts the DMG read-only without opening Finder and checks the app, signature, Applications shortcut and icon layout.
 
 The app is built for the host architecture and uses an ad hoc signature. Distribution to other Macs may require Developer ID signing and notarization.
 
-The 3.1.0 package was built for Apple silicon on macOS 27.2.1, Xcode 27.3 and the official Rust 1.99.1 compiler and standard library. Use a Rust distribution whose standard library supports the macOS 26 deployment target. The build host's Homebrew Rust package targets macOS 27. Running on macOS 26 remains unverified.
+The 4.0.0 package was built for Apple silicon on macOS 27.2.1, Xcode 27.3 and the official Rust 1.99.1 compiler and standard library. Use a Rust distribution whose standard library supports the macOS 26 deployment target. The build host's Homebrew Rust package targets macOS 27. Running on macOS 26 remains unverified.
 
 | Command | What it does |
 | --- | --- |
 | `make debug` | Builds under `build/debug` |
 | `make check` | Checks formatting, Clippy diagnostics and Swift types |
 | `make test-headless` | Runs Rust and Swift core tests without opening the app or requesting input focus |
-| `make test-views` | Checks AppKit controls and TextKit layout in memory without launching the app |
+| `make test-views` | Checks AppKit controls, private clipboards and TextKit in memory without activating windows |
+| `make test-previews` | Tests offline WebKit rendering, SVG zoom and Metal model controls in a background process. With ffmpeg installed, also tests portrait and landscape video |
 | `make test` | Runs the core and view checks, then a native debug session |
 | `make verify` | Exercises the optimized app and writes component snapshots to `build/release/verification` |
 | `make screenshots` | Captures the system-rendered test window and its sheets in `build/debug/verification` |
@@ -60,10 +69,11 @@ The debug screenshot runner uses ScreenCaptureKit to capture only the current pr
 
 ## Implementation and limits
 
-Rust parses Markdown, evaluates table formulas, reads meshes, matches text and maintains the incremental SQLite index. Swift hosts AppKit windows, Liquid Glass controls and TextKit. UTF-16 mappings keep displayed text, hidden delimiters, folds and native widgets aligned with the source. Previewers use ImageIO, PDFKit, Quick Look, AVFoundation, WebKit and MetalKit.
+Rust parses Markdown, evaluates table formulas and note calculations, reads meshes, matches text and maintains the incremental SQLite index. Swift hosts AppKit windows, Liquid Glass controls and TextKit. UTF-16 mappings keep displayed text, hidden delimiters, folds and native widgets aligned with the source. Previewers use ImageIO, PDFKit, Quick Look, AVFoundation, WebKit and MetalKit.
 
 - Above 1 MiB, text stays editable in Raw mode with visible-range coloring. The index reads up to 4 MiB per file and the sidebar shows up to 150 results. Folder replacement checks eligible local files up to 16 MiB each. It stages up to 500 candidate files per page with a 64 MiB target for the text and original bytes.
 - Text editing supports UTF-8 and byte-order-marked UTF-16 and UTF-32. Available document renderers and media codecs depend on macOS.
+- Math uses one expression per line in Markdown and MDX notes up to 1 MiB. Tab-accepted answers carry a `<!--calc-->` marker in Raw. Expressions are limited to 4 KiB per line and evaluated without executing code.
 - Live tables support numeric formulas within one Markdown table, up to 256 columns and 200,000 cells including headers. Larger tables remain editable as source.
 - The Metal viewer opens OBJ and STL geometry with a built-in material, up to 256 MiB and two million triangles. Other formats use available macOS previews.
 - Renames and moves update navigation, icons and favorites. Link text in other notes is left untouched. Review path-based links after renaming or moving their targets.
