@@ -63,6 +63,19 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private var vault: Vault?
     private var current = ""
     private var expand = Set<String>()
+    private var collapsedPaths = Set<String>() {
+        didSet {
+            guard oldValue.isEmpty != collapsedPaths.isEmpty else { return }
+            let restore = !collapsedPaths.isEmpty
+            let title = restore ? "Restore expanded folders" : "Collapse all folders"
+            collapse.toolTip = title
+            collapse.setAccessibilityLabel(title)
+            collapse.image = symbol(
+                restore
+                    ? "arrow.up.left.and.arrow.down.right"
+                    : "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left", 12)
+        }
+    }
     private var revealing = false
     private var renameTarget: Entry?
     private var renameRequests = Set<String>()
@@ -133,7 +146,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        collapse.run = { [weak self] in self?.collapseAll() }
+        collapse.run = { [weak self] in self?.toggleFolders() }
         sort.run = { [weak self] in
             if let self { self.sortMenu().show(below: self.sort) }
         }
@@ -288,6 +301,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         self.vault = vault
         results.request.discard()
         current = ""
+        collapsedPaths.removeAll()
         expand = Set(expanded)
         search.stringValue = ""
         root = TreeNode(Entry(path: "", directory: true))
@@ -296,13 +310,15 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         needsLayout = true
     }
     func expandFolders(_ paths: [String]) {
+        if !paths.isEmpty { collapsedPaths.removeAll() }
         expand.formUnion(paths)
-        for path in paths {
+        for path in paths.sorted() {
             if let node = find(path) { tree.expandItem(node) }
         }
     }
     func updateExpandedPaths(_ transform: (String) -> String?) {
         expand = Set(expand.compactMap(transform))
+        collapsedPaths = Set(collapsedPaths.compactMap(transform))
     }
 
     func refreshSearch() { results.request.refresh() }
@@ -658,7 +674,15 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         return true
     }
 
-    func collapseAll() {
+    func toggleFolders() {
+        if !collapsedPaths.isEmpty {
+            expandFolders(Array(collapsedPaths))
+            selectCurrent(scroll: false)
+            return
+        }
+        guard !expand.isEmpty else { return }
+        revealing = false
+        collapsedPaths = expand
         expand.removeAll()
         tree.collapseItem(nil, collapseChildren: true)
     }
@@ -689,6 +713,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     }
     func outlineViewItemDidExpand(_ notification: Notification) {
         guard let node = notification.userInfo?["NSObject"] as? TreeNode else { return }
+        collapsedPaths.removeAll()
         expand.insert(node.entry.path)
         if node.children == nil { request(node) }
     }

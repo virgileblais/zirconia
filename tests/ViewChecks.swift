@@ -82,9 +82,27 @@ import AppKit
         defer { try? FileManager.default.removeItem(at: path) }
         try Data("glass".utf8).write(to: folder.appendingPathComponent("Light.md"))
         try Data("glass wave".utf8).write(to: folder.appendingPathComponent("Color.md"))
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent("One/Two"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent("Closed"), withIntermediateDirectories: true)
+        try Data().write(to: folder.appendingPathComponent("One/Two/Deep.md"))
+        try Data().write(to: folder.appendingPathComponent("Closed/Hidden.md"))
         let vault = try Vault(root: folder, cache: path.appendingPathComponent("cache"))
         try vault.scan()
-        nav.use(vault, expanded: [], order: FileOrder())
+        nav.use(vault, expanded: ["One", "One/Two"], order: FileOrder())
+        let loaded = Date().addingTimeInterval(4)
+        while nav.row(for: "One/Two/Deep.md") == nil && loaded.timeIntervalSinceNow > 0 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(nav.row(for: "One/Two/Deep.md") != nil)
+        for _ in 0..<2 {
+            nav.toggleFolders()
+            precondition(nav.expandedPaths.isEmpty && nav.row(for: "One/Two/Deep.md") == nil)
+            nav.toggleFolders()
+            precondition(nav.expandedPaths.sorted() == ["One", "One/Two"])
+            precondition(nav.row(for: "One/Two/Deep.md") != nil && nav.row(for: "Closed/Hidden.md") == nil)
+        }
         let results = nav.subviews.compactMap { $0 as? Results }.first!
         let scroll = results.subviews.compactMap { $0 as? NSScrollView }.first!
         let table = scroll.documentView as! NSTableView
