@@ -137,7 +137,7 @@ extension Verification {
                 "Preserve a detached diagram draft without overwriting the newer note")
             sheet.cancel.performClick(nil)
             self.after(0.35) {
-                editor.insertDiagram()
+                self.app.view.toolbar.buttons[.mermaid]?.performClick(nil)
                 guard let insertion = self.app.window.attachedSheet?.contentView as? DiagramEditor else {
                     self.check(false, "Open a new diagram for insertion")
                     self.finish()

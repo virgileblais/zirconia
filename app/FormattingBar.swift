@@ -118,7 +118,8 @@ final class FormattingBar: Panel {
         let tips: [FormattingTool: String] = [
             .bold: "Bold (⌘B)", .italic: "Italic (⌘I)", .code: "Inline code (⌘E)", .link: "Insert link (⌘K)",
             .highlight: "Highlight yellow (⇧⌘H). Right-click for colors.", .strike: "Strikethrough (⇧⌘X)",
-            .attachment: "Embed a file, diagram or website", .list: "Bullet, numbered or checkbox list",
+            .attachment: "Embed a file or website", .list: "Bullet, numbered or checkbox list",
+            .mermaid: "Insert Mermaid Diagram",
         ]
         let button = ActionButton(tool.symbol, tip: tips[tool] ?? tool.title, size: 14, color: .ink)
         if tool == .list, let list = button.image, let chevron = symbol("chevron.down", 8, weight: .medium) {
@@ -172,6 +173,7 @@ final class FormattingBar: Panel {
         case .link: onLink?()
         case .quote: editor.prefix("> ")
         case .table: editor.insertTable()
+        case .mermaid: editor.insertDiagram()
         case .callout: editor.insertCallout()
         case .codeBlock: editor.wrap("```\n", "\n```", placeholder: "code")
         case .divider: editor.insertBlock("---")
@@ -197,7 +199,6 @@ final class FormattingBar: Panel {
         case .attachment:
             menu.entry("Embed File…", "paperclip") { [weak self] in self?.onEmbed?() }
             menu.entry("Import and Embed…", "square.and.arrow.down") { [weak self] in self?.onImport?() }
-            menu.entry("Mermaid Diagram…", "flowchart") { [weak self] in self?.editor?.insertDiagram() }
             menu.entry("Embed Website…", "globe") { [weak self] in self?.onWebsite?() }
         default: return nil
         }

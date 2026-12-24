@@ -34,6 +34,7 @@ import Foundation
             let all = layout.slots.map(\.tool) + layout.overflow
             let visible = layout.slots.map(\.tool)
             if available >= 103 { precondition(visible.contains(.width) && visible.contains(.highlight)) }
+            if available >= 240 { precondition(visible.contains(.mermaid)) }
             precondition(standard.filter(visible.contains) == visible)
             precondition(layout.width <= CGFloat(available))
             precondition(Set(all) == Set(FormattingTool.allCases) && all.count == FormattingTool.allCases.count)

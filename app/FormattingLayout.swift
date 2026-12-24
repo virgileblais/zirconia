@@ -2,12 +2,12 @@ import Foundation
 
 enum FormattingTool: String, CaseIterable {
     case text, bold, italic, highlight, strike, code, superscript, subscriptText
-    case link, quote, list, table, attachment, width
+    case link, quote, list, table, mermaid, attachment, width
     case callout, codeBlock, divider
 
     static let standard: [Self] = [
         .text, .bold, .italic, .highlight, .strike, .code, .superscript, .subscriptText,
-        .link, .quote, .list, .table, .attachment, .width,
+        .link, .quote, .list, .table, .mermaid, .attachment, .width,
     ]
 
     static func restore(_ saved: [String]?) -> [Self] {
@@ -30,6 +30,7 @@ enum FormattingTool: String, CaseIterable {
         case .quote: return "Block Quote"
         case .list: return "List"
         case .table: return "Table"
+        case .mermaid: return "Mermaid Diagram"
         case .attachment: return "Embed"
         case .width: return "Full Page Width"
         case .callout: return "Callout…"
@@ -52,6 +53,7 @@ enum FormattingTool: String, CaseIterable {
         case .quote: return "text.quote"
         case .list: return "list.bullet"
         case .table: return "tablecells"
+        case .mermaid: return "flowchart"
         case .attachment: return "paperclip"
         case .width: return "arrow.left.and.right"
         case .callout: return "quote.bubble"
@@ -93,9 +95,8 @@ struct FormattingLayout {
             !compact && prior != nil && (prior == .text || tool == .link || tool == .width) ? 10 : 0
         }
 
-        // Keep Highlight and Full Page Width accessible on narrow windows
-        // without changing the saved order or reinstating a removed tool.
-        var remaining = tools.filter { $0 == .highlight || $0 == .width }
+        // Reserve space for primary actions without changing the saved order.
+        var remaining = tools.filter { $0 == .highlight || $0 == .width || ($0 == .mermaid && available >= 240) }
         var x: CGFloat = 8
         var visible = [Slot]()
         var lines = [CGFloat]()
