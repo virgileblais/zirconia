@@ -1,0 +1,173 @@
+import AppKit
+
+/// Exercise AppKit views without an application event loop, window or input events.
+/// AppKit may allocate private, hidden text services. Nothing may be ordered onscreen.
+@MainActor @main struct ViewChecks {
+    static func main() throws {
+        checkFocus()
+        try testToolbar()
+        try testSearch()
+        testCaret()
+        testWorkspace()
+        checkFocus()
+        print("AppKit checks passed for the toolbar, search, caret, sidebar and notices")
+    }
+
+    private static func checkFocus() {
+        precondition(!(NSApp?.isRunning ?? false))
+        precondition(NSApp?.windows.allSatisfy { !$0.isVisible && !$0.isKeyWindow } ?? true)
+    }
+
+    private static func testToolbar() throws {
+        let toolbar = FormattingBar(frame: NSRect(x: 0, y: 0, width: 640, height: FormattingLayout.height))
+        toolbar.fit(in: 640)
+        toolbar.layoutSubtreeIfNeeded()
+        let glass = toolbar.subviews.compactMap { $0 as? Glass }.first!
+        precondition(glass.frame.height == 36 && glass.bounds.height == toolbar.bounds.height)
+        precondition(glass.tintColor == nil && glass.style == .regular)
+        #if compiler(>=6.4)
+            if #available(macOS 27, *) { precondition(!glass.effectIsInteractive) }
+        #endif
+        for tool in FormattingTool.allCases {
+            let tile = ToolbarTile(tool, strip: toolbar)
+            precondition(tile.image != nil && tile.title == tool.title, tool.title)
+            guard tile.intrinsicContentSize.width <= 116 && tile.intrinsicContentSize.height <= 60 else {
+                throw AppError("Truncated palette label for \(tool.title)")
+            }
+        }
+        guard let item = toolbar.moreMenu().item(withTitle: "Customize Toolbar…") else {
+            throw AppError("Missing Customize Toolbar")
+        }
+        precondition(item.submenu == nil && item.action != nil)
+        precondition(toolbar.buttons[.mermaid]?.isHidden == false)
+        let narrow: CGFloat = 176
+        toolbar.fit(in: narrow)
+        toolbar.layoutSubtreeIfNeeded()
+        precondition(toolbar.buttons[.mermaid]?.isHidden == true)
+        precondition(toolbar.moreMenu().items.filter { $0.title == FormattingTool.mermaid.title }.count == 1)
+        toolbar.restore([])
+        toolbar.appendOrReveal(.bold)
+        toolbar.appendOrReveal(.spacer)
+        toolbar.appendOrReveal(.spacer)
+        toolbar.appendOrReveal(.bold)
+        precondition(toolbar.tools == [.bold, .spacer, .spacer])
+        toolbar.restoreDefaults()
+        precondition(toolbar.tools == FormattingTool.standard)
+        checkFocus()
+    }
+
+    private static func testSearch() throws {
+        let nav = Navigator(frame: NSRect(x: 0, y: 0, width: 230, height: 640))
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("ViewChecks-\(UUID().uuidString)")
+        let folder = path.appendingPathComponent("Notes")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: path) }
+        try Data("glass".utf8).write(to: folder.appendingPathComponent("Light.md"))
+        try Data("glass wave".utf8).write(to: folder.appendingPathComponent("Color.md"))
+        let vault = try Vault(root: folder, cache: path.appendingPathComponent("cache"))
+        try vault.scan()
+        nav.use(vault, expanded: [], order: FileOrder())
+        let results = nav.subviews.compactMap { $0 as? Results }.first!
+        let scroll = results.subviews.compactMap { $0 as? NSScrollView }.first!
+        let table = scroll.documentView as! NSTableView
+        for (term, count) in [("glass", 2), ("wave", 1), ("missing", 0), ("glass", 2), ("", 0), ("wave", 1)] {
+            nav.search.stringValue = term
+            nav.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: nav.search))
+            nav.layoutSubtreeIfNeeded()
+            precondition(table.numberOfRows == 0)
+            let deadline = Date().addingTimeInterval(4)
+            while results.request.isPending && deadline.timeIntervalSinceNow > 0 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            nav.layoutSubtreeIfNeeded()
+            guard !results.request.isPending, results.isHidden == term.isEmpty,
+                nav.resultCount == count, table.numberOfRows == count
+            else {
+                throw AppError("Wrong number of sidebar results for “\(term)”")
+            }
+            if count > 0 {
+                precondition(table.selectedRow == 0 && table.bounds.width > 0 && scroll.bounds.height > 0)
+                precondition(results.subviews.compactMap { $0 as? NSTextField }.allSatisfy(\.isHidden))
+            }
+        }
+        checkFocus()
+    }
+
+    private static func testCaret() {
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 720, height: 600))
+        editor.layoutSubtreeIfNeeded()
+        let text = editor.text
+        func checkBody() {
+            let at = text.selectedRange().location
+            let font = text.textStorage?.attribute(.font, at: at, effectiveRange: nil) as? NSFont
+            let typing = text.typingAttributes[.font] as? NSFont
+            precondition(font?.pointSize == editor.fontSize && typing?.pointSize == editor.fontSize)
+        }
+        editor.load("# Test\n\n\n- Test\n\n# Next", path: "Caret.md", live: true)
+        for position in [7, 8, 7, 8] {
+            editor.focus(NSRange(location: position, length: 0))
+            checkBody()
+        }
+        editor.focus(editor.source.ns.range(of: "- Test"))
+        text.deleteBackward(nil)
+        precondition(editor.source == "# Test\n\n\n\n\n# Next")
+        checkBody()
+        editor.focus(editor.sourceSelection)
+        checkBody()
+        editor.load("# Heading\n\nBody\n\n- Text\n\n", path: "Caret.md", live: true)
+        editor.focus(NSRange(location: editor.source.units, length: 0))
+        text.deleteBackward(nil)
+        precondition((text.typingAttributes[.font] as? NSFont)?.pointSize == editor.fontSize)
+        editor.focus(editor.sourceSelection)
+        precondition((text.typingAttributes[.font] as? NSFont)?.pointSize == editor.fontSize)
+
+        let find = FindBar(frame: NSRect(x: 0, y: 0, width: 720, height: 44))
+        find.editor = editor
+        for (query, expected) in [("body", 1), ("heading", 1), ("missing", 0), ("", 0), ("Text", 1)] {
+            find.field.stringValue = query
+            find.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: find.field))
+            precondition(find.matchCount == expected)
+            if expected > 0 {
+                precondition(editor.source.slice(editor.sourceSelection).lowercased() == query.lowercased())
+            }
+        }
+        checkFocus()
+    }
+
+    private static func testWorkspace() {
+        let bounds = NSRect(x: 0, y: 0, width: 1300, height: 848)
+        let workspace = WorkspaceView(frame: bounds)
+        let split = WorkspaceSplit(workspace)
+        workspace.split = split
+        split.view.frame = bounds
+        split.view.layoutSubtreeIfNeeded()
+        let glass = split.sidebarGlass
+        precondition(glass.style == .regular && glass.tintColor == nil)
+        precondition(
+            workspace.sidebar.superview === glass.content && workspace.sidebar.bounds.size == glass.bounds.size)
+        precondition(glass.frame == split.files.viewController.view.bounds.insetBy(dx: 8, dy: 8))
+        precondition(workspace.page.clipsToBounds && !workspace.editor.scroll.automaticallyAdjustsContentInsets)
+        for top: CGFloat in [52, 88, 52] {
+            workspace.additionalSafeAreaInsets = NSEdgeInsets(
+                top: top, left: 0, bottom: 0, right: 0)
+            split.view.layoutSubtreeIfNeeded()
+            precondition(abs(workspace.page.frame.minY - top) <= 1)
+            precondition(abs(workspace.page.bounds.height - (bounds.height - top)) <= 1)
+        }
+        workspace.sidebarWidth = 310
+        split.view.layoutSubtreeIfNeeded()
+        precondition(abs(workspace.sidebar.bounds.width - 294) <= 1)
+        workspace.sidebarVisible = false
+        split.view.layoutSubtreeIfNeeded()
+        precondition(split.files.isCollapsed && workspace.frame.width >= bounds.width - 1)
+        workspace.sidebarVisible = true
+        split.view.layoutSubtreeIfNeeded()
+        precondition(!split.files.isCollapsed && workspace.sidebar.bounds.width >= 189)
+        workspace.notice("Review this warning.")
+        workspace.layoutSubtreeIfNeeded()
+        let toast = workspace.subviews.compactMap { $0 as? Glass }.first!
+        let label = toast.content.subviews.compactMap { $0 as? NSTextField }.first!
+        precondition(abs(toast.content.bounds.midX - label.frame.midX) <= 0.5)
+        precondition(abs(toast.content.bounds.midY - label.frame.midY) <= 0.5)
+    }
+}
