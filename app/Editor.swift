@@ -201,9 +201,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     private var embeds = [InlineContent]()
     private var lastBlockSource = [Int: String]()
     private var selectionTick = 0
-    private var viewportHeight: CGFloat {
-        max(1, scroll.contentSize.height - scroll.contentInsets.top - scroll.contentInsets.bottom)
-    }
+    private var viewportHeight: CGFloat { max(1, scroll.contentSize.height) }
     private var parseQueue = DispatchQueue(label: "Zirconia.parse", qos: .userInitiated)
     private var observer: NSObjectProtocol?
     private var visibleStyled: NSRange?
@@ -307,8 +305,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         setInsets()
         updating = false
         redraw(selection: NSRange(location: 0, length: 0), keepScroll: false)
-        // AppKit includes the toolbar in the clip view's scrollable inset.
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentInsets.top))
+        scroll.contentView.scroll(to: .zero)
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
@@ -512,7 +509,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         timing.mark("Place AppKit blocks")
         if keepScroll {
-            // The clip view accounts for the toolbar and the Find accessory.
+            // Constrain the old position to the newly laid out page.
             let clip = scroll.contentView
             let target = NSRect(origin: oldOrigin, size: clip.bounds.size)
             clip.scroll(to: clip.constrainBoundsRect(target).origin)

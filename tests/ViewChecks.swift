@@ -8,6 +8,7 @@ import AppKit
         try testToolbar()
         try testSearch()
         testCaret()
+        testHeadingTransitions()
         testWorkspace()
         checkFocus()
         print("AppKit checks passed for the toolbar, search, caret, sidebar and notices")
@@ -134,6 +135,40 @@ import AppKit
         checkFocus()
     }
 
+    private static func testHeadingTransitions() {
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 720, height: 600))
+        editor.layoutSubtreeIfNeeded()
+        let text = editor.text
+        let layout = text.layoutManager!
+        func lastLine() -> NSRect {
+            layout.ensureLayout(for: text.textContainer!)
+            return layout.extraLineFragmentRect
+        }
+        for level in 1...6 {
+            let heading = String(repeating: "#", count: level) + " Heading"
+            editor.load(heading, path: "Test.md", live: true)
+            editor.focus(NSRange(location: heading.units, length: 0))
+            for _ in 0..<3 {
+                text.insertText("\n", replacementRange: text.selectedRange())
+                let before = lastLine()
+                let typing = text.typingAttributes[.font] as? NSFont
+                precondition(typing?.pointSize == editor.fontSize)
+                editor.focus(editor.sourceSelection)
+                let after = lastLine()
+                precondition(before.height > 0 && abs(before.height - after.height) < 0.5)
+                precondition(abs(before.minY - after.minY) < 0.5)
+            }
+            for _ in 0..<2 {
+                text.deleteBackward(nil)
+                let before = lastLine()
+                editor.focus(editor.sourceSelection)
+                precondition(abs(lastLine().height - before.height) < 0.5)
+                precondition((text.typingAttributes[.font] as? NSFont)?.pointSize == editor.fontSize)
+            }
+        }
+        checkFocus()
+    }
+
     private static func testWorkspace() {
         let bounds = NSRect(x: 0, y: 0, width: 1300, height: 848)
         let workspace = WorkspaceView(frame: bounds)
@@ -153,6 +188,8 @@ import AppKit
             split.view.layoutSubtreeIfNeeded()
             precondition(abs(workspace.page.frame.minY - top) <= 1)
             precondition(abs(workspace.page.bounds.height - (bounds.height - top)) <= 1)
+            precondition(workspace.editor.scroll.frame == workspace.page.bounds)
+            precondition(workspace.editor.scroll.contentView.bounds.minY == 0)
         }
         workspace.sidebarWidth = 310
         split.view.layoutSubtreeIfNeeded()
