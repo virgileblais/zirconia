@@ -73,8 +73,22 @@ final class ToolbarTile: ActionButton, NSDraggingSource {
     init(_ tool: FormattingTool, strip: FormattingBar) {
         self.tool = tool
         self.strip = strip
-        super.init(tool.symbol, title: tool.title, size: 19)
+        super.init(title: tool.title, size: 19)
         font = .systemFont(ofSize: 11.5, weight: .medium)
+        if let glyph = symbol(tool.symbol, 18) {
+            // Button cells place their labels relative to the image bounds.
+            // Keep a common baseline for tall and short SF Symbols.
+            let icon = NSImage(size: NSSize(width: 32, height: 24), flipped: false) { rect in
+                let size = glyph.size
+                let scale = min(1, rect.width / size.width, rect.height / size.height)
+                let w = size.width * scale
+                let h = size.height * scale
+                glyph.draw(in: NSRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h))
+                return true
+            }
+            icon.isTemplate = true
+            image = icon
+        }
         imagePosition = .imageAbove
         focusRingType = .default
         setAccessibilityHelp("Drag to position on the toolbar or press to add at the end.")
