@@ -155,6 +155,21 @@ struct EditorStyle {
                 }
             case "highlight":
                 t.addAttribute(.backgroundColor, value: NSColor.mark(span.arg), range: range)
+            case "textColor" where live:
+                ink(.named(span.arg))
+            case "font" where live:
+                // Preserve the heading scale and any emphasis inside the run.
+                // Missing fonts leave the system face in place on this Mac.
+                t.enumerateAttribute(.font, in: range) { value, r, _ in
+                    let current = (value as? NSFont) ?? body
+                    let traits = fmt.traits(of: current).intersection([.boldFontMask, .italicFontMask])
+                    guard
+                        var replacement = NSFont(name: span.arg, size: current.pointSize)
+                            ?? fmt.font(withFamily: span.arg, traits: [], weight: 5, size: current.pointSize)
+                    else { return }
+                    if !traits.isEmpty { replacement = fmt.convert(replacement, toHaveTrait: traits) }
+                    t.addAttribute(.font, value: replacement, range: r)
+                }
             case "tag":
                 ink(.systemTeal)
                 t.addAttribute(.toolTip, value: "Command-click to search this tag", range: range)

@@ -52,7 +52,7 @@ extension Markdown {
                 ends[span.end] = min(ends[span.end] ?? span.end, span.start)
             } else if span.end > selection.location && span.start < selection.end {
                 switch span.kind {
-                case "heading", "bold", "italic", "strike", "sub", "sup", "highlight",
+                case "heading", "bold", "italic", "strike", "sub", "sup", "highlight", "font", "textColor",
                     "code", "codeblock", "link", "quote":
                     wrappers.append(span.range)
                 default: break

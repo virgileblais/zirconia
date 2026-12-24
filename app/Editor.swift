@@ -1067,19 +1067,41 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
 
     func highlight(_ color: String? = "yellow") {
-        let selection = sourceSelection
         let prefix = color.map { $0 == "yellow" ? "==" : "==\($0):" } ?? ""
-        let suffix = color == nil ? "" : "=="
+        decorate("highlight", prefix: prefix, suffix: "==")
+    }
+
+    func textColor(_ hex: String?) {
+        guard hex == nil || hex?.range(of: #"^#[0-9a-fA-F]{6}$"#, options: .regularExpression) != nil else { return }
+        decorate("textColor", prefix: hex.map { "<span style=\"color:\($0)\">" } ?? "", suffix: "</span>")
+    }
+
+    func fontFace(_ face: String?) {
+        if let face,
+            face.isEmpty || face.utf8.count > 256
+                || face.rangeOfCharacter(from: CharacterSet(charactersIn: "\";<>\\\r\n{}")) != nil
+        {
+            return
+        }
+        decorate("font", prefix: face.map { "<span style=\"font-family:\($0)\">" } ?? "", suffix: "</span>")
+    }
+
+    private func decorate(_ kind: String, prefix: String, suffix: String) {
+        let selection = sourceSelection
         let current = parsed == revision ? model : (try? Markdown.parse(source)) ?? Markdown()
-        if let mark = current.spans.first(where: {
-            $0.kind == "highlight" && $0.start <= selection.location && $0.end >= selection.end
-        }), let opening = current.spans.first(where: { $0.kind == "hide" && $0.start == mark.start }) {
-            let content = source.slice(NSRange(location: opening.end, length: mark.end - opening.end - 2))
-            let value = prefix + content + suffix
+        if let mark = current.spans.filter({
+            $0.kind == kind && $0.start <= selection.location && $0.end >= selection.end
+        }).min(by: { $0.range.length < $1.range.length }),
+            let opening = current.spans.first(where: { $0.kind == "hide" && $0.start == mark.start }),
+            let closing = current.spans.first(where: { $0.kind == "hide" && $0.end == mark.end }),
+            opening.end <= closing.start
+        {
+            let content = source.slice(NSRange(location: opening.end, length: closing.start - opening.end))
+            let value = prefix.isEmpty ? content : prefix + content + suffix
             if value == source.slice(mark.range) { return }
             replace(
                 mark.range, with: value, select: NSRange(location: mark.start + prefix.units, length: content.units))
-        } else if color != nil {
+        } else if !prefix.isEmpty {
             wrap(prefix, suffix)
         }
     }

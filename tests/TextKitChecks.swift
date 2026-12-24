@@ -8,6 +8,7 @@ enum TextKitChecks {
         for size: CGFloat in [13, 16.5, 24] {
             let style = EditorStyle(size: size, live: true)
             try checkTasks(style)
+            try checkStyles(style)
             for source in ["# Test\n\n\n\nBody", "Body\n\n\n", "\n\n# To Do", "- Test\n\nBody", "\n\n\n"] {
                 let model = try Markdown.parse(source)
                 for (i, unit) in source.utf16.enumerated() where unit == 10 {
@@ -32,6 +33,21 @@ enum TextKitChecks {
         }
         precondition(NSApp == nil)
         print("TextKit checks passed without a window")
+    }
+
+    private static func checkStyles(_ style: EditorStyle) throws {
+        let source = "Use <span style=\"font-family:Menlo\"><span style=\"color:#198ACB\">**ink**</span></span>."
+        let model = try Markdown.parse(source)
+        let projection = Projection(source: source, model: model, live: true, active: nil, folded: [])
+        let t = style.styled(projection: projection, model: model, active: nil, markdown: true, ext: "md")
+        precondition(t.string == "Use ink.")
+        let font = t.attribute(.font, at: 5, effectiveRange: nil) as? NSFont
+        precondition(font?.familyName == "Menlo" && font?.pointSize == style.size)
+        precondition(NSFontManager.shared.traits(of: font!).contains(.boldFontMask))
+        precondition(t.attribute(.foregroundColor, at: 4, effectiveRange: nil) as? NSColor == .hex(0x198ACB))
+        let selection = source.ns.range(of: "ink")
+        precondition(source.slice(model.includingFormatting(selection)) == String(source.dropFirst(4).dropLast()))
+        precondition(model.includingFormatting(NSRange(location: selection.location, length: 1)).length == 1)
     }
 
     private static func checkTasks(_ style: EditorStyle) throws {
