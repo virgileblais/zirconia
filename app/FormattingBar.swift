@@ -42,6 +42,16 @@ final class FormattingBar: Panel {
     private(set) var buttons = [FormattingTool: ActionButton]()
     private var arrangement = FormattingLayout(tools: FormattingTool.standard)
     var highlight: ActionButton { buttons[.highlight]! }
+
+    // NSToolbar handles secondary clicks before a custom item's subviews.
+    // Test the entire visible slot, including the yellow swatch above it.
+    func highlightMenu(at point: NSPoint) -> NSMenu? {
+        guard highlight.isEnabled, !highlight.isHiddenOrHasHiddenAncestor,
+            highlight.visibleRect.contains(highlight.convert(point, from: self))
+        else { return nil }
+        return highlight.menu
+    }
+
     var widthButton: ActionButton { buttons[.width]! }
     var onLink: (() -> Void)?
     var onEmbed: (() -> Void)?

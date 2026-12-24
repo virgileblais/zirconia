@@ -41,12 +41,29 @@ import AppKit
         }
         precondition(item.submenu == nil && item.action != nil)
         precondition(toolbar.buttons[.mermaid]?.isHidden == false)
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        editor.load("Sample", path: "Highlights.md", live: true)
+        editor.focus(NSRange(location: 0, length: 6))
+        toolbar.editor = editor
+        toolbar.highlight.run?()
+        precondition(editor.source == "==Sample==")
+        let button = toolbar.highlight
+        let point = toolbar.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), from: button)
+        guard let colors = toolbar.highlightMenu(at: point), colors.indexOfItem(withTitle: "Green") >= 0 else {
+            throw AppError("Highlighter context menu was unreachable")
+        }
+        colors.performActionForItem(at: colors.indexOfItem(withTitle: "Green"))
+        precondition(editor.source == "==green:Sample==")
+        colors.performActionForItem(at: colors.indexOfItem(withTitle: "Remove Highlight"))
+        precondition(editor.source == "Sample" && toolbar.highlightMenu(at: .zero) == nil)
         let narrow: CGFloat = 176
         toolbar.fit(in: narrow)
         toolbar.layoutSubtreeIfNeeded()
         precondition(toolbar.buttons[.mermaid]?.isHidden == true)
         precondition(toolbar.moreMenu().items.filter { $0.title == FormattingTool.mermaid.title }.count == 1)
         toolbar.restore([])
+        toolbar.layoutSubtreeIfNeeded()
+        precondition(toolbar.highlightMenu(at: point) == nil)
         toolbar.appendOrReveal(.bold)
         toolbar.appendOrReveal(.spacer)
         toolbar.appendOrReveal(.spacer)
