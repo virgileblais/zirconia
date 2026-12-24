@@ -99,6 +99,7 @@ final class FilePreview: Panel {
         self.compact = compact
         kind = FileKind(url.path)
         super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 360))
+        clipsToBounds = true
         if !url.isFileURL {
             show(WebPreview(url: url))
             return
@@ -106,6 +107,7 @@ final class FilePreview: Panel {
         switch kind {
         case .audio, .video:
             let player = PlaybackView(url: url, target: target, compact: compact)
+            player.onSize = { [weak self] in self?.onSize?($0) }
             player.copyTime = { [weak self] in self?.onCopy?($0) }
             player.failed = { [weak self] in self?.quickLook() }
             show(player)
@@ -184,29 +186,8 @@ final class FilePreview: Panel {
                     self.quickLook()
                     return
                 }
-                let viewer = NSImageView()
-                viewer.image = image
-                viewer.imageAlignment = .alignCenter
-                viewer.imageScaling = .scaleProportionallyUpOrDown
-                viewer.animates = true
-                viewer.setAccessibilityLabel(file.lastPathComponent)
-                if embedded {
-                    self.show(viewer)
-                } else {
-                    let scroll = NSScrollView()
-                    scroll.hasVerticalScroller = true
-                    scroll.hasHorizontalScroller = true
-                    scroll.autohidesScrollers = true
-                    scroll.drawsBackground = false
-                    scroll.allowsMagnification = true
-                    scroll.minMagnification = 1
-                    scroll.maxMagnification = 16
-                    scroll.contentInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
-                    viewer.frame = self.bounds
-                    viewer.autoresizingMask = [.width, .height]
-                    scroll.documentView = viewer
-                    self.show(scroll)
-                }
+                let viewport = ImageViewport(image: image, label: file.lastPathComponent, embedded: embedded)
+                self.show(viewport)
                 self.onSize?(image.size)
             }
         }

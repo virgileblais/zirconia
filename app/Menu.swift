@@ -40,6 +40,22 @@ private final class FavoritesMenu: NSMenu, NSMenuDelegate {
 }
 
 extension Workspace {
+    var canZoom: Bool { file != nil || preview?.kind == .image || preview?.kind == .model }
+
+    func zoom(_ step: CGFloat) {
+        if let image = window.firstResponder as? ImageViewport ?? preview?.content as? ImageViewport {
+            image.zoom(step)
+        } else if let model = window.firstResponder as? ModelCanvas ?? (preview?.content as? ModelView)?.canvas {
+            if step == 0 {
+                model.fit()
+            } else {
+                model.zoom(by: pow(1.25, Float(step)), at: NSPoint(x: model.bounds.midX, y: model.bounds.midY))
+            }
+        } else if file != nil {
+            editor.zoom(step)
+        }
+    }
+
     static func installMenu() {
         let root = NSMenu()
         let app = root.branch("Zirconia")
@@ -200,9 +216,9 @@ extension Workspace {
             $0.editor.foldAll(false)
         }
         display.separator()
-        display.command("Larger Text", key: "=", when: hasFile) { $0.editor.zoom(1) }
-        display.command("Smaller Text", key: "-", when: hasFile) { $0.editor.zoom(-1) }
-        display.command("Actual Size", key: "0", when: hasFile) { $0.editor.zoom(0) }
+        display.command("Zoom In", key: "=", when: { $0.canZoom }) { $0.zoom(1) }
+        display.command("Zoom Out", key: "-", when: { $0.canZoom }) { $0.zoom(-1) }
+        display.command("Reset Zoom", key: "0", when: { $0.canZoom }) { $0.zoom(0) }
         display.separator()
         display.addItem(
             withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f"

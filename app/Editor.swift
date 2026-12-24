@@ -194,6 +194,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     private(set) var revision = 0
     private var parsed = 0
     private var lastWidth: CGFloat = 0
+    private var lastMediaHeight: CGFloat = 0
     private var pendingChange: (NSRange, String)?
     private var scheduled: DispatchWorkItem?
     private var repaint: DispatchWorkItem?
@@ -313,7 +314,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         super.layout()
         guard bounds.width > 0, !updating else { return }
         let changed = setInsets()
-        if changed && !activeBlocks.isEmpty {
+        let resizedMedia = abs(lastMediaHeight - viewportHeight) > 1 && embeds.contains { $0 is EmbedWidget }
+        if (changed && !activeBlocks.isEmpty) || resizedMedia {
             repaint?.cancel()
             let job = DispatchWorkItem { [weak self] in self?.redraw() }
             repaint = job
@@ -435,6 +437,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         lastBlockSource.removeAll()
         var retained = Set<ObjectIdentifier>()
         var placements = [(Int, InlineContent, NSSize)]()
+        lastMediaHeight = viewportHeight
         for c in projection.changes where c.visible.length == 1 {
             guard let b = c.block, b.kind != "meta" else { continue }
             let content = source.slice(c.raw)
@@ -470,6 +473,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             }
             widget.onOpen = onOpen
             widget.onHeightChange = { [weak self] in self?.redraw() }
+            (widget as? EmbedWidget)?.maximumMediaHeight = max(72, lastMediaHeight - 46)
             let size = widget.preferredSize(width: max(80, lastWidth - 3))
             let spacer = NSTextAttachment(data: nil, ofType: nil)
             spacer.bounds = NSRect(origin: .zero, size: size)

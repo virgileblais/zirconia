@@ -26,6 +26,8 @@ final class PlaybackView: Panel {
     private var movie: AVPlayerView?
     private var observer: Any?
     private var state: NSKeyValueObservation?
+    private var videoSize: NSKeyValueObservation?
+    var onSize: ((NSSize) -> Void)?
     private var ended: NSObjectProtocol?
     private var duration: Double?
     var copyTime: ((Double) -> Void)?
@@ -57,6 +59,12 @@ final class PlaybackView: Panel {
             timing.alignment = .right
         } else {
             let view = AVPlayerView()
+            view.videoGravity = .resizeAspect
+            videoSize = item.observe(\.presentationSize, options: [.initial, .new]) { [weak self] item, _ in
+                let size = item.presentationSize
+                guard size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite else { return }
+                DispatchQueue.main.async { self?.onSize?(size) }
+            }
             view.player = player
             view.controlsStyle = .floating
             view.showsFullScreenToggleButton = true
@@ -101,6 +109,7 @@ final class PlaybackView: Panel {
     }
     deinit {
         state?.invalidate()
+        videoSize?.invalidate()
         if let observer { player.removeTimeObserver(observer) }
         if let ended { NotificationCenter.default.removeObserver(ended) }
         player.pause()

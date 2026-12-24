@@ -7,6 +7,7 @@ import AppKit
         checkFocus()
         try testToolbar()
         try testSearch()
+        testImageFit()
         testCaret()
         testHeadingTransitions()
         testWorkspace()
@@ -168,6 +169,28 @@ import AppKit
             }
         }
         checkFocus()
+    }
+
+    private static func testImageFit() {
+        let image = NSImage(size: NSSize(width: 600, height: 1200))
+        let view = ImageViewport(image: image, label: "Portrait", embedded: false)
+        view.setFrameSize(NSSize(width: 800, height: 500))
+        view.layoutSubtreeIfNeeded()
+        let doc = view.documentView!
+        precondition(doc.frame.size == NSSize(width: 250, height: 500), String(describing: doc.frame))
+        precondition(abs(view.contentView.bounds.midX - doc.frame.midX) < 1)
+        view.zoom(1)
+        precondition(doc.frame.height == 625 && doc.frame.width * 2 == doc.frame.height)
+        view.zoom(-1)
+        precondition(view.zoomFactor == 1)
+        view.setFrameSize(NSSize(width: 250, height: 800))
+        view.layoutSubtreeIfNeeded()
+        precondition(doc.frame.size == NSSize(width: 250, height: 500))
+        view.setZoom(4, around: NSPoint(x: 80, y: 400))
+        precondition(abs(view.contentView.bounds.minX - 240) < 1)
+        view.zoom(0)
+        precondition(doc.frame.width == 250 && abs(view.contentView.bounds.midY - doc.frame.midY) < 1)
+        precondition(ImageViewport.fitted(NSSize(width: 4000, height: 1000), within: view.contentSize).height == 62.5)
     }
 
     private static func testHeadingTransitions() {
