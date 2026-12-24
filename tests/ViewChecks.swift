@@ -295,6 +295,99 @@ import simd
         awaitAnswer("96")
         tab()
         precondition(text.string == "x = 3\nspeed = 4 * x\nspeed * 8=96")
+        let first = editor.source
+        editor.replace(first.ns.range(of: "3"), with: "42")
+        precondition(text.string == "x = 42\nspeed = 4 * x\nspeed * 8=1344")
+        let second = editor.source
+        editor.undo.undo()
+        precondition(editor.source == first)
+        editor.undo.redo()
+        precondition(editor.source == second)
+        editor.replace(second.ns.range(of: "* 8"), with: "/ 0")
+        precondition(text.string.hasSuffix("speed / 0=?"))
+        editor.undo.undo()
+        precondition(editor.source == second)
+        editor.setLive(false)
+        precondition(text.string.hasSuffix("speed * 8=1344<!--calc-->"))
+        editor.setLive(true)
+        precondition(!text.string.contains("<!--"))
+        // Reopen a note edited elsewhere and update results before and
+        // after the active line without disturbing the user's selection.
+        start("📏: speed*8=1<!--calc-->\nspeed=2*x\nx=3\nx*10=1<!--calc-->")
+        let old = editor.source
+        precondition(
+            text.string == "📏: speed*8=48\nspeed=2*x\nx=3\nx*10=30",
+            "Live \(text.string.debugDescription), source \(editor.source.debugDescription)")
+        var saved = ""
+        editor.onChanged = { saved = $0 }
+        editor.focus(NSRange(location: old.ns.range(of: "x=3").location + 2, length: 1))
+        type("202")
+        let limit = Date().addingTimeInterval(3)
+        while !saved.contains("2020<!--") && limit.timeIntervalSinceNow > 0 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(text.string == "📏: speed*8=3232\nspeed=2*x\nx=202\nx*10=2020")
+        precondition(saved == editor.source && saved.contains("3232<!--calc-->"))
+        precondition(editor.sourceSelection.location == saved.ns.range(of: "x=202").end)
+        let revised = saved
+        for _ in 0..<2 {
+            editor.undo.undo()
+            precondition(editor.source == old && saved == old)
+            editor.undo.redo()
+            precondition(editor.source == revised && saved == revised)
+        }
+        editor.focus(NSRange(location: revised.ns.range(of: "x=202").location + 2, length: 3))
+        type("5")
+        editor.finishCalculations()
+        precondition(text.string == "📏: speed*8=80\nspeed=2*x\nx=5\nx*10=50")
+        precondition(saved == editor.source)
+        editor.onChanged = nil
+        // Two disjoint edits before the debounced calculation finishes.
+        start("x*y=6<!--calc-->\nx=2\ny=3")
+        let initial = editor.source
+        editor.focus(NSRange(location: editor.source.ns.range(of: "x=2").end - 1, length: 1))
+        type("23")
+        editor.focus(NSRange(location: editor.source.ns.range(of: "y=3").end - 1, length: 1))
+        type("4")
+        editor.finishCalculations()
+        precondition(text.string == "x*y=92\nx=23\ny=4")
+        for _ in 0..<3 {
+            editor.undo.undo()
+            precondition(text.string == "x*y=69\nx=23\ny=3")
+            editor.undo.undo()
+            precondition(editor.source == initial, editor.source)
+            editor.undo.redo()
+            precondition(text.string == "x*y=69\nx=23\ny=3")
+            editor.undo.redo()
+            precondition(text.string == "x*y=92\nx=23\ny=4")
+        }
+        // Alternate input widths across multiple pending and completed
+        // parses, then walk the entire history without losing coordinates.
+        var states = [text.string]
+        var x = 23
+        var y = 4
+        for (i, value) in [1, 114, 900, 81, 6, 3, 11, 20, 4, 5, 160].enumerated() {
+            let editX = i.isMultiple(of: 2)
+            let oldValue = String(editX ? x : y)
+            let start = editor.source.ns.range(of: editX ? "x=" : "y=", options: .backwards).end
+            editor.focus(NSRange(location: start, length: oldValue.units))
+            type(String(value))
+            if editX { x = value } else { y = value }
+            if i.isMultiple(of: 3) { editor.finishCalculations() }
+            states.append("x*y=\(x*y)\nx=\(x)\ny=\(y)")
+        }
+        editor.finishCalculations()
+        precondition(text.string == states.last!)
+        for _ in 0..<2 {
+            for expected in states.dropLast().reversed() {
+                editor.undo.undo()
+                precondition(text.string == expected, "\(text.string) instead of \(expected)")
+            }
+            for expected in states.dropFirst() {
+                editor.undo.redo()
+                precondition(text.string == expected, "\(text.string) instead of \(expected)")
+            }
+        }
         start("2*3")
         type("=")
         type("manual")

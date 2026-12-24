@@ -665,6 +665,7 @@ final class Workspace: NSObject, NSWindowDelegate {
 
     @discardableResult func flush(updateName: Bool = true) -> Bool {
         commitFieldEdit()
+        editor.finishCalculations()
         autoSave?.cancel()
         defer { if updateName { applyHeading() } }
         guard edited, let file else { return true }
