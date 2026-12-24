@@ -2,6 +2,19 @@
 
 Both tests use optimized arm64 builds on an Apple silicon Mac running macOS 27.2.1. They create 100,000 local Markdown files and a fresh SQLite index. The OS may still have the newly written files in cache. All timings exclude generating and deleting the test data.
 
+## Inline link lookup in 4.0.0
+
+The [benchmark](../examples/benchmark.rs) requests six filename matches, enough for five suggestions when the current note is among the hits. Each query ran 11 times on a freshly indexed 100,000-note folder. The table shows median database time in milliseconds. It excludes the 25 ms typing delay and AppKit drawing.
+
+| Query | Before prefix lookup | With prefix lookup |
+| --- | ---: | ---: |
+| Recently changed files | 0.14 | 0.13 |
+| `ob` | 13.71 | 0.17 |
+| `Observation 3050` | 6.18 | 0.16 |
+| `vation 1234` | 6.38 | 6.63 |
+
+The index now seeks directly to names that start with the query. When there are too few prefix matches, Zirconia also searches inside names and paths. The second run indexed all files in 8.19 s with zero errors and scanned the unchanged folder in 146 ms with zero files reindexed. These are local, synthetic measurements. File sizes, cloud downloads and disk caches affect timings.
+
 ## Index and search in 3.0.0
 
 Run `make bench` in a terminal. [The Rust benchmark](../examples/benchmark.rs) creates 400 subfolders and 100,000 notes. Each note includes a status, two tags, a unique term, two links and a task list.

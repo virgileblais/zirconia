@@ -923,6 +923,29 @@ impl Vault {
                 })?
                 .collect::<rusqlite::Result<_>>()?);
         }
+        // While typing a link the first letter can match nearly every
+        // file. Seek into files_by_stem and rank a bounded prefix sample.
+        // Equal stems sort first. A sparse prefix still falls through to
+        // the complete path/substring search, including punctuation.
+        if names_only {
+            let mut q = c.prepare(
+                "SELECT path FROM (
+                    SELECT path,stem FROM files WHERE stem>=?1 ORDER BY stem LIMIT ?2 OFFSET 0
+                ) WHERE instr(stem,?1)=1
+                ORDER BY stem=?1 DESC,length(path),path LIMIT ?3",
+            )?;
+            let candidates = q
+                .query_map(params![key, (limit * 8).clamp(64, 1024), limit], |row| {
+                    Ok(Entry {
+                        path: row.get(0)?,
+                        ..Default::default()
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if candidates.len() == limit {
+                return Ok(candidates);
+            }
+        }
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         // Preserve punctuation in file searches (dotted names, #, C++, etc).
@@ -1065,6 +1088,35 @@ impl Vault {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+    #[test]
+    fn link_suggestions_prioritize_exact_stems_and_fall_back_to_substrings() -> Result<()> {
+        let t = tempdir()?;
+        let dir = t.path().join("Notes");
+        fs::create_dir_all(dir.join("Topics"))?;
+        for i in 0..160 {
+            fs::write(dir.join(format!("Color {i}.md")), "")?;
+        }
+        for name in [
+            "Topics/Color.md",
+            "Topics/Glow.md",
+            "Watercolor.md",
+            "C++.txt",
+            "Ångström.md",
+        ] {
+            fs::write(dir.join(name), "")?;
+        }
+        let v = Vault::new(&dir, &t.path().join("cache"))?;
+        v.scan()?;
+        let hits = v.search("COLOR", true, 6)?;
+        assert_eq!(hits.len(), 6);
+        assert_eq!(hits[0].path, "Topics/Color.md");
+        assert!(hits.iter().all(|e| stem(&e.path).starts_with("color")));
+        assert_eq!(v.search("atercol", true, 6)?[0].path, "Watercolor.md");
+        assert_eq!(v.search("Topics/Glow", true, 6)?[0].path, "Topics/Glow.md");
+        assert_eq!(v.search("C++", true, 1)?[0].path, "C++.txt");
+        assert_eq!(v.search("ång", true, 1)?[0].path, "Ångström.md");
+        Ok(())
+    }
     #[test]
     fn sort_tree_without_reading_files() -> Result<()> {
         let t = tempdir()?;
