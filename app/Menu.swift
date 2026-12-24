@@ -178,6 +178,12 @@ extension Workspace {
             $0.view.formatVisible.toggle()
             $0.prefs.set(!$0.view.formatVisible, forKey: "hideToolbar")
         }
+        display.command("Customize Toolbar…", "slider.horizontal.3", when: markdown) {
+            $0.view.formatVisible = true
+            $0.prefs.set(false, forKey: "hideToolbar")
+            $0.window.contentView?.layoutSubtreeIfNeeded()
+            $0.view.toolbar.customize()
+        }
         display.separator()
         let left = String(UnicodeScalar(NSLeftArrowFunctionKey)!)
         let right = String(UnicodeScalar(NSRightArrowFunctionKey)!)

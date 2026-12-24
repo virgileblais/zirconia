@@ -151,6 +151,7 @@ final class WorkspaceToolbar: NSObject, NSToolbarDelegate {
     }
 
     func show(formatting enabled: Bool, mode: Bool) {
+        if !enabled { strip.palette?.close() }
         if formatting.isHidden == enabled { formatting.isHidden = !enabled }
         if modeItem.isHidden == mode { modeItem.isHidden = !mode }
     }

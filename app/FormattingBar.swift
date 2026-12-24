@@ -28,6 +28,9 @@ private final class ToolbarGap: Panel {
 
 final class FormattingBar: Panel {
     private let glass = Glass(radius: FormattingLayout.height / 2)
+    private let viewport = NSScrollView()
+    private let track = Panel()
+    private(set) var palette: ToolbarPalette?
     private let more = ActionButton("ellipsis", tip: "More formatting and toolbar customization", size: 15)
     private let dot = Panel(fill: .systemYellow, radius: 1.5)
     private var gaps = [Int: ToolbarGap]()
@@ -51,12 +54,18 @@ final class FormattingBar: Panel {
         let available = max(48, floor(available))
         guard self.available != available || arrangement.tools != tools else { return }
         self.available = available
-        let next = FormattingLayout(tools: tools, available: available)
-        if width.constant != next.width {
-            width.constant = next.width
+        arrange()
+    }
+
+    private func arrange() {
+        // While customizing, every saved tool remains reachable, even when
+        // the window is too narrow for the normal strip.
+        arrangement = FormattingLayout(tools: tools, available: palette == nil ? available : .greatestFiniteMagnitude)
+        let fittedWidth = min(available, arrangement.width)
+        if width.constant != fittedWidth {
+            width.constant = fittedWidth
             invalidateIntrinsicContentSize()
         }
-        arrangement = next
         needsLayout = true
     }
 
@@ -64,6 +73,15 @@ final class FormattingBar: Panel {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
+        viewport.drawsBackground = false
+        viewport.borderType = .noBorder
+        viewport.automaticallyAdjustsContentInsets = false
+        viewport.horizontalScrollElasticity = .none
+        viewport.verticalScrollElasticity = .none
+        viewport.contentView.clipsToBounds = true
+        viewport.documentView = track
+        viewport.pin(to: glass.content)
+        registerForDraggedTypes([ToolbarTile.type])
         for tool in FormattingTool.allCases where !tool.isLayoutItem {
             let button = makeButton(tool)
             installDrag(on: button)
@@ -77,17 +95,17 @@ final class FormattingBar: Panel {
                 }
             }
             buttons[tool] = button
-            glass.content.addSubview(button)
+            track.addSubview(button)
         }
         highlight.menu = colors()
         more.run = { [weak self] in
             if let self { self.moreMenu().show(below: self.more) }
         }
-        glass.content.add(more, dot)
+        track.add(more, dot)
         rebuildGaps()
         insertion.isHidden = true
         removal.isHidden = true
-        glass.content.add(insertion, removal)
+        track.add(insertion, removal)
         width.isActive = true
         heightAnchor.constraint(equalToConstant: FormattingLayout.height).isActive = true
     }
@@ -105,7 +123,8 @@ final class FormattingBar: Panel {
         for (index, tool) in tools.enumerated() where tool.isLayoutItem {
             let gap = ToolbarGap(tool)
             installDrag(on: gap)
-            glass.content.addSubview(gap, positioned: .below, relativeTo: nil)
+            gap.editing = palette != nil
+            track.addSubview(gap, positioned: .below, relativeTo: nil)
             gaps[index] = gap
         }
     }
@@ -132,20 +151,14 @@ final class FormattingBar: Panel {
             })
         else { return }
         let tool = source.tool
-        let destination = arrangement.destination(at: gesture.location(in: glass.content))
+        let destination = destination(at: gesture.location(in: self))
         switch gesture.state {
         case .began, .changed:
             button.alphaValue = 0.25
             if tool == .highlight { dot.alphaValue = 0.25 }
-            insertion.isHidden = destination == .remove
+            showInsertion(destination)
             removal.isHidden = destination != .remove
-            switch destination {
-            case .insert(let i):
-                let x = i < arrangement.slots.count ? arrangement.slots[i].frame.minX : arrangement.more.minX
-                insertion.place(x - 1, 7, 2, 22)
-            case .remove:
-                removal.place(button.frame.midX - 10, 8, 20, 20)
-            }
+            if !removal.isHidden { removal.place(button.frame.midX - 10, 8, 20, 20) }
         default:
             button.alphaValue = 1
             dot.alphaValue = 1
@@ -153,6 +166,99 @@ final class FormattingBar: Panel {
             removal.isHidden = true
             if gesture.state == .ended { setTools(arrangement.placing(tool, moving: source.index, at: destination)) }
         }
+    }
+
+    func customize() {
+        guard let window, window.attachedSheet == nil else { return }
+        if let palette {
+            palette.makeKeyAndOrderFront(nil)
+            return
+        }
+        let panel = ToolbarPalette(for: self)
+        palette = panel
+        for gap in gaps.values { gap.editing = true }
+        arrange()
+        panel.present(below: window)
+    }
+
+    func didClose(_ panel: ToolbarPalette) {
+        guard palette === panel else { return }
+        palette = nil
+        clearInsertion()
+        for gap in gaps.values { gap.editing = false }
+        viewport.contentView.scroll(to: .zero)
+        arrange()
+    }
+
+    func restoreDefaults() {
+        setTools(FormattingTool.standard)
+        viewport.contentView.scroll(to: .zero)
+    }
+
+    func appendOrReveal(_ tool: FormattingTool) {
+        if tool.isLayoutItem || !tools.contains(tool) {
+            setTools(tools + [tool])
+        }
+        layoutSubtreeIfNeeded()
+        if let slot = arrangement.slots.last(where: { $0.tool == tool }) {
+            track.scrollToVisible(slot.frame.insetBy(dx: -6, dy: 0))
+        }
+    }
+
+    private func destination(at point: NSPoint) -> FormattingLayout.Destination {
+        guard bounds.insetBy(dx: -6, dy: -6).contains(point) else { return .remove }
+        let clip = viewport.contentView
+        let limit = max(0, track.bounds.width - clip.bounds.width)
+        if palette != nil, limit > 0 {
+            let step: CGFloat = point.x < 16 ? -10 : (point.x > bounds.maxX - 16 ? 10 : 0)
+            let x = min(limit, max(0, clip.bounds.minX + step))
+            if x != clip.bounds.minX { clip.scroll(to: NSPoint(x: x, y: 0)) }
+        }
+        return arrangement.destination(at: track.convert(point, from: self))
+    }
+
+    private func showInsertion(_ destination: FormattingLayout.Destination) {
+        guard case .insert(let index) = destination else {
+            clearInsertion()
+            return
+        }
+        let x = index < arrangement.slots.count ? arrangement.slots[index].frame.minX : arrangement.more.minX
+        insertion.place(x - 1, 7, 2, 22)
+        insertion.isHidden = false
+    }
+
+    func clearInsertion() { insertion.isHidden = true }
+
+    private func tile(from sender: NSDraggingInfo) -> ToolbarTile? {
+        guard let palette, let tile = sender.draggingSource as? ToolbarTile,
+            tile.window === palette, sender.draggingSourceOperationMask.contains(.copy)
+        else { return nil }
+        return tile
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        draggingUpdated(sender)
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard tile(from: sender) != nil else { return [] }
+        let target = destination(at: convert(sender.draggingLocation, from: nil))
+        showInsertion(target)
+        return target == .remove ? [] : .copy
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { clearInsertion() }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { tile(from: sender) != nil }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        defer { clearInsertion() }
+        guard let tile = tile(from: sender) else { return false }
+        return drop(tile.tool, at: convert(sender.draggingLocation, from: nil))
+    }
+
+    @discardableResult func drop(_ tool: FormattingTool, at point: NSPoint) -> Bool {
+        guard palette != nil else { return false }
+        let target = destination(at: point)
+        guard target != .remove else { return false }
+        setTools(arrangement.placing(tool, at: target))
+        return true
     }
 
     private func makeButton(_ tool: FormattingTool) -> ActionButton {
@@ -183,8 +289,12 @@ final class FormattingBar: Panel {
 
     override func layout() {
         super.layout()
-        let w = arrangement.width
+        let w = min(arrangement.width, bounds.width)
         glass.place((bounds.width - w) / 2, 0, w, FormattingLayout.height)
+        track.place(0, 0, arrangement.width, FormattingLayout.height)
+        let clip = viewport.contentView
+        let maxOrigin = max(0, arrangement.width - w)
+        if clip.bounds.minX > maxOrigin { clip.scroll(to: NSPoint(x: maxOrigin, y: 0)) }
         for (tool, button) in buttons {
             let slot = arrangement.slots.first { $0.tool == tool }
             button.isHidden = slot == nil
@@ -278,18 +388,7 @@ final class FormattingBar: Panel {
             }
         }
         if menu.numberOfItems > 0 { menu.separator() }
-        let customize = menu.branch("Customize Toolbar", "slider.horizontal.3")
-        for tool in FormattingTool.allCases {
-            let enabled = !tool.isLayoutItem && tools.contains(tool)
-            customize.entry(tool.title, tool.symbol, checked: enabled) { [weak self] in
-                guard let self else { return }
-                self.setTools(self.arrangement.placing(tool, at: enabled ? .remove : .insert(self.tools.count)))
-            }
-        }
-        customize.separator()
-        customize.entry("Restore Defaults", "arrow.counterclockwise") { [weak self] in
-            self?.setTools(FormattingTool.standard)
-        }
+        menu.entry("Customize Toolbar…", "slider.horizontal.3") { [weak self] in self?.customize() }
         return menu
     }
 }

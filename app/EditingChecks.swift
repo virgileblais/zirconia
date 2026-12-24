@@ -1,6 +1,47 @@
 import AppKit
 
 extension Verification {
+    private func testToolbarCustomization(_ toolbar: FormattingBar) {
+        let more = toolbar.moreMenu()
+        let item = more.indexOfItem(withTitle: "Customize Toolbar…")
+        guard item >= 0, more.item(at: item)?.submenu == nil else {
+            check(false, "Open customization directly without a checklist submenu")
+            return
+        }
+        more.performActionForItem(at: item)
+        guard let palette = toolbar.palette else {
+            check(false, "Present a draggable formatting palette")
+            return
+        }
+        app.window.contentView?.layoutSubtreeIfNeeded()
+        check(
+            palette.parent === app.window && app.window.attachedSheet == nil && palette.isVisible
+                && palette.tiles.map(\.tool) == FormattingTool.allCases
+                && palette.tiles.allSatisfy { !$0.title.isEmpty && $0.image != nil },
+            "Offer every tool with an image and label while the real toolbar can still accept drops")
+        let first = NSPoint(x: 5, y: FormattingLayout.height / 2)
+        let outside = NSPoint(x: 5, y: -40)
+        let old = toolbar.tools
+        check(!toolbar.drop(.spacer, at: outside) && toolbar.tools == old, "Ignore a cancelled palette drag")
+        toolbar.drop(.callout, at: first)
+        toolbar.drop(.spacer, at: first)
+        toolbar.drop(.spacer, at: first)
+        toolbar.drop(.separator, at: first)
+        toolbar.drop(.bold, at: first)
+        let saved = app.prefs.stringArray(forKey: "formattingToolbarItems")
+        check(
+            Array(toolbar.tools.prefix(5)) == [.bold, .separator, .spacer, .spacer, .callout]
+                && toolbar.tools.filter { $0 == .bold }.count == 1
+                && FormattingTool.restore(saved) == toolbar.tools,
+            "Persist palette drops and move existing commands without duplication")
+        palette.reset.performClick(nil)
+        palette.done.performClick(nil)
+        check(toolbar.tools == FormattingTool.standard && toolbar.palette == nil, "Reset and close customization")
+        check(
+            toolbar.buttons[.mermaid]?.image != nil && toolbar.submenu(.attachment)?.items.count == 3,
+            "Give Mermaid a dedicated button outside the Embed menu")
+    }
+
     func testSourceSelection() {
         let editor = app.editor
         let text = editor.text
@@ -9,17 +50,7 @@ extension Verification {
             toolbar.submenu(.text)?.items.map(\.title) == ["Paragraph"] + (1...6).map { "Heading \($0)" }
                 && toolbar.submenu(.list)?.items.map(\.title) == ["Bullet List", "Numbered List", "Checkbox List"],
             "Separate text styles from a single list menu")
-        if let options = toolbar.moreMenu().item(withTitle: "Customize Toolbar")?.submenu {
-            options.performActionForItem(at: options.indexOfItem(withTitle: "Bold"))
-            let saved = app.prefs.stringArray(forKey: "formattingToolbarItems")
-            check(
-                !toolbar.tools.contains(.bold) && FormattingTool.restore(saved) == toolbar.tools,
-                "Removing a formatting tool updates its persisted order")
-            options.performActionForItem(at: options.indexOfItem(withTitle: "Restore Defaults"))
-            check(toolbar.tools == FormattingTool.standard, "Restore all default tools")
-        } else {
-            check(false, "Offer toolbar customization even if all buttons are removed")
-        }
+        testToolbarCustomization(toolbar)
         for (tool, expected) in [(FormattingTool.quote, "> x"), (.superscript, "^x^"), (.subscriptText, "~x~")] {
             editor.load("x", path: "Formatting.md", live: true)
             editor.focus(NSRange(location: 0, length: 1))

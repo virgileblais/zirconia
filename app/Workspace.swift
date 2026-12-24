@@ -730,6 +730,7 @@ final class Workspace: NSObject, NSWindowDelegate {
 
     func shutdown() {
         iconPopover?.close()
+        view.toolbar.palette?.close()
         view.header.stopTracking()
         resetHeading()
         readGeneration += 1
