@@ -109,10 +109,10 @@ struct Projection {
             for b in model.blocks where inactive(b.range) {
                 edits.append(Change(b.range, b.kind == "meta" ? "" : "\u{fffc}", b.kind, block: b))
             }
-            for span in model.spans where inactive(span.range) {
+            for span in model.spans where span.kind == "mathMarker" || inactive(span.range) {
                 let replacement: String
                 switch span.kind {
-                case "hide", "blockID": replacement = ""
+                case "hide", "blockID", "mathMarker": replacement = ""
                 case "bullet": replacement = "•"
                 case "task": replacement = "\u{fffc}"
                 case "rule": replacement = "───────────────────────────"
@@ -177,7 +177,16 @@ struct Projection {
         if shown.location == 0 && shown.length > 0 && shown.length == display.units {
             return NSRange(location: 0, length: rawOffset(shown.end))
         }
-        return rawRange(shown)
+        var raw = rawRange(shown)
+        if raw.length > 0 {
+            // Replacing/deleting the last digit also removes the hidden
+            // calculation marker. Typing a replacement makes it plain text.
+            let i = boundary { $0.raw.location < raw.end }
+            if i < changes.count, changes[i].raw.location == raw.end, changes[i].kind == "mathMarker" {
+                raw.length += changes[i].raw.length
+            }
+        }
+        return raw
     }
     func visibleRange(_ raw: NSRange) -> NSRange {
         let start = visibleOffset(raw.location)

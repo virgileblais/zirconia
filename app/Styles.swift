@@ -145,6 +145,12 @@ struct EditorStyle {
                     t.addAttribute(.attachment, value: marker, range: range)
                 }
             case "bullet": ink(.zircon)
+            case "mathResult" where live:
+                ink(span.arg == "?" ? .systemRed : .zircon)
+                t.addAttribute(
+                    .toolTip, value: span.arg == "?" ? "Check the expression and its variables" : "Calculated result",
+                    range: range)
+            case "mathMarker": ink(.secondaryLabelColor)
             case "blockID", "rule": ink(.tertiaryLabelColor)
             case "sub", "sup":
                 if live && !editing {

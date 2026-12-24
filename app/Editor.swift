@@ -714,7 +714,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         onChanged?(source)
         scheduleParse()
-        suggestions.typed()
+        suggestions.typed(inserted)
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {

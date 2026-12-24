@@ -11,6 +11,7 @@ import simd
         testImageFit()
         testCube()
         testInlineDiagrams()
+        testMathInput()
         try testTableInput()
         testCaret()
         testHeadingTransitions()
@@ -237,6 +238,73 @@ import simd
         precondition(LinkDraft("\\[[", caret: 3) == nil)
         precondition(LinkDraft("[[Title|alias", caret: 13) == nil)
         precondition(LinkDraft("[[C", caret: 3)?.link(to: Entry(path: "C# [1].md")) == "[[/C%23 %5B1%5D.md]]")
+        checkFocus()
+    }
+
+    private static func testMathInput() {
+        let frame = NSRect(x: 0, y: 0, width: 620, height: 440)
+        let host = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer {
+            host.contentView = nil
+            host.close()
+        }
+        let editor = SourceEditor(frame: frame)
+        host.contentView = editor
+        let text = editor.text
+        func start(_ s: String) {
+            editor.load(s, path: "Math notes.md", live: true)
+            editor.layoutSubtreeIfNeeded()
+            editor.focus(NSRange(location: s.units, length: 0))
+        }
+        func type(_ s: String) { text.insertText(s, replacementRange: text.selectedRange()) }
+        func tab() { text.doCommand(by: #selector(NSResponder.insertTab(_:))) }
+        func awaitAnswer(_ result: String) {
+            let limit = Date().addingTimeInterval(3)
+            while editor.suggestions.answer == nil && limit.timeIntervalSinceNow > 0 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            precondition(editor.suggestions.answer == result && host.firstResponder === text)
+            let hint = editor.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == result }
+            precondition(hint?.isHidden == false && hint?.textColor == .secondaryLabelColor)
+            precondition(editor.bounds.contains(hint!.frame))
+        }
+        start("12*8")
+        type("=")
+        awaitAnswer("96")
+        precondition(text.string == "12*8=" && editor.source == text.string)
+        type("97")
+        precondition(editor.suggestions.answer == nil && editor.source == "12*8=97")
+        start("- 12*8")
+        type("=")
+        tab()
+        precondition(editor.source == "- 12*8=96<!--calc-->" && text.string == "- 12*8=96")
+        precondition(editor.sourceSelection == NSRange(location: editor.source.units, length: 0))
+        editor.undo.undo()
+        precondition(editor.source == "- 12*8=")
+        editor.undo.redo()
+        precondition(editor.source == "- 12*8=96<!--calc-->")
+        text.deleteBackward(nil)
+        precondition(editor.source == "- 12*8=9" && editor.suggestions.answer == nil)
+        start("- missing")
+        type("=")
+        tab()
+        precondition(editor.source == "\t- missing=")
+        start("x = 3\nspeed = 4 * x\nspeed * 8")
+        type("=")
+        awaitAnswer("96")
+        tab()
+        precondition(text.string == "x = 3\nspeed = 4 * x\nspeed * 8=96")
+        start("2*3")
+        type("=")
+        type("manual")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        precondition(editor.suggestions.answer == nil && editor.source == "2*3=manual")
+        start("2*3")
+        type("=")
+        text.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        precondition(editor.suggestions.answer == nil && editor.source == "2*3=")
         checkFocus()
     }
 

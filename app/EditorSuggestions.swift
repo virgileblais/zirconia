@@ -1,5 +1,9 @@
 import AppKit
 
+private final class MathHint: NSTextField {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 /// A completion replaces the unfinished target, preserving an existing label,
 /// heading fragment, embed marker and closing brackets.
 struct LinkDraft {
@@ -91,6 +95,8 @@ final class EditorSuggestions {
     private var draft: LinkDraft?
     private var revision = -1
     private var caret = -1
+    private var hint: MathHint?
+    var answer: String? { hint?.stringValue }
     private var list: Glass?
     private var choices: [LinkChoice] = []
     private(set) var entries: [Entry] = []
@@ -113,7 +119,7 @@ final class EditorSuggestions {
             || editor.model.blocks.contains { $0.kind != "embed" && $0.range.includes(position) }
     }
 
-    func typed() {
+    func typed(_ inserted: String) {
         guard let editor, editor.markdown, !editor.large, !editor.text.hasMarkedText(),
             editor.sourceSelection.length == 0
         else {
@@ -121,12 +127,19 @@ final class EditorSuggestions {
             return
         }
         let point = editor.sourceSelection.location
+        if inserted.hasSuffix("="), point > 0, editor.source.ns.character(at: point - 1) == 61 {
+            dismiss()
+            revision = editor.revision
+            caret = point
+            return
+        }
         guard let next = LinkDraft(editor.source, caret: point), let vault = repository?(),
             !protected(editor, at: next.range.location)
         else {
             dismiss()
             return
         }
+        if hint != nil { dismiss() }
         revision = editor.revision
         caret = point
         draft = next
@@ -135,8 +148,33 @@ final class EditorSuggestions {
     }
 
     func parsed() {
-        guard let editor, let draft else { return }
-        if !current || protected(editor, at: draft.range.location) { dismiss() } else { position() }
+        guard revision >= 0, let editor else { return }
+        guard current else {
+            dismiss()
+            return
+        }
+        if let draft {
+            if protected(editor, at: draft.range.location) {
+                dismiss()
+                return
+            }
+        } else if let result = math(in: editor.model) {
+            let label = MathHint(labelWithString: result)
+            label.font = editor.text.typingAttributes[.font] as? NSFont ?? .systemFont(ofSize: editor.fontSize)
+            label.textColor = .secondaryLabelColor
+            label.setAccessibilityLabel("Press Tab to insert \(result)")
+            hint?.removeFromSuperview()
+            hint = label
+            editor.addSubview(label, positioned: .above, relativeTo: editor.scroll)
+        } else {
+            dismiss()
+            return
+        }
+        position()
+    }
+
+    private func math(in model: Markdown) -> String? {
+        model.spans.first { $0.kind == "mathSuggestion" && $0.end == caret }?.arg
     }
 
     func selectionChanged() {
@@ -146,6 +184,8 @@ final class EditorSuggestions {
     func dismiss() {
         revision = -1
         draft = nil
+        hint?.removeFromSuperview()
+        hint = nil
         request.discard()
         clearList()
     }
@@ -198,9 +238,21 @@ final class EditorSuggestions {
     }
 
     func handle(_ command: Selector) -> Bool {
-        guard current, draft != nil else { return false }
+        guard current else { return false }
         if command == #selector(NSResponder.cancelOperation(_:)) {
             dismiss()
+            return true
+        }
+        if draft == nil {
+            guard command == #selector(NSResponder.insertTab(_:)), let editor else { return false }
+            // A very fast Tab can precede the debounced parse. Resolve just
+            // this request now, leaving ordinary typing off the main thread.
+            let result = answer ?? (try? Markdown.parse(editor.source)).flatMap { math(in: $0) }
+            guard let result else {
+                dismiss()
+                return false
+            }
+            editor.replace(NSRange(location: caret, length: 0), with: result + "<!--calc-->")
             return true
         }
         if command == #selector(NSResponder.insertTab(_:)), request.isPending {
@@ -237,11 +289,22 @@ final class EditorSuggestions {
     }
 
     func position() {
-        guard let list, let editor else { return }
+        guard hint != nil || list != nil, let editor else { return }
         guard let caret = insertionRect(in: editor) else {
-            list.isHidden = true
+            list?.isHidden = true
+            hint?.isHidden = true
             return
         }
+        if let hint {
+            let width = min(editor.bounds.width - 16, ceil(hint.intrinsicContentSize.width) + 5)
+            let height = ceil(hint.intrinsicContentSize.height)
+            let fits = caret.maxX + width + 10 < editor.bounds.width
+            let x = fits ? caret.maxX + 3 : editor.bounds.width - width - 8
+            let y = fits ? caret.midY - height / 2 : caret.maxY + 1
+            hint.isHidden = false
+            hint.place(x, y, width, height)
+        }
+        guard let list else { return }
         let width = min(358, editor.bounds.width - 16)
         let below = editor.bounds.height - caret.maxY
         let above = caret.minY
