@@ -222,6 +222,15 @@ import Foundation
         let offset = lines.ns.range(of: "✨").location
         let link = NoteAnchor.blockLink(path: "Draft.md", source: lines, at: offset, model: anchored)
         precondition(link == "[[/Draft.md#block=a-bright-prism&occurrence=2|A bright prism]]")
+        let styled = "==blue:First== reading\n<span style=\"color:#FA7882\">First</span> [[project.md|reading]]\n"
+        let styledModel = try Markdown.parse(styled)
+        let second = styled.ns.range(of: "<span").location
+        let clean = NoteAnchor.blockLink(path: "Lab.md", source: styled, at: second, model: styledModel)
+        precondition(clean == "[[/Lab.md#block=first-reading&occurrence=2|First reading]]", clean)
+        let changed = styled.replacingOccurrences(of: "#FA7882", with: "#3456A9")
+        let changedModel = try Markdown.parse(changed)
+        precondition(
+            NoteAnchor("block=first-reading&occurrence=2").locate(in: changed, model: changedModel)?.location == second)
         let fragment = MediaTarget(try Markdown.parse(link).links[0].target).fragment
         precondition(NoteAnchor(fragment).locate(in: lines, model: anchored) == lines.line(at: offset))
         precondition(NoteAnchor("^b9ce5bd8").locate(in: lines, model: anchored) != nil)

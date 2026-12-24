@@ -347,8 +347,23 @@ enum NoteAnchor {
         }
         return label
     }
-    private static func words(_ line: String) -> [Substring] {
-        Array(line.prefix(160).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).prefix(8))
+    // Pick words from what the reader sees. Formatting attributes, link
+    // destinations and calculation markers must never leak into the label.
+    private struct BlockLabels {
+        let projection: Projection
+        let rendered: NSString
+        init(_ source: String, _ model: Markdown) {
+            projection = Projection(source: source, model: model, live: true, active: nil, folded: [])
+            rendered = projection.display.ns
+        }
+        func label(_ line: NSRange) -> String {
+            let value = rendered.substring(with: projection.visibleRange(line))
+            return value.prefix(160).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).prefix(8)
+                .joined(separator: " ")
+        }
+        func slug(_ line: NSRange) -> String {
+            label(line).lowercased().replacingOccurrences(of: " ", with: "-")
+        }
     }
 
     // A block link should be copyable without modifying its source file.
@@ -356,9 +371,9 @@ enum NoteAnchor {
     static func blockLink(path: String, source: String, at offset: Int, model: Markdown) -> String {
         let line = source.line(at: offset)
         let explicit = model.spans.first { $0.kind == "blockID" && line.includes($0.start) }
-        let content = NSRange(location: line.location, length: (explicit?.start ?? line.end) - line.location)
-        let label = words(source.slice(content)).joined(separator: " ")
-        let slug = label.lowercased().replacingOccurrences(of: " ", with: "-")
+        let labels = BlockLabels(source, model)
+        let label = labels.label(line)
+        let slug = labels.slug(line)
         var fragment: String
         if let explicit {
             fragment = explicit.arg
@@ -370,7 +385,7 @@ enum NoteAnchor {
             var start = 0
             while start < line.location {
                 let part = text.lineRange(for: NSRange(location: start, length: 0))
-                if words(text.substring(with: part)).joined(separator: "-").lowercased() == slug { occurrence += 1 }
+                if labels.slug(part) == slug { occurrence += 1 }
                 start = part.end
             }
             fragment = "block=" + slug + (occurrence > 1 ? "&occurrence=\(occurrence)" : "")
@@ -395,11 +410,12 @@ enum NoteAnchor {
         case .namedBlock(let slug, let occurrence):
             guard !slug.isEmpty else { return nil }
             let text = source.ns
+            let labels = BlockLabels(source, model)
             var start = 0
             var remaining = occurrence
             while start < text.length {
                 let line = text.lineRange(for: NSRange(location: start, length: 0))
-                if Self.words(text.substring(with: line)).joined(separator: "-").lowercased() == slug {
+                if labels.slug(line) == slug {
                     remaining -= 1
                     if remaining == 0 { return line }
                 }
