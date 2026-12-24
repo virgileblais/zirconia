@@ -209,6 +209,13 @@ final class Verification {
         check(header.location.isHidden && header.breadcrumbs.pathItems.isEmpty, "Leave the root title area clear")
         header.showParents(of: app.current)
         let actions = app.fileMenu(Entry(path: app.current))
+        let confirmation = Workspace.trashConfirmation(for: Entry(path: app.current))
+        check(
+            actions.item(withTitle: "Move to Trash…") != nil && confirmation.buttons.count == 2
+                && confirmation.buttons[0].hasDestructiveAction && confirmation.buttons[0].keyEquivalent.isEmpty
+                && confirmation.buttons[1].title == "Cancel"
+                && confirmation.window.defaultButtonCell === confirmation.buttons[1].cell,
+            "Require explicit confirmation before moving a file to the Trash")
         check(
             app.window.titleVisibility == .hidden && app.window.representedURL == nil
                 && actions.item(withTitle: "Rename") != nil

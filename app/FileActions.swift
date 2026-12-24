@@ -238,12 +238,11 @@ extension Workspace {
             return false
         }
     }
-    func trash(_ item: Entry) {
-        guard let vault, window.attachedSheet == nil else { return }
-        guard let target = TrashTarget(item, in: vault) else {
-            view.notice("This item has moved or is no longer available.")
-            return
-        }
+    var trashSelection: Entry? {
+        nav.focusedEntry ?? (current.isEmpty ? nil : Entry(path: current))
+    }
+
+    static func trashConfirmation(for item: Entry) -> NSAlert {
         let sheet = NSAlert()
         sheet.alertStyle = .warning
         sheet.messageText = "Move “\(item.name)” to the Trash?"
@@ -256,13 +255,25 @@ extension Workspace {
         move.keyEquivalent = ""
         let cancel = sheet.addButton(withTitle: "Cancel")
         sheet.window.defaultButtonCell = cancel.cell as? NSButtonCell
-        sheet.beginSheetModal(for: window) { [weak self] response in
+        return sheet
+    }
+
+    func trash(_ item: Entry) {
+        guard let vault, window.attachedSheet == nil, !item.path.isEmpty else { return }
+        // Finish our own atomic writes before capturing the file identity.
+        // A pending autosave can legitimately replace the inode.
+        guard saveAffectedEditors(item) else { return }
+        guard let target = TrashTarget(item, in: vault) else {
+            view.notice("This item has moved or is no longer available.")
+            return
+        }
+        Self.trashConfirmation(for: item).beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn, let self, self.vault === vault else { return }
+            guard self.saveAffectedEditors(item) else { return }
             guard TrashTarget(item, in: vault) == target else {
                 self.view.notice("The item changed while the dialog was open. Nothing was deleted.")
                 return
             }
-            guard self.saveAffectedEditors(item), TrashTarget(item, in: vault) != nil else { return }
             do {
                 try FileManager.default.trashItem(at: target.url, resultingItemURL: nil)
                 self.updatePaths { item.contains($0) ? nil : $0 }

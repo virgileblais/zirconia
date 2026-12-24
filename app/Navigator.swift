@@ -95,6 +95,10 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         }
     }
     var favorites = [String]() { didSet { setupFavorites() } }
+    var focusedEntry: Entry? {
+        guard window?.firstResponder === tree, !scroll.isHidden, !isRenaming, tree.selectedRow >= 0 else { return nil }
+        return (tree.item(atRow: tree.selectedRow) as? TreeNode)?.entry
+    }
     var selectedFolder: String {
         if let item = (tree.item(atRow: tree.selectedRow) as? TreeNode)?.entry, item.directory { return item.path }
         return current.parentPath
