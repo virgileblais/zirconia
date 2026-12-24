@@ -117,6 +117,7 @@ import simd
         try Data().write(to: folder.appendingPathComponent("Closed/Hidden.md"))
         let vault = try Vault(root: folder, cache: path.appendingPathComponent("cache"))
         try vault.scan()
+        try testInlineLinks(vault)
         nav.use(vault, expanded: ["One", "One/Two"], order: FileOrder())
         let loaded = Date().addingTimeInterval(4)
         while nav.row(for: "One/Two/Deep.md") == nil && loaded.timeIntervalSinceNow > 0 {
@@ -153,6 +154,89 @@ import simd
                 precondition(results.subviews.compactMap { $0 as? NSTextField }.allSatisfy(\.isHidden))
             }
         }
+        checkFocus()
+    }
+
+    private static func testInlineLinks(_ vault: Vault) throws {
+        let frame = NSRect(x: 0, y: 0, width: 640, height: 440)
+        let host = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer {
+            host.contentView = nil
+            host.close()
+        }
+        let editor = SourceEditor(frame: frame)
+        host.contentView = editor
+        editor.suggestions.repository = { vault }
+        let text = editor.text
+        func start(_ s: String, offset: Int? = nil, live: Bool = true) {
+            editor.load(s, path: "Light.md", live: live)
+            editor.layoutSubtreeIfNeeded()
+            editor.focus(NSRange(location: offset ?? s.units, length: 0))
+        }
+        func type(_ s: String) { text.insertText(s, replacementRange: text.selectedRange()) }
+        func waitForResults() {
+            let limit = Date().addingTimeInterval(3)
+            while editor.suggestions.pending && limit.timeIntervalSinceNow > 0 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            precondition(!editor.suggestions.pending && host.firstResponder === text)
+        }
+        start("- look at ")
+        type("[")
+        type("[")
+        waitForResults()
+        precondition(editor.suggestions.entries.count == 3)
+        let panel = editor.subviews.compactMap { $0 as? Glass }.first!
+        precondition(!panel.isHidden && editor.bounds.contains(panel.frame))
+        text.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        precondition(editor.suggestions.index == 1)
+        text.doCommand(by: #selector(NSResponder.moveUp(_:)))
+        precondition(editor.suggestions.index == 0)
+        type("D")
+        type("ee")
+        type("p")
+        waitForResults()
+        precondition(editor.suggestions.entries.map(\.path) == ["One/Two/Deep.md"])
+        text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(editor.source == "- look at [[/One/Two/Deep.md|Deep]]")
+        precondition(panel.superview == nil && editor.suggestions.entries.isEmpty)
+        text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(editor.source.hasPrefix("\t- look at "))
+        start("![[]]", offset: 3, live: false)
+        type("Color")
+        precondition(editor.suggestions.pending)
+        text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        waitForResults()
+        precondition(editor.source == "![[/Color.md]]")
+        start("[[#Topic|old title]]", offset: 2)
+        type("Deep")
+        waitForResults()
+        text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(editor.source == "[[/One/Two/Deep.md#Topic|old title]]")
+        start("- ")
+        type("[[notfound")
+        waitForResults()
+        precondition(editor.suggestions.entries.isEmpty)
+        text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(editor.source == "\t- [[notfound")
+        start("~~~js\nlet x = \n~~~", offset: 14)
+        type("[[")
+        precondition(!editor.suggestions.pending)
+        start("")
+        type("[[Color")
+        text.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        precondition(!editor.suggestions.pending)
+        type("]]")
+        precondition(editor.source == "[[Color]]")
+        start("")
+        type("[[Hidden")
+        start("A different note")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        precondition(editor.source == "A different note" && editor.suggestions.entries.isEmpty)
+        precondition(LinkDraft("\\[[", caret: 3) == nil)
+        precondition(LinkDraft("[[Title|alias", caret: 13) == nil)
+        precondition(LinkDraft("[[C", caret: 3)?.link(to: Entry(path: "C# [1].md")) == "[[/C%23 %5B1%5D.md]]")
         checkFocus()
     }
 

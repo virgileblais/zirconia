@@ -286,10 +286,10 @@ extension Workspace {
         guard let vault else { return }
         quick.show(in: window, vault: vault, prompt: "Find a file…") { [weak self] name in self?.open(name) }
     }
-    func insertLink(embed: Bool = false, range: NSRange? = nil) {
+    func insertLink(embed: Bool = false) {
         guard file != nil, editor.markdown, let vault else { return }
-        let r = range ?? editor.sourceSelection
-        let alias = range == nil ? editor.source.slice(r).trimmed : ""
+        let r = editor.sourceSelection
+        let alias = editor.source.slice(r).trimmed
         let original = current
         quick.show(
             in: window, vault: vault,

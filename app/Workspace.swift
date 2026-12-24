@@ -186,7 +186,8 @@ final class Workspace: NSObject, NSWindowDelegate {
         editor.onModeChanged = { [weak self] live in self?.view.mode.selectedSegment = live ? 0 : 1 }
         editor.onOpen = { [weak self] in self?.follow($0) }
         editor.onAttachments = { [weak self] items in self?.attach(items) }
-        editor.onWiki = { [weak self] range in self?.insertLink(range: range) }
+        editor.suggestions.repository = { [weak self] in self?.vault }
+        editor.suggestions.icon = { [weak self] path in self?.nav.icons[path] }
         editor.onNotice = { [weak self] in self?.view.notice($0) }
         editor.makeBlock = { [weak self] block, raw in
             guard let self, let vault = self.vault else { return nil }

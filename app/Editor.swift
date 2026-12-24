@@ -38,6 +38,11 @@ final class NoteTextView: NSTextView {
     // The native manager would replay a second edit in projected coordinates.
     // All note edits (including text input) use SourceEditor.undo instead.
     override var undoManager: UndoManager? { nil }
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        editor?.suggestions.dismiss()
+        return true
+    }
     override func mouseDown(with event: NSEvent) {
         if editor?.handleClick(event) == true { return }
         super.mouseDown(with: event)
@@ -184,7 +189,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     var onOpen: ((String) -> Void)?
     var onSearch: ((String) -> Void)?
     var onAttachments: (([IncomingAttachment]) -> Void)?
-    var onWiki: ((NSRange) -> Void)?
+    lazy var suggestions = EditorSuggestions(self)
     var onNotice: ((String) -> Void)?
     var makeBlock: ((Block, String) -> InlineContent?)?
 
@@ -270,12 +275,14 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         ) { [weak self] _ in
             self?.styleVisible()
             self?.updateEmbeds()
+            self?.suggestions.position()
         }
     }
     required init?(coder: NSCoder) { fatalError() }
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
     func load(_ content: String, path: String, live requested: Bool, prepared: PreparedSource? = nil) {
+        suggestions.dismiss()
         updating = true
         scheduled?.cancel()
         repaint?.cancel()
@@ -323,6 +330,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         let height = viewportHeight
         if text.minSize.height != height { text.minSize.height = height }
+        suggestions.position()
     }
 
     @discardableResult private func setInsets() -> Bool {
@@ -339,6 +347,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     func setLive(_ value: Bool) {
         guard markdown else { return }
+        suggestions.dismiss()
         if large && value {
             onNotice?("Live view is paused above 1 MiB. You can still edit the Markdown source.")
             return
@@ -705,19 +714,12 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         }
         onChanged?(source)
         scheduleParse()
-        if !text.hasMarkedText(), markdown, inserted == "[", caret >= 2,
-            source.slice(NSRange(location: caret - 2, length: 2)) == "[["
-        {
-            let stamp = revision
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.revision == stamp else { return }
-                self.onWiki?(NSRange(location: caret - 2, length: 2))
-            }
-        }
+        suggestions.typed()
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
         guard !updating, pendingChange == nil else { return }
+        suggestions.selectionChanged()
         selectionTick += 1
         let tick = selectionTick
         DispatchQueue.main.async { [weak self] in
@@ -777,6 +779,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
                     self.redraw()
                 }
                 self.localTyping = false
+                self.suggestions.parsed()
             }
         }
         scheduled = job
@@ -827,6 +830,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     func replace(_ range: NSRange, with replacement: String, select: NSRange? = nil, reveal: Bool = true) {
         guard text.isEditable, range.end <= source.units, !replacement.utf8.contains(0) else { return }
+        suggestions.dismiss()
         registerEdit(range, text: replacement, reveal: reveal)
         shiftSourceMarkers(range, by: replacement.units - range.length)
         positions.replace(range, with: replacement)
@@ -846,6 +850,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
 
     func focus(_ range: NSRange, edit: Bool = true, revealSyntax: Bool = false) {
+        suggestions.dismiss()
         typingPatch = nil
         let r = range.clamped(to: source.units)
         let canPatch = parsed == revision && folds.isEmpty
@@ -945,6 +950,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if markdown && !text.hasMarkedText() {
+            if suggestions.handle(commandSelector) { return true }
             if commandSelector == #selector(NSResponder.insertBacktab(_:)) { return indentList(outdent: true) }
             if commandSelector == #selector(NSResponder.insertTab(_:)) { return indentList(outdent: false) }
         }
