@@ -1,6 +1,7 @@
 //! Note calculations are plain Markdown. A small comment after a result
 //! distinguishes a Tab-accepted calculation from a hand-written equality.
 use std::collections::HashMap;
+use std::ops::Range;
 
 const MARKER: &str = "<!--calc-->";
 
@@ -44,11 +45,12 @@ pub fn annotate(
     text: &str,
     allowed: impl Fn(usize) -> bool,
     mut span: impl FnMut(&'static str, usize, usize, &str),
-) {
+) -> Vec<Range<usize>> {
     if !text.contains('=') {
-        return;
+        return Vec::new();
     }
     let mut expressions = Vec::new();
+    let mut ranges = Vec::new();
     let mut names = HashMap::new();
     let mut outputs = Vec::new();
     let mut offset = 0;
@@ -73,7 +75,8 @@ pub fn annotate(
             continue;
         }
         let suggests = result.is_empty() && !managed;
-        let input = body(if managed || suggests { lhs } else { before });
+        let raw = if managed || suggests { lhs } else { before };
+        let input = body(raw);
         let (name, expression) = if let Some((name, expr)) = input.split_once('=')
             && identifier(name.trim())
             && !expr.starts_with('=')
@@ -93,6 +96,8 @@ pub fn annotate(
             names.insert(name, row);
         }
         expressions.push(expression);
+        let end = base + raw.trim_end().len();
+        ranges.push((end - input.len()..end, managed));
         if suggests || managed {
             outputs.push(Output {
                 equation: base + lhs.len(),
@@ -101,8 +106,8 @@ pub fn annotate(
             });
         }
     }
-    if outputs.is_empty() {
-        return;
+    if expressions.is_empty() {
+        return Vec::new();
     }
     let values = crate::formula::note_values(&expressions, &names);
     for out in outputs {
@@ -115,6 +120,11 @@ pub fn annotate(
             span("mathSuggestion", out.equation, out.equation + 1, answer);
         }
     }
+    ranges
+        .into_iter()
+        .zip(values)
+        .filter_map(|((range, managed), value)| (managed || value.is_some()).then_some(range))
+        .collect()
 }
 
 #[cfg(test)]
@@ -146,6 +156,14 @@ mod tests {
         );
         assert_eq!(results("x*8=\n"), Vec::<String>::new());
         assert_eq!(results("a=2\na=3\na * a=\n"), ["9"]);
+    }
+
+    #[test]
+    fn arithmetic_operators_cannot_open_cross_line_emphasis() {
+        let doc = parse("speed*8=48<!--calc-->\nspeed=2*x\nx=3\n2^3^2=\n\n*Still italic* and x^2^");
+        assert_eq!(doc.spans.iter().filter(|s| s.kind == "italic").count(), 1);
+        assert_eq!(doc.spans.iter().filter(|s| s.kind == "sup").count(), 1);
+        assert!(!doc.spans.iter().any(|s| s.kind == "hide" && s.start < 40));
     }
 
     #[test]

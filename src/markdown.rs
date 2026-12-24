@@ -434,6 +434,7 @@ pub fn parse(text: &str) -> Document {
     let mut list_depth = 0;
     let mut open_spans = Vec::new();
     let mut styles = Vec::new();
+    let mut emphasis = Vec::new();
     let mut heading = FirstHeading::default();
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
         heading.push(&event);
@@ -652,9 +653,7 @@ pub fn parse(text: &str) -> Document {
                     _ => ("sup", 1),
                 };
                 if b >= a + 2 * size {
-                    span(style, a, b, "");
-                    span("hide", a, a + size, "");
-                    span("hide", b - size, b, "");
+                    emphasis.push((style, a, b, size));
                     if matches!(style, "sub" | "sup" | "strike") {
                         excluded.push(range);
                     }
@@ -737,12 +736,27 @@ pub fn parse(text: &str) -> Document {
         let i = excluded.partition_point(|r| r.start <= start);
         i == 0 || excluded[i - 1].end <= start
     };
-    crate::math::annotate(text, allowed, &mut span);
+    let arithmetic = crate::math::annotate(text, allowed, &mut span);
+    let operator = |i| {
+        let n = arithmetic.partition_point(|r| r.start <= i);
+        n > 0 && arithmetic[n - 1].contains(&i)
+    };
+    // CommonMark can pair multiplication signs on entirely different lines.
+    // Resolve the math first so neither operator disappears in Live view.
+    for (style, a, b, size) in emphasis {
+        if !operator(a) && !operator(b - size) {
+            span(style, a, b, "");
+            span("hide", a, a + size, "");
+            span("hide", b - size, b, "");
+        }
+    }
     // Allow chemical and mathematical notation inside words, e.g. H~2~O.
     for found in SCRIPT.find_iter(text) {
         let (a, b) = (found.start(), found.end());
         let delimiter = text.as_bytes()[a];
         if !allowed(a)
+            || operator(a)
+            || operator(b - 1)
             || (a > 0 && [delimiter, b'\\'].contains(&text.as_bytes()[a - 1]))
             || text.as_bytes().get(b) == Some(&delimiter)
         {
