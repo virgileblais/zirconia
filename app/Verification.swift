@@ -315,8 +315,10 @@ final class Verification {
                 table.handleKey(36) && table.row == 2 && table.col == 2 && table.sheet.rows.count == 4,
                 "Return inserts a row beneath the selected cell")
             self.check(
-                table.handleKey(48) && table.row == 3 && table.col == 0 && table.handleKey(48, shift: true)
-                    && table.row == 2 && table.col == 2, "Tab crosses rows in both directions")
+                table.handleKey(48) && table.row == 2 && table.col == 3 && table.handleKey(48, shift: true)
+                    && table.row == 2 && table.col == 2, "Tab appends a column and Shift-Tab returns")
+            table.apply("deleteColumn", atColumn: 3)
+            table.select(2, 2)
             table.apply("deleteRow")
             let beforeMove = table.sheet.source
             table.select(2, -1)

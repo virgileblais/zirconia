@@ -49,8 +49,7 @@ extension Sheet {
             return (try next.edit("insertRow", row: row + 1, col: col), row + 1, col)
         case .tab:
             if col + 1 < headers.count { return (next, row, col + 1) }
-            if row + 1 == rows.count { next = try next.edit("row", row: row, col: col) }
-            return (next, row + 1, 0)
+            return (try next.edit("column", row: row, col: col), row, col + 1)
         case .backtab:
             if col > 0 { return (next, row, col - 1) }
             if row > 0 { return (next, row - 1, headers.count - 1) }

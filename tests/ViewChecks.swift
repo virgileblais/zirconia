@@ -234,6 +234,21 @@ import simd
         precondition(table.sheet.rows[1] == ["8", "1", "=A2*B2"])
         let reopened = try Sheet.read(table.sheet.source)
         precondition(reopened.rowTitles == ["", "South"] && reopened.values[0][2] == "15")
+        click(1, 2, count: 2)
+        (host.firstResponder as? NSTextView)?.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(table.row == 1 && table.col == 3 && table.sheet.headers.count == 4)
+        host.makeFirstResponder(nil)
+        click(-1, 3, count: 2)
+        let last = host.firstResponder as! NSTextView
+        last.insertText("Final", replacementRange: last.selectedRange())
+        last.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        precondition(table.sheet.headers[3] == "Final" && table.sheet.headers.count == 5 && table.col == 4)
+        host.makeFirstResponder(nil)
+        table.select(-1, 4)
+        precondition(table.handleKey(51) && table.sheet.headers.count == 4)
+        table.select(0, -1)
+        precondition(table.handleKey(117) && table.sheet.rowTitles == ["South"])
+        precondition(table.sheet.rows[0][2] == "=A1*B1")
         checkFocus()
     }
 

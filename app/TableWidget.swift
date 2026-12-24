@@ -434,22 +434,45 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
     private var address: String { NoteAnchor.column(col) + String(row + 1) }
 
     func handleKey(_ code: UInt16, shift: Bool = false) -> Bool {
+        guard let selection else { return false }
         switch code {
-        case 36, 76: advance(.enter)
-        case 48: advance(shift ? .backtab : .tab)
+        case 36, 76, 48:
+            let step: TableAdvance = code == 48 ? (shift ? .backtab : .tab) : .enter
+            if selection == .column {
+                advanceHeader(step)
+            } else if selection == .row && step == .tab {
+                select(row, 0)
+            } else {
+                advance(step)
+            }
         case 120: startEditing()
         case 123: select(row, max(0, col - 1))
         case 124: select(row, min(sheet.headers.count - 1, col + 1))
         case 125: select(selection == .column ? 0 : row + 1, col)
         case 126: select(max(0, row - 1), col)
         case 51, 117:
-            if selection == .cell && !sheet.rows.isEmpty { apply("set") }
+            removeSelection()
         case 53:
             deactivate()
             onExit?()
         default: return false
         }
         return true
+    }
+
+    private func removeSelection() {
+        switch selection {
+        case .column where sheet.headers.count == 1:
+            // A pipe table cannot have zero columns. Delete the block as
+            // one ordinary, undoable note edit.
+            deactivate()
+            window?.makeFirstResponder(superview as? NoteTextView)
+            onChange?("")
+        case .column: apply("deleteColumn")
+        case .row: apply("deleteRow")
+        case .cell where !sheet.rows.isEmpty: apply("set")
+        default: break
+        }
     }
 
     var selectedValues: String {
@@ -478,14 +501,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         editorBox.removeFromSuperview()
         guard let step else { return true }
         if editing == .column {
-            if value != sheet.headers[col] { apply("header", value: value) }
-            switch step {
-            case .enter:
-                if sheet.rows.isEmpty { apply("row") }
-                select(0, col)
-            case .tab: select(-1, col + 1, edit: true)
-            case .backtab: select(-1, col - 1, edit: true)
-            }
+            advanceHeader(step, value: value)
         } else if editing == .row {
             if value != sheet.rowTitles[row] { apply("rowTitle", value: value) }
             switch step {
@@ -513,6 +529,25 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         } else if sheet.rows.indices.contains(row), value != sheet.rows[row][col] {
             apply("set", value: value)
         }
+    }
+
+    private func advanceHeader(_ step: TableAdvance, value: String? = nil) {
+        do {
+            var next = sheet
+            if let value, value != next.headers[col] {
+                next = try next.edit("header", row: 0, col: col, value: value)
+            }
+            switch step {
+            case .enter:
+                if next.rows.isEmpty { next = try next.edit("row", row: 0, col: col) }
+                install(next, row: 0, col: col)
+            case .tab:
+                if col + 1 == next.headers.count { next = try next.edit("column", row: 0, col: col) }
+                install(next, row: -1, col: col + 1, edit: value != nil)
+            case .backtab:
+                install(next, row: -1, col: max(0, col - 1), edit: value != nil)
+            }
+        } catch { onNotice?(error.localizedDescription) }
     }
 
     private func advance(_ step: TableAdvance, value: String? = nil) {
