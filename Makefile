@@ -72,6 +72,23 @@ test-headless:
 test-views:
 	$(MAKE) view-test CONFIG=debug
 
+.PHONY: test-previews preview-test
+test-previews:
+	$(MAKE) preview-test CONFIG=debug
+
+# Exercise the real renderers in a background process with no window.
+preview-test: $(LIB)
+	mkdir -p $(OUTPUT)/preview-checks
+	cp Resources/Model.metal Resources/Diagram.js $(OUTPUT)/preview-checks/
+	gzip -dc Vendor/Mermaid/mermaid.min.js.gz > $(OUTPUT)/preview-checks/mermaid.min.js
+	@if command -v ffmpeg >/dev/null 2>&1; then \
+		for size in 180x320 320x180; do \
+			ffmpeg -y -nostdin -v error -f lavfi -i testsrc2=size=$$size:rate=4 -t 1 -an -c:v h264 -pix_fmt yuv420p "$(OUTPUT)/preview-checks/$$size.mp4" || exit 1; \
+		done; \
+	fi
+	swiftc $(SWIFT_FLAGS) $(filter-out app/main.swift,$(SWIFT)) tests/PreviewChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/preview-checks/PreviewChecks
+	$(OUTPUT)/preview-checks/PreviewChecks
+
 test: test-headless test-views
 	$(MAKE) verify CONFIG=debug
 
