@@ -21,9 +21,15 @@ import Foundation
         let saved = wide.placing(.divider, at: first)
         precondition(FormattingTool.restore(saved.map(\.rawValue) + ["removed", "divider"]) == saved)
         precondition(FormattingTool.restore([]) == [] && FormattingTool.restore(nil) == standard)
-        let legacy = standard.filter { !$0.isLayoutItem && $0 != .mermaid }.map(\.rawValue)
-        precondition(FormattingTool.restore(legacy, legacy: true) == standard)
-        precondition(FormattingTool.restore([], legacy: true).isEmpty)
+        let previous = standard.filter { $0 != .font && $0 != .textColor }
+        let legacy = previous.filter { !$0.isLayoutItem && $0 != .mermaid }.map(\.rawValue)
+        precondition(FormattingTool.restore(legacy, version: 0) == standard)
+        precondition(FormattingTool.restore(previous.map(\.rawValue), version: 1) == standard)
+        precondition(FormattingTool.restore(previous.map(\.rawValue)) == previous)
+        precondition(FormattingTool.restore([], version: 0).isEmpty)
+        precondition(FormattingTool.restore(["table", "spacer", "width"], version: 1) == [.table, .spacer, .width])
+        let custom = FormattingTool.restore(["table", "spacer", "italic", "width", "highlight"], version: 1)
+        precondition(custom == [.table, .spacer, .font, .italic, .width, .textColor, .highlight])
         let spaced: [FormattingTool] = [.bold, .spacer, .spacer, .italic, .separator, .width, .separator, .text]
         precondition(FormattingTool.restore(spaced.map(\.rawValue)) == spaced)
         let repeated = FormattingLayout(tools: spaced)

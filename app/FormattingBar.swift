@@ -142,8 +142,8 @@ final class FormattingBar: Panel {
         }
     }
 
-    func restore(_ saved: [String]?, legacy: Bool = false) {
-        setTools(FormattingTool.restore(saved, legacy: legacy), save: false)
+    func restore(_ saved: [String]?, version: Int = FormattingTool.layoutVersion) {
+        setTools(FormattingTool.restore(saved, version: version), save: false)
     }
 
     private func setTools(_ order: [FormattingTool], save: Bool = true) {
