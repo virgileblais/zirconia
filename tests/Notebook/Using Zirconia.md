@@ -8,13 +8,15 @@ Press **⌘N** and type a title into the first heading. A title of **Foo Bar** n
 
 Select text and try the highlighter. You can write ==blue:blue== or ==green:green== highlights, *italics*, **bold**, ~~strikeout~~, H~2~O and x^2^. Right-click the highlighter to change a color. Use Raw to edit front matter.
 
-Choose **View → Customize Toolbar…** and drag a button, divider or spacer onto the formatting bar. The Mermaid button opens the diagram editor.
+Choose **View → Customize Toolbar…** and drag a button, divider or spacer onto the formatting bar. Use Font or Text Color on a selection. The Mermaid button inserts a diagram in the note. Click a diagram to edit its source, then move the caret outside it to render it again.
+
+Type `12*8=` and press Tab to accept **96**. Define `speed = 12` on its own line, then type `speed*8=` on another. Changing `speed` updates accepted results.
 
 ## Navigation
 
 - **⌘P** finds a file by name.
 - **⌘⇧F** searches the open folder. Try `#optics` or `property:status=In progress`. **⌘F** searches this file.
-- **⌘K** inserts a link. Typing two opening brackets also brings up the file picker. Hold Option while clicking a link to edit it.
+- **⌘K** inserts a link. Type `[[` to see suggestions at the caret and press Tab to accept the highlighted file. Hold Option while clicking a link to edit it.
 - **⌘⌥←** toggles the current section. **⌘⌥⇧←** folds all headings and **⌘⌥⇧→** unfolds them.
 - Use your mouse’s Back and Forward buttons or **⌘[** and **⌘]** to revisit files.
 - **File → New Window** (**⌥⌘N**) opens this note in a second window. To read two notes side by side, right-click another note in the sidebar and choose **Open in New Window**. Each window keeps its own history.
@@ -25,9 +27,11 @@ Copy links to the current heading, selected sentence or block from the editor’
 
 Drop a file on the editor or paste a screenshot with **⌘V**. Pasted images and files from outside the open folder go into Attachments. Use the paperclip to embed an existing file or website. Hover over an embed to open it, change its size or edit the source. For audio or video, use the size controls to set the clip’s start and end. Open an SVG or OBJ file and press **⇧⌘E** to edit its source.
 
+For images, pinch or hold Shift and scroll. For models, scroll to zoom or click the ViewCube to align the model. **⌘+**, **⌘−** and **⌘0** zoom in, zoom out and fit either preview.
+
 ## Tables
 
-The first row below the header is row 1. Double-click a cell to edit it in place. Press Return to insert a row below it. Drag a row number or a column heading to reorder the table. Paste cells from a spreadsheet with **⌘V**. The table menu includes sorting, Fill Down, Fill Right and conditional formatting. Relative references move with a filled formula. Use a dollar sign to keep a row fixed.
+The first row below the header is row 1. Double-click a cell to edit it in place. Press Return to insert a row below it. Tab adds a column at the right edge. Double-click a row heading to name it. Drag across cells to select a rectangle and use **⌘X** or **⌘C** to cut or copy it. Drag a row number or a column heading to reorder the table. Paste cells from a spreadsheet with **⌘V**. The table menu includes sorting, Fill Down, Fill Right and conditional formatting. Relative references move with a filled formula. Use a dollar sign to keep a row fixed.
 
 Open [[Prism study]] for a working table and an interactive 3D model.
 

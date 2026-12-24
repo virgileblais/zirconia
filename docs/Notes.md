@@ -10,6 +10,8 @@ Adding or changing the first top-level H1 in a Markdown or MDX file updates the 
 
 Drag a file or directory onto a folder to move it. Drop it on the background of the tree to return it to the root. Icons, favorites and navigation history follow the move. Links inside other files keep their original text. Right-click the item and choose **Change Icon…** to pick a symbol, emoji or color. Use **Choose Image…** for an SVG, PNG, or another image supported by macOS. Zirconia keeps a small copy in this Mac’s preferences. Moving the original image leaves your icon intact. **Reset** restores the default. The sort button beside **Files** orders each directory by name, file type, date created or date modified. Choose the direction from the same menu.
 
+Click **Collapse all folders** above the tree to close every expanded folder. Click the same button again to restore the previous set, including nested folders. Opening a folder manually starts a new set.
+
 Click a folder in the top-left breadcrumb trail to reveal it in the sidebar. The trail contains only parent folders inside the open folder, so it stays empty for files at the root. To pin a file, right-click it and choose **Add to Favorites** or press **⌘D** while reading it. **File → Favorites** lists all your pinned files.
 
 Command-click or middle-click a file in the tree to open it in a new tab. **⌘T** creates a blank tab in the same folder. Use **Window → Move Tab to New Window** to split a tab out. **⌥⌘N** duplicates the current view in a second window. Each tab keeps its own selection, navigation and undo history. Use **⌘O** to change folders in the active tab.
@@ -22,7 +24,7 @@ When two tabs show the same note, changes automatically appear in a clean tab. I
 
 **Live** shows formatted Markdown and reveals the source on the active line. **Raw** shows all the source, including YAML front matter. SVG, text OBJ, text STL and RTF files use the same switch between the rendered view and source. Binary files stay in Live. MDX components remain text. Documents above 1 MiB use Raw with visible-range coloring.
 
-The **Text** menu switches between a paragraph and six heading levels. Block Quote has its own button. The list menu offers bullet, numbered and checkbox lists. The toolbar also includes superscript, subscript and Mermaid. In Live, click a checkbox to toggle its Markdown marker.
+The **Text** menu switches between a paragraph and six heading levels. Block Quote has its own button. The list menu offers bullet, numbered and checkbox lists. The toolbar also includes Font, Text Color, superscript, subscript and Mermaid. In Live, click a checkbox to toggle its Markdown marker.
 
 Open **View → Customize Toolbar…** or **… → Customize Toolbar…** in a Markdown or MDX note. Drag a labeled button from the panel onto the formatting bar. The insertion line shows where it will go. Add **Divider** for a vertical line or **Spacer** for a gap. You can use either more than once. **Horizontal Rule** inserts `---` in the note.
 
@@ -31,6 +33,8 @@ Drag a button, divider or spacer along the bar to reposition it, or drag it off 
 - Copy or cut a complete formatted span in Live to include its delimiters. Selecting just part of a word copies that part. Select the `###` on an active line to copy the literal markers. Raw always copies the selected source.
 - Select text, then type `**`, `_`, `~~`, `==`, `^`, `~` or a backtick to wrap it. Write `H~2~O` for a subscript and `x^2^` for a superscript.
 - Click the highlighter for yellow. Right-click for a different color or **Remove Highlight**. The same highlight can cross line breaks. Syntax includes `==yellow text==`, `==blue:words==` and `==#A3CEFF:words==`. Other colors include green, orange, pink and purple.
+- Use **Text Color** for the letters themselves. Choose a swatch or **Custom Color…** for the macOS color picker. Use **Font** to search the installed faces, preview them and apply one with Return. Each picker has a default option that removes its style.
+- In Raw, the markup is `<span style="color:#3478F6">blue</span>` or `<span style="font-family:Menlo-Regular">code</span>`. Styles can nest, and other Markdown inside them still works. If a font is missing on another Mac, Zirconia uses the usual note font.
 - Return continues a list. Tab and Shift-Tab change the nesting level. Click a task box to toggle it. Use the width button in the top row to expand the writing area.
 - Use the toolbar arrows, the **Go** menu or your mouse’s Back and Forward buttons to revisit notes. Opening a different file after going back clears the forward history.
 
@@ -59,6 +63,26 @@ Drag a button, divider or spacer along the bar to reposition it, or drag it off 
 | Heading levels 1–6 | ⌘1 through ⌘6 |
 | Task list / table | ⇧⌘L / ⌥⌘T |
 | Undo / redo | ⌘Z / ⇧⌘Z |
+
+## Math in a note
+
+Type `12*8=` and a muted **96** appears at the caret. Tab accepts it. Type anything else or press Escape to dismiss the suggestion. A suggestion never changes the file until you accept it. On a list item, Tab indents as usual when there’s no suggestion.
+
+Write one expression per line. Variable names are case sensitive and local to the file. They can be defined above or below their uses. If you repeat a name, the last definition applies throughout the note.
+
+```markdown
+distance = 240
+hours = 3
+speed = distance / hours
+speed=
+speed * 1.5=
+```
+
+Type the last equals signs and accept **80** and **120** with Tab. Change `hours` to `4` and both results update to **60** and **90**. Undo restores the input and its dependent results together. A question mark indicates a missing variable, a cycle, or another invalid calculation.
+
+Use parentheses, `+`, `-`, `*`, `/`, `^`, percentages, `pi`, and functions such as `sqrt(81)`, `round(10/3, 2)`, `sum(4, 7)`, `sin(pi/2)` or `if(hours>0,distance/hours,0)`. Trigonometric functions use radians. Code blocks, front matter and Markdown tables have separate syntax.
+
+Raw shows an accepted result as `12*8=96<!--calc-->`. Remove just the comment in Raw to keep **96** as ordinary text. Live hides the comment. Manually entered answers stay as typed.
 
 ## Searching a folder
 
@@ -111,7 +135,11 @@ Click a rendered diagram to edit the entire fence in the note. Move the caret ou
 
 ## Links that travel with your files
 
-Start typing `[[` or press **⌘K** to search. Select a file with Return. Use **⌘Return** to enter a custom target. The picker also accepts HTTP and HTTPS addresses. A leading slash in a wiki link anchors it at the root of the open folder. Ordinary paths resolve relative to the referring note, then at the root. A bare name also searches the index for the shortest matching path. Use explicit paths when names repeat.
+Type `[[` in a note or `![[` for an embed. Up to five matches appear at the caret. Use ↑ and ↓ to choose a file, then Tab or Return to complete the link. Tab accepts the first suggestion by default. Escape closes the list.
+
+Press **⌘K** to open the full picker. Use **⌘Return** to insert a custom target. A bare domain such as `wikipedia.com` opens over HTTPS if there is no matching local file. You can also use `[Wikipedia](https://wikipedia.com)`.
+
+A leading slash in a wiki link anchors it at the root of the open folder. Ordinary paths resolve relative to the referring note, then at the root. A bare name also searches the index for the shortest matching path. Use explicit paths when names repeat.
 
 | Destination | Markdown |
 | --- | --- |
@@ -119,7 +147,7 @@ Start typing `[[` or press **⌘K** to search. Select a file with Return. Use **
 | Heading | `[[The color of light#At the workbench]]` |
 | Heading that looks like a cell address | `[[Experiment#heading=CO2]]` |
 | Heading in the same file | `[[#Observations]]` |
-| Block by its opening words | `[[Experiment#block=first-reading|First reading]]` |
+| Block by its opening words | `[[Experiment#block=first-reading\|First reading]]` |
 | Block with a trailing `^setup` ID | `[[Experiment#^setup]]` |
 | Sentence or selection | `[[Experiment#text=White%20light]]` |
 | Source line | `[[Experiment#L12]]` |
@@ -128,7 +156,7 @@ Start typing `[[` or press **⌘K** to search. Select a file with Return. Use **
 | Timestamp | `[[Recording.m4a#t=1:15]]`, `[[Film.mov#t=42]]` |
 | PDF page | `[[Report.pdf#page=4]]` |
 
-**Copy Block Link** uses the line’s first eight words and adds an occurrence number for duplicates. Copying leaves the source untouched. Changes to those words can break the link. For a permanent name, add a trailing ID such as `^setup` in Raw. Live hides these IDs outside the active line. A link to selected text finds the first matching string in the destination. Table coordinates are positional and can change after sorting. Moving or renaming a file keeps the existing link text in other notes.
+**Copy Block Link** uses the line’s first eight visible words and adds an occurrence number for duplicates. Copying leaves the source untouched. Changes to those words can break the link. For a permanent name, add a trailing ID such as `^setup` in Raw. Live hides these IDs outside the active line. A link to selected text finds the first matching string in the destination. Table coordinates are positional and can change after sorting. Moving or renaming a file keeps the existing link text in other notes.
 
 ## Embeds and callouts
 
@@ -148,16 +176,18 @@ Drag in a file or paste a screenshot with **⌘V**. Zirconia saves pasted images
 
 Playback bounds are local to the embed and leave the underlying audio or video unchanged.
 
-For OBJ and STL, click inside an embedded model to focus it before using the scroll wheel. The controls follow [Fusion’s mouse navigation](https://help.autodesk.com/cloudhelp/ENU/Fusion-GetStarted/files/GUID-878489CD-3A23-4303-8450-C2F4F8E410B1.htm).
+Images and videos keep their aspect ratio as the window changes size. For images, use **⌘+** or **⌘−**, pinch on a trackpad, or hold Shift and scroll. Drag to pan. Double-click toggles between fit and 2×. **⌘0** fits the image again. Click an embedded image or model to direct keyboard zoom to it.
+
+Use these controls for OBJ and STL models.
 
 | Action | Mouse or keyboard | Trackpad |
 | --- | --- | --- |
-| Pan | Drag the middle button | Two-finger scroll |
-| Orbit | Shift and drag the middle button | Shift and two-finger scroll |
-| Zoom around the pointer | Scroll the wheel or Control-Shift and drag the middle button | Pinch or Option-scroll |
-| Fit the model | Double-click the middle button or press F6 | Click Fit |
+| Pan | Drag the middle button | — |
+| Orbit | Shift and drag the middle button | Drag the ViewCube |
+| Zoom | Scroll or press **⌘+** or **⌘−** | Two-finger scroll or pinch |
+| Fit the model | Double-click the middle button, press F6 or **⌘0** | Click Fit |
 
-Drag the orientation cube to orbit, click a face for a standard view or use Home to reset the camera.
+Click a ViewCube face, edge or corner to snap to one of 26 views. **Home** restores the starting orientation, position and zoom. **Fit** keeps the current orientation.
 
 ```markdown
 > [!tip|lightbulb.fill|#42718A] Keep the angle fixed
@@ -168,12 +198,15 @@ The optional fields after the type specify an SF Symbol or emoji, then a color. 
 
 ## Tables
 
-Double-click a cell or press **F2** to edit its value or formula in place. Typing with a cell selected replaces its contents. Double-click a column heading to edit its name. The first data row is row 1.
+Click a cell and type to replace it. Double-click or press **F2** to edit the contents. Formula cells show their expression while editing and their calculated value afterward. Double-click a column heading to rename it or a numbered row heading to give the row a title.
 
-- **Return** commits the cell and inserts a row below it. **Tab** moves forward and adds a row after the last cell. **Shift-Tab** moves back. Use the arrow keys to move between cells.
-- **Escape** cancels an edit. Press it again to leave the table. Clicking elsewhere ends the selection.
-- Drag a row number or column heading to reorder the table. Direct formula references follow the moved cells. Right-click the row, column or cell for commands such as inserting, deleting, sorting, filling or copying a link.
-- **⌘V** pastes a rectangular block of tab-separated data, including spreadsheet formulas. The table expands to fit. **⌘C** copies calculated values for the selected cell, row or column.
+- **Return** commits the edit and inserts a row below. **Tab** moves right and adds a column at the right edge. **Shift-Tab** moves back.
+- Drag across cells to select a rectangle. Shift-click or hold Shift with an arrow key to extend it. Drag inside a selected rectangle to move it. Overlapping moves preserve the source cells and update direct formula references.
+- Click a row or column heading and press Delete to remove it. Delete on a cell selection clears the values. Drag a row heading or column heading to reorder it.
+- **⌘C** copies and **⌘X** cuts a cell, rectangle, row or column. Whole rows include the title and whole columns include the heading. **⌘V** pastes into the grid, growing it as needed. Zirconia preserves formulas internally. Other apps receive tab-separated values with the calculated results.
+- **Escape** cancels an edit. Press it again to leave the table. Click elsewhere to end the selection. Right-click a heading or a cell for sorting, filling, conditional formatting and links.
+
+Once you name a row, the file stores a leading **Row** column and a `<!-- zirconia:row-headers -->` comment. The first data cell remains **A1** for formulas and links.
 
 ```markdown
 | Item | Count | Price | Total |
