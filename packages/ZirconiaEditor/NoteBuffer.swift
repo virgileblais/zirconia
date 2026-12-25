@@ -31,6 +31,8 @@ package final class NoteBuffer: MarkdownEditing {
     private var cursor = 0
     private var cost = 0
     private var hasAnswers: Bool
+    package var undoDepth: Int { cursor }
+    package func endTyping() { if cursor > 0 { journal[cursor - 1].typingUntil = 0 } }
     package var canUndo: Bool { cursor > 0 }
     package var canRedo: Bool { cursor < journal.count }
     package var large: Bool { source.utf8.count > PreparedSource.liveLimit }
