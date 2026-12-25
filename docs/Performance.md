@@ -4,7 +4,7 @@ Both tests use optimized arm64 builds on an Apple silicon Mac running macOS 27.2
 
 ## Inline link lookup in 4.0.0
 
-The [benchmark](../examples/benchmark.rs) requests six filename matches, enough for five suggestions when the current note is among the hits. Each query ran 11 times on a freshly indexed 100,000-note folder. The table shows median database time in milliseconds. It excludes the 25 ms typing delay and AppKit drawing.
+The [benchmark](../crates/zirconia-engine/examples/benchmark.rs) requests six filename matches, enough for five suggestions when the current note is among the hits. Each query ran 11 times on a freshly indexed 100,000-note folder. The table shows median database time in milliseconds. It excludes the 25 ms typing delay and AppKit drawing.
 
 | Query | Before prefix lookup | With prefix lookup |
 | --- | ---: | ---: |
@@ -17,7 +17,7 @@ The index now seeks directly to names that start with the query. When there are 
 
 ## Index and search in 3.0.0
 
-Run `make bench` in a terminal. [The Rust benchmark](../examples/benchmark.rs) creates 400 subfolders and 100,000 notes. Each note includes a status, two tags, a unique term, two links and a task list.
+Run `make bench` in a terminal. [The Rust benchmark](../crates/zirconia-engine/examples/benchmark.rs) creates 400 subfolders and 100,000 notes. Each note includes a status, two tags, a unique term, two links and a task list.
 
 Both runs used the same release executable. The first ran at its inherited priority because macOS declined the priority change. The second ran with `nice -n 10 make bench` at lower priority. These are individual samples. Cache state and competing work can affect them.
 
@@ -48,7 +48,7 @@ Each query ran 11 times per folder, with a limit of 60 results. Both runs return
 
 These two measurements predate the 3.0.0 interface changes. The graphical benchmark has not been rerun for 3.0.0.
 
-Run `make stress` in a graphical session. [The native test](../app/PerformanceChecks.swift) puts 25,000 files and 300 folders at the root. It opens a 500-paragraph note with links, bold text and highlights while the first scan is running. It inserts 30 characters, checks that all of them survived, finds the last numbered note, then switches between distant root rows and newly expanded folders. See `build/release/verification/performance.txt` for the latest run.
+Run `make stress` in a graphical session. [The native test](../apps/macOS/PerformanceChecks.swift) puts 25,000 files and 300 folders at the root. It opens a 500-paragraph note with links, bold text and highlights while the first scan is running. It inserts 30 characters, checks that all of them survived, finds the last numbered note, then switches between distant root rows and newly expanded folders. See `build/release/verification/performance.txt` for the latest run.
 
 | Measurement | Run 1 | Run 2 |
 | --- | ---: | ---: |

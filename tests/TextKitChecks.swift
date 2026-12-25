@@ -1,4 +1,7 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
 
 /// Measure the same attributed runs and line fragments as the editor without
 /// starting an application, opening a window or posting input events.

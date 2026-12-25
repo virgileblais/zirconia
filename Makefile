@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 APP_NAME := Zirconia
-VERSION := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' app/Info.plist)
-ICON_FILE := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' app/Info.plist)
+VERSION := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' apps/macOS/Info.plist)
+ICON_FILE := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' apps/macOS/Info.plist)
 TARGET := $(shell uname -m)-apple-macosx26.0
 SDK := $(shell xcrun --sdk macosx --show-sdk-path)
 CONFIG ?= release
@@ -11,9 +11,12 @@ ARCHIVE := $(OUTPUT)/$(APP_NAME)-$(VERSION).zip
 DMG := $(OUTPUT)/$(APP_NAME)-$(VERSION).dmg
 EXE := $(APP)/Contents/MacOS/$(APP_NAME)
 LIB := target/$(CONFIG)/libzirconia.a
-SWIFT := $(wildcard app/*.swift)
-SWIFT_FLAGS := -target $(TARGET) -sdk $(SDK) -swift-version 5 -module-cache-path build/ModuleCache -import-objc-header app/Bridge.h
-LINK_FLAGS := -lsqlite3 -framework AppKit -framework MetalKit -framework Metal -framework CoreServices -framework WebKit -framework AVKit -framework AVFoundation -framework Quartz -framework PDFKit
+SHARED := $(wildcard packages/*/*.swift)
+SWIFT := $(wildcard apps/macOS/*.swift)
+SWIFT_FLAGS := -target $(TARGET) -sdk $(SDK) -swift-version 5 -module-cache-path build/ModuleCache -package-name Zirconia -I crates/zirconia-engine/include -I $(OUTPUT)/modules
+MODULES := $(OUTPUT)/modules
+SWIFT_LIBS := $(addprefix $(MODULES)/libZirconia,Editor.a Storage.a Core.a Shared.a)
+LINK_FLAGS := $(SWIFT_LIBS) -lsqlite3 -framework AppKit -framework MetalKit -framework Metal -framework CoreServices -framework WebKit -framework AVKit -framework AVFoundation -framework Quartz -framework PDFKit
 export MACOSX_DEPLOYMENT_TARGET = 26.0
 ifeq ($(CONFIG),release)
     SWIFT_FLAGS += -O -whole-module-optimization -num-threads 6
@@ -30,26 +33,36 @@ all: $(EXE)
 debug:
 	$(MAKE) CONFIG=debug all
 
-$(LIB): $(wildcard src/*.rs) Cargo.lock Cargo.toml
+$(LIB): $(wildcard crates/zirconia-engine/src/*.rs) Cargo.lock Cargo.toml rust-toolchain.toml crates/zirconia-engine/Cargo.toml
 	cargo build --locked --lib $(CARGO_FLAGS)
+
+# Use the same module boundaries in headless checks and Xcode.
+$(MODULES)/libZirconiaShared.a: $(wildcard packages/ZirconiaShared/*.swift)
+$(MODULES)/libZirconiaCore.a: $(wildcard packages/ZirconiaCore/*.swift crates/zirconia-engine/include/*) $(MODULES)/libZirconiaShared.a
+$(MODULES)/libZirconiaEditor.a: $(wildcard packages/ZirconiaEditor/*.swift) $(MODULES)/libZirconiaCore.a
+$(MODULES)/libZirconiaStorage.a: $(wildcard packages/ZirconiaStorage/*.swift) $(MODULES)/libZirconiaCore.a
+
+$(SWIFT_LIBS): $(MODULES)/lib%.a: Makefile
+	mkdir -p $(MODULES)
+	swiftc $(SWIFT_FLAGS) -parse-as-library -emit-module -emit-module-path $(MODULES)/$*.swiftmodule -module-name $* -emit-library -static packages/$*/*.swift -o $@
 
 build/Zirconia.icns: scripts/Icon.swift Artwork/Zirconia.svg Artwork/Zirconia-Small.svg
 	mkdir -p build/Zirconia.iconset
 	swift -sdk "$(SDK)" -module-cache-path build/ModuleCache scripts/Icon.swift
 	iconutil -c icns build/Zirconia.iconset -o $@
 
-$(EXE): $(LIB) $(SWIFT) app/Info.plist app/Bridge.h Makefile build/Zirconia.icns Vendor/Mermaid/mermaid.min.js.gz $(shell find Resources -type f | sed 's/ /\\ /g')
+$(EXE): $(LIB) $(SWIFT_LIBS) $(SWIFT) apps/macOS/Info.plist crates/zirconia-engine/include/Bridge.h Makefile build/Zirconia.icns Vendor/Mermaid/mermaid.min.js.gz $(shell find Resources -type f | sed 's/ /\\ /g')
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
-	cp app/Info.plist "$(APP)/Contents/"
+	cp apps/macOS/Info.plist "$(APP)/Contents/"
 	rsync -a --delete --delete-excluded --exclude=.DS_Store Resources/ "$(APP)/Contents/Resources/"
 	gzip -dc Vendor/Mermaid/mermaid.min.js.gz > "$(APP)/Contents/Resources/mermaid.min.js"
 	cp build/Zirconia.icns "$(APP)/Contents/Resources/$(ICON_FILE)"
 	swiftc $(SWIFT_FLAGS) $(SWIFT) $(LIB) $(LINK_FLAGS) -o "$@"
 	codesign --force --sign - "$(APP)"
 
-check:
+check: $(SWIFT_LIBS)
 	cargo fmt --check
-	xcrun swift-format lint --strict --configuration .swift-format app/*.swift tests/*.swift
+	xcrun swift-format lint --strict --configuration .swift-format apps/macOS/*.swift $(SHARED) tests/*.swift tests/Shared/*.swift Project.swift Tuist.swift Workspace.swift
 	cargo clippy --locked --all-targets -- -D warnings
 	swiftc $(SWIFT_FLAGS) -typecheck $(SWIFT)
 
@@ -80,7 +93,7 @@ test-previews:
 	$(MAKE) preview-test CONFIG=debug
 
 # Exercise the real renderers in a background process with no window.
-preview-test: $(LIB)
+preview-test: $(LIB) $(SWIFT_LIBS)
 	mkdir -p $(OUTPUT)/preview-checks
 	cp Resources/Model.metal Resources/Diagram.js $(OUTPUT)/preview-checks/
 	gzip -dc Vendor/Mermaid/mermaid.min.js.gz > $(OUTPUT)/preview-checks/mermaid.min.js
@@ -89,7 +102,7 @@ preview-test: $(LIB)
 			ffmpeg -y -nostdin -v error -f lavfi -i testsrc2=size=$$size:rate=4 -t 1 -an -c:v h264 -pix_fmt yuv420p "$(OUTPUT)/preview-checks/$$size.mp4" || exit 1; \
 		done; \
 	fi
-	swiftc $(SWIFT_FLAGS) $(filter-out app/main.swift,$(SWIFT)) tests/PreviewChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/preview-checks/PreviewChecks
+	swiftc $(SWIFT_FLAGS) $(filter-out apps/macOS/main.swift,$(SWIFT)) tests/PreviewChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/preview-checks/PreviewChecks
 	$(OUTPUT)/preview-checks/PreviewChecks
 
 test: test-headless test-views
@@ -113,17 +126,17 @@ bench:
 	cargo run --release --locked --example benchmark -- 100000
 
 .PHONY: core-test
-core-test: $(LIB)
+core-test: $(LIB) $(SWIFT_LIBS)
 	mkdir -p $(OUTPUT)
-	swiftc $(SWIFT_FLAGS) app/Core.swift app/Storage.swift app/Projection.swift app/TextSearch.swift app/FolderEdits.swift app/FormattingLayout.swift app/FileSearch.swift app/NavigationHistory.swift app/TableNavigation.swift app/Theme.swift app/Styles.swift app/TaskCheckbox.swift tests/TextKitChecks.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
+	swiftc $(SWIFT_FLAGS) apps/macOS/VaultWatcher.swift apps/macOS/Theme.swift apps/macOS/Styles.swift apps/macOS/TaskCheckbox.swift tests/TextKitChecks.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
 	$(OUTPUT)/CoreChecks
 
 # Instantiate real AppKit controls in memory. Do not link the entry point
 # that starts the application or gives it input focus.
 .PHONY: view-test
-view-test: $(LIB)
+view-test: $(LIB) $(SWIFT_LIBS)
 	mkdir -p $(OUTPUT)
-	swiftc $(SWIFT_FLAGS) $(filter-out app/main.swift,$(SWIFT)) tests/ViewChecks.swift tests/FileTreeChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/ViewChecks
+	swiftc $(SWIFT_FLAGS) $(filter-out apps/macOS/main.swift,$(SWIFT)) tests/ViewChecks.swift tests/FileTreeChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/ViewChecks
 	$(OUTPUT)/ViewChecks $(VIEW_CHECK_FLAGS)
 
 .PHONY: stress
@@ -142,7 +155,7 @@ build/dmg-tools/.installed: scripts/dmg-requirements.txt
 .PHONY: package
 package: all build/Installer.tiff build/dmg-tools/.installed
 	plutil -lint "$(APP)/Contents/Info.plist"
-	@grep -Fqx 'version = "$(VERSION)"' Cargo.toml || { echo "Cargo and app versions differ" >&2; exit 1; }
+	@grep -Fqx 'version = "$(VERSION)"' crates/zirconia-engine/Cargo.toml || { echo "Cargo and app versions differ" >&2; exit 1; }
 	@test ! -e "$(APP)/Contents/Resources/Fieldbook"
 	codesign --verify --deep --strict --verbose=2 "$(APP)"
 	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "$(ARCHIVE)"
@@ -153,3 +166,16 @@ package: all build/Installer.tiff build/dmg-tools/.installed
 	PYTHONPATH="$(abspath build/dmg-tools)" /usr/bin/python3 -sB scripts/package-dmg.py "$(APP)" "$(DMG)" build/Installer.tiff
 	cd "$(OUTPUT)" && shasum -a 256 "$(notdir $(DMG))" > "$(notdir $(DMG)).sha256"
 	cp -p "$(DMG)" "$(OUTPUT)/$(APP_NAME).dmg"
+
+.PHONY: workspace xcode-mac
+workspace:
+	scripts/tuist.sh generate --no-open
+
+xcode-mac: workspace
+	xcodebuild -workspace Zirconia.xcworkspace -scheme ZirconiaMac -configuration Debug \
+		-destination 'platform=macOS,arch=$(shell uname -m)' -derivedDataPath build/DerivedData build
+
+.PHONY: test-shared
+test-shared: workspace
+	xcodebuild -workspace Zirconia.xcworkspace -scheme SharedTests -configuration Debug \
+		-destination 'platform=macOS,arch=$(shell uname -m)' -derivedDataPath build/DerivedData test
