@@ -7,8 +7,7 @@ import ZirconiaShared
 /// so reading, typing, and split-view browsing all have the same responder.
 struct NotebookCommands: UIViewRepresentable {
     let space: Workspace
-    let pointSize: Double
-    @Binding var zoomedSize: Double?
+    let zoom: (Double) -> Void
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiple
 
@@ -105,17 +104,7 @@ struct NotebookCommands: UIViewRepresentable {
         if tab.buffer != nil, tab.kind == .markdown || tab.path.supportsSourcePreview, tab.buffer?.large != true {
             bind("Live or Raw", "e", shift) { tab.raw.toggle() }
         }
-        if tab.isEditor || tab.kind == .image || tab.kind == .model {
-            // Zoom belongs to this window. Reset restores the reader's preferred
-            // text size, or fits the image or model they most recently touched.
-            func zoom(_ step: Double) {
-                if let target = tab.previewFocus.selected {
-                    target.magnify(step == 0 ? 0 : pow(1.25, step))
-                } else if tab.isEditor {
-                    let size = (zoomedSize ?? pointSize) + step
-                    zoomedSize = step == 0 ? nil : min(34, max(12, size))
-                }
-            }
+        if tab.canZoom {
             bind("Zoom In", "=") { zoom(1) }
             bind("Zoom Out", "-") { zoom(-1) }
             bind("Reset Zoom", "0") { zoom(0) }

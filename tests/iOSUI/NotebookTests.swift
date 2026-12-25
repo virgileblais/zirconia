@@ -471,15 +471,21 @@ final class NotebookTests: XCTestCase {
             XCTAssertEqual(XCTWaiter().wait(for: [changed], timeout: 8), .completed)
             waitForValue("100%", of: picture)
         }
-        shortcut("=")
+        func zoom(_ action: String) {
+            button("document.more").tap()
+            let control = button(action)
+            if action == "Zoom In" { screenshot("Reader controls") }
+            control.tap()
+        }
+        zoom("Zoom In")
         waitForLayout(enlarged: true)
-        shortcut("0")
+        zoom("Reset Zoom")
         waitForLayout(enlarged: false)
         picture.doubleTap()
         waitForValue("200%", of: picture)
-        shortcut("-")
+        zoom("Zoom Out")
         waitForValue("160%", of: picture)
-        shortcut("0")
+        zoom("Reset Zoom")
         waitForValue("100%", of: picture)
     }
 

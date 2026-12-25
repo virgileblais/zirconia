@@ -28,9 +28,20 @@ struct WindowView: View {
     @State private var zoomedSize: Double?
     @Environment(\.horizontalSizeClass) private var size
 
+    // Zoom is local to the window and never changes the preference in Settings.
+    private func zoom(_ step: Double) {
+        guard let tab = space.active else { return }
+        if let target = tab.previewFocus.selected {
+            target.magnify(step == 0 ? 0 : pow(1.25, step))
+        } else if tab.isEditor {
+            let size = (zoomedSize ?? pointSize) + step
+            zoomedSize = step == 0 ? nil : min(34, max(12, size))
+        }
+    }
+
     @ViewBuilder private var detail: some View {
         if let tab = space.active {
-            DocumentView(space: space, tab: tab, points: zoomedSize ?? pointSize).id(tab.id)
+            DocumentView(space: space, tab: tab, points: zoomedSize ?? pointSize, zoom: zoom).id(tab.id)
         } else if space.booting {
             ProgressView("Opening notebook…")
         } else {
@@ -59,7 +70,7 @@ struct WindowView: View {
             }
         }
         .background(
-            NotebookCommands(space: space, pointSize: pointSize, zoomedSize: $zoomedSize)
+            NotebookCommands(space: space, zoom: zoom)
                 .frame(width: 0, height: 0)
         )
         .onChange(of: pointSize) { zoomedSize = nil }
@@ -209,6 +220,7 @@ struct DocumentView: View {
     let space: Workspace
     @Bindable var tab: NoteTab
     let points: Double
+    let zoom: (Double) -> Void
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiple
     @Environment(\.horizontalSizeClass) private var size
@@ -296,6 +308,13 @@ struct DocumentView: View {
             }
             if tab.isEditor {
                 editorCommands
+            }
+            if tab.canZoom {
+                ControlGroup {
+                    Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoom(-1) }
+                    Button("Reset Zoom", systemImage: "arrow.counterclockwise") { zoom(0) }
+                    Button("Zoom In", systemImage: "plus.magnifyingglass") { zoom(1) }
+                }
             }
             if !tab.path.isEmpty {
                 Button("File Details", systemImage: "info.circle") { space.panel = .info }

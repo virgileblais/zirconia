@@ -79,6 +79,7 @@ private struct Opened {
     var url: URL? { path.isEmpty ? nil : book.vault?.url(path) ?? book.scope.url }
     var title: String { path.isEmpty ? "New Tab" : Entry(path: path).title }
     var isEditor: Bool { buffer != nil && (kind.editable || kind == .other || raw) }
+    var canZoom: Bool { isEditor || kind == .image || kind == .model }
     var live: Bool { !raw && buffer?.markdown == true && buffer?.large == false }
     var visit: NavigationHistory.Visit { .init(path: path, selection: buffer?.sourceSelection) }
     var location: Location {
