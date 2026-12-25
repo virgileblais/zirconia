@@ -195,6 +195,9 @@ struct DocumentView: View {
                 Welcome(space: space)
             }
         }
+        .background {
+            if tab.isEditor { Color(uiColor: .page).ignoresSafeArea() }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if tab.find.visible {
