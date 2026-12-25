@@ -50,7 +50,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     private var styledRegion: NSRange?
     private static let clearPixel = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
     private var blocks = [Int: InlineHost]()
-    private var blockPositions = [(Int, Block)]()
+    private var hasBlocks = false
     private var pendingEdit: (range: NSRange, text: String)?
     private var revision = -1
     private var pendingScroll = false
@@ -167,7 +167,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
             next.addAttribute(.backgroundColor, value: UIColor.systemYellow.withAlphaComponent(0.62), range: highlight)
         }
         let width = max(20, bounds.width - textContainerInset.left - textContainerInset.right - 1)
-        blockPositions.removeAll(keepingCapacity: true)
+        hasBlocks = false
         for change in projection.changes {
             guard let block = change.block, change.visible.length == 1 else { continue }
             let marker = NSTextAttachment()
@@ -177,7 +177,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
             marker.bounds = CGRect(origin: .zero, size: size)
             marker.accessibilityLabel = block.label.isEmpty ? block.kind : block.label
             next.addAttribute(.attachment, value: marker, range: change.visible)
-            blockPositions.append((change.visible.location, block))
+            hasBlocks = true
         }
         let previousOffset = contentOffset
         textStorage.setAttributedString(next)
@@ -242,11 +242,12 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         var used = Set<Int>()
         let viewport = bounds.insetBy(dx: 0, dy: -260).offsetBy(
             dx: -textContainerInset.left, dy: -textContainerInset.top)
-        if !blockPositions.isEmpty {
+        if hasBlocks {
             let glyphs = layoutManager.glyphRange(forBoundingRect: viewport, in: textContainer)
             let shown = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-            for (index, block) in blockPositions where shown.includes(index) && index < textStorage.length {
-                guard
+            for change in projection.substitutions(in: shown) {
+                let index = change.visible.location
+                guard let block = change.block, change.visible.length == 1, index < textStorage.length,
                     let attachment = textStorage.attribute(.attachment, at: index, effectiveRange: nil)
                         as? NSTextAttachment
                 else { continue }
@@ -410,10 +411,6 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         buffer.type(raw, text: change.text, selection: selection)
         revision = buffer.revision
         styledRegion = nil
-        blockPositions = projection.changes.compactMap { change in
-            guard let block = change.block, change.visible.length == 1 else { return nil }
-            return (change.visible.location, block)
-        }
         if markedTextRange == nil && selectedRange.length == 0 { typingAttributes = attributesForInsertion() }
         activityChanged()
     }

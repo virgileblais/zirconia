@@ -74,4 +74,22 @@ struct BufferTests {
         buffer.redo()
         #expect(buffer.source == "x*2=202<!--calc-->\nx = 101")
     }
+
+    @Test func viewportTracksBlocksBetweenParses() throws {
+        let input = "# Test\n\n![[A.jpg]]\n\n**Details**\n\n![[B.jpg]]\n"
+        var view = Projection(source: input, model: try Markdown.parse(input), live: true, active: nil, folded: [])
+        let first = try #require(view.changes.first { $0.block?.target == "A.jpg" })
+        let replacement = "💎 new text\n"
+        let raw = NSRange(location: first.raw.location, length: 0)
+        let visible = NSRange(location: first.visible.location, length: 0)
+        view.apply(raw: raw, shown: visible, text: replacement)
+        let source = input.replacing(raw, with: replacement)
+        let next = try #require(view.changes.first { $0.block?.target == "B.jpg" })
+        let visibleChanges = view.substitutions(in: next.visible)
+        #expect(visibleChanges.count == 1)
+        let block = try #require(visibleChanges.first?.block)
+        #expect(block.range == next.raw)
+        #expect(source.slice(block.range).trimmed == "![[B.jpg]]")
+        #expect(view.substitutions(in: visible).isEmpty)
+    }
 }
