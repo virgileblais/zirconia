@@ -1,0 +1,66 @@
+import Foundation
+import Testing
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
+
+@Suite("Source editing")
+struct BufferTests {
+    @Test func formatAndContinue() throws {
+        let buffer = NoteBuffer("- [x] 💎", markdown: true)
+        buffer.sourceSelection = buffer.source.ns.range(of: "💎")
+        #expect(buffer.surroundSelection(with: "**"))
+        #expect(buffer.source == "- [x] **💎**")
+        buffer.sourceSelection = NSRange(location: buffer.source.units, length: 0)
+        #expect(buffer.continueLine())
+        #expect(buffer.source.hasSuffix("\n- [ ] "))
+        #expect(buffer.indentList(outdent: false))
+        #expect(buffer.source.hasSuffix("\n\t- [ ] "))
+        #expect(buffer.indentList(outdent: true))
+        let check = try #require(buffer.model.spans.first { $0.kind == "task" })
+        buffer.toggleTask(check.range)
+        #expect(buffer.source.hasPrefix("- [ ] "))
+        for _ in 0..<5 { buffer.undo() }
+        #expect(buffer.source == "- [x] 💎")
+        #expect(!buffer.canUndo)
+        buffer.redo()
+        #expect(buffer.source.slice(buffer.sourceSelection) == "💎")
+        buffer.textColor("#abcdef")
+        #expect(!buffer.canRedo)
+        #expect(buffer.source.contains("color:#abcdef"))
+    }
+
+    @Test func typingAndStaleParses() throws {
+        let buffer = NoteBuffer("", markdown: true)
+        for key in ["💎", "e", "l", "l", "o"] { buffer.type(buffer.sourceSelection, text: key) }
+        #expect(!buffer.install(try Markdown.parse("old"), revision: 2))
+        #expect(buffer.parsed != buffer.revision)
+        buffer.undo()
+        #expect(buffer.source.isEmpty)
+        buffer.redo()
+        #expect(buffer.source == "💎ello")
+        #expect(buffer.positions.position(buffer.sourceSelection.location).column == 7)
+    }
+
+    @Test(arguments: [true, false])
+    func answerWidthChangesWithInput(parseBetweenEdits: Bool) {
+        let buffer = NoteBuffer("x*2=\nx = 4", markdown: true)
+        buffer.sourceSelection = NSRange(location: 4, length: 0)
+        #expect(buffer.answer == "8")
+        #expect(buffer.acceptAnswer())
+        let initial = buffer.source
+        #expect(initial == "x*2=8<!--calc-->\nx = 4")
+        buffer.type(buffer.source.ns.range(of: "4"), text: "12")
+        if parseBetweenEdits { buffer.finishParsing() }
+        buffer.type(buffer.source.ns.range(of: "12"), text: "101")
+        buffer.finishParsing()
+        #expect(buffer.source == "x*2=202<!--calc-->\nx = 101")
+        buffer.undo()
+        #expect(buffer.source == "x*2=24<!--calc-->\nx = 12")
+        buffer.undo()
+        #expect(buffer.source == initial)
+        buffer.redo()
+        buffer.redo()
+        #expect(buffer.source == "x*2=202<!--calc-->\nx = 101")
+    }
+}
