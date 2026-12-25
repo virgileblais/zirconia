@@ -225,6 +225,7 @@ package final class Vault: @unchecked Sendable {
     package let root: URL
     package let id: String
     private let handle: OpaquePointer
+    private let scope: FileScope?
     package let indexing = DispatchQueue(label: "Zirconia.index", qos: .utility)
     package let resolving = DispatchQueue(label: "Zirconia.embeds", qos: .userInitiated)
     // Every search opens its own SQLite reader. A new text query can run
@@ -238,13 +239,21 @@ package final class Vault: @unchecked Sendable {
         queue.maxConcurrentOperationCount = count
         return queue
     }
-    package init(root: URL, cache: URL) throws {
+    package init(root: URL, cache: URL, scope: FileScope? = nil) throws {
+        self.scope = scope
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
+        if let scope, scope.url.standardizedFileURL.resolvingSymlinksInPath().path != self.root.path {
+            throw AppError("The selected folder does not match this notebook.")
+        }
         id = SHA256.hash(data: Data(self.root.path.utf8)).map { String(format: "%02x", $0) }.joined()
         let db = cache.appendingPathComponent("v1-\(id).sqlite")
-        var error: UnsafeMutablePointer<CChar>?
-        guard let ptr = z_open(self.root.path, db.path, &error) else { throw coreError(error) }
-        handle = ptr
+        let path = self.root.path
+        func open() throws -> OpaquePointer {
+            var error: UnsafeMutablePointer<CChar>?
+            guard let ptr = z_open(path, db.path, &error) else { throw coreError(error) }
+            return ptr
+        }
+        handle = try scope?.reading(open) ?? open()
     }
     deinit { z_close(handle) }
     package func cancel() { z_cancel(handle) }
@@ -263,14 +272,20 @@ package final class Vault: @unchecked Sendable {
             || (resolved == source && source.parentPath == path.parentPath
                 && source.caseInsensitiveCompare(path) == .orderedSame)
     }
+    private func reading<T>(_ operation: () throws -> T) throws -> T {
+        if let scope { return try scope.reading(operation) }
+        return try operation()
+    }
     package func entries(in directory: String, order: FileOrder = FileOrder()) throws -> [Entry] {
         let options = String(decoding: try JSONEncoder().encode(order), as: UTF8.self)
-        return try core("list", directory, options, vault: handle)
+        return try reading { try core("list", directory, options, vault: handle) }
     }
     package func status() throws -> IndexState { try core("progress", vault: handle) }
-    @discardableResult package func scan() throws -> IndexState { try core("scan", vault: handle) }
+    @discardableResult package func scan() throws -> IndexState {
+        try reading { try core("scan", vault: handle) }
+    }
     package func refresh(_ paths: [String]) throws {
-        let needsScan: Bool = try core("refresh", "", encodeJSON(paths), vault: handle)
+        let needsScan: Bool = try reading { try core("refresh", "", encodeJSON(paths), vault: handle) }
         if needsScan { try scan() }
     }
     package func search(_ query: String, scope: SearchScope = .all, limit: Int = 100) throws -> [Entry] {
@@ -280,7 +295,7 @@ package final class Vault: @unchecked Sendable {
         try core("candidates", "", encodeJSON(options), vault: handle)
     }
     package func resolve(_ target: String, from source: String) -> String? {
-        try? core("resolve", source, target, vault: handle) as String?
+        try? reading { try core("resolve", source, target, vault: handle) as String? }
     }
     package func destination(_ target: String, from source: String) -> (path: String?, url: URL?) {
         if !MediaTarget(target).isRemote, !target.lowercased().hasPrefix("mailto:"),

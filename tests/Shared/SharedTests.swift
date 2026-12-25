@@ -42,7 +42,10 @@ struct SharedTests {
         defer { try? files.removeItem(at: root) }
         let url = notes.appendingPathComponent("Prism.md")
         try Data("Blue\r\n".utf8).write(to: url)
-        let vault = try Vault(root: notes, cache: root)
+        let bookmark = try FileScope(notes).bookmark()
+        let scope = try FileScope(bookmark: bookmark)
+        let vault = try Vault(root: notes, cache: root, scope: scope)
+        #expect(try vault.entries(in: "").map(\.name) == ["Prism.md"])
         // Follow the application's background indexing path.
         let index: IndexState = try await withCheckedThrowingContinuation { continuation in
             vault.indexing.async { continuation.resume(with: Result { try vault.scan() }) }
