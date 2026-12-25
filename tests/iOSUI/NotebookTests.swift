@@ -13,6 +13,12 @@ final class NotebookTests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["ZIRCONIA_TEST_NOTEBOOK"] = UUID().uuidString
         if name.contains("Media") { app.launchEnvironment["ZIRCONIA_TEST_FILES"] = try await MediaFixtures.files() }
+        if name.contains("TaskAndLink") {
+            let input = "- [ ] Inspect sample\n[[/Research/Refraction.md|Open Refraction]]\n"
+            let files = ["Checklist.md": Data(input.utf8)]
+            app.launchEnvironment["ZIRCONIA_TEST_FILES"] = String(
+                decoding: try JSONEncoder().encode(files), as: UTF8.self)
+        }
         app.launch()
         XCTAssertTrue(editor.waitForExistence(timeout: 40))
     }
@@ -429,5 +435,28 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(title.wait(for: \.label, toEqual: "blue", timeout: 8))
         button("writing.undo").tap()
         waitForText("**text**")
+    }
+
+    func testLiveTaskAndLink() {
+        openNote("Checklist.md")
+        waitForText("Inspect sample")
+        let corner = editor.coordinate(withNormalizedOffset: .zero)
+        let inset = max(editor.frame.width < 600 ? 22.0 : 40.0, floor((editor.frame.width - 700) / 2))
+        // The two-line fixture puts the task marker and link at the leading margin.
+        corner.withOffset(CGVector(dx: inset + 9, dy: 29)).tap()
+        XCTAssertFalse(app.buttons["writing.done"].exists)
+        app.typeKey("e", modifierFlags: [.command, .shift])
+        waitForText("- [x] Inspect sample")
+        waitForText("[[/Research/Refraction.md|Open Refraction]]")
+        app.typeKey("e", modifierFlags: [.command, .shift])
+        let live = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "NOT (value CONTAINS %@)", "[["), object: editor)
+        XCTAssertEqual(XCTWaiter().wait(for: [live], timeout: 6), .completed)
+        corner.withOffset(CGVector(dx: inset + 36, dy: 54)).tap()
+        waitForText("Light changes direction")
+        button("history.back").tap()
+        waitForText("Inspect sample")
+        app.typeKey("e", modifierFlags: [.command, .shift])
+        waitForText("- [x] Inspect sample")
     }
 }
