@@ -38,7 +38,10 @@ package struct FolderTree {
         reveal: String? = nil, more: String? = nil, previous: String? = nil,
         load: (String) throws -> [Entry]
     ) {
-        cache = cache.filter { (path, _) in path.isEmpty || expanded.contains(path) }
+        // Only reuse folders that are still visible. A collapsed ancestor
+        // may hide a child that was invalidated while it was off screen.
+        let prior = cache
+        cache = [:]
         var parents = [String: String]()
         if var target = reveal, !target.isEmpty {
             while !target.isEmpty && target != "/" {
@@ -55,15 +58,18 @@ package struct FolderTree {
             func append(_ kind: Row.Kind) { pending.append(Row(kind: kind, parent: folder, depth: depth)) }
             var page: Page
             do {
-                if let cached = cache[folder], !invalidate.contains(folder) {
+                if let cached = prior[folder], !invalidate.contains(folder) {
                     page = cached
                 } else {
                     let updated = try load(folder)
-                    let old = cache[folder]
+                    let old = prior[folder]
+                    // A reveal near the end can leave a partial page. Keep
+                    // its first row stable even when there is space above.
+                    let start = old?.lower ?? 0
+                    let lower = start < updated.count ? start : max(0, updated.count - pageSize)
                     page = Page(
-                        entries: updated,
-                        lower: min(old?.lower ?? 0, max(0, updated.count - pageSize)),
-                        upper: min(updated.count, max(old?.upper ?? 0, pageSize)))
+                        entries: updated, lower: lower,
+                        upper: min(updated.count, max(old?.upper ?? 0, lower + pageSize)))
                 }
             } catch {
                 append(.message(error.localizedDescription))

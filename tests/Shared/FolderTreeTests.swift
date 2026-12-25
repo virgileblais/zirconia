@@ -25,6 +25,26 @@ struct FolderTreeTests {
         #expect(tree.rows.map(\.id) == ["Only.md"])
     }
 
+    @Test func refreshKeepsTheLastPageOfAnExpandedFolder() {
+        var tree = FolderTree(pageSize: 10)
+        var files = (1...500).map { Entry(path: "A/\($0).md") }
+        func load(_ path: String) -> [Entry] {
+            path.isEmpty ? [Entry(path: "A", directory: true)] : files
+        }
+        tree.update(expanded: ["A"], reveal: "A/500.md", load: load)
+        let page = tree.rows.map(\.id)
+        #expect(page.last == "A/500.md")
+        #expect(!page.contains("A/1.md"))
+        tree.update(expanded: ["A"], invalidate: ["", "A"], load: load)
+        #expect(tree.rows.map(\.id) == page)
+        files.append(Entry(path: "A/501.md"))
+        tree.update(expanded: ["A"], invalidate: ["A"], load: load)
+        #expect(tree.rows.map(\.id) == page + ["A/501.md"])
+        files = [Entry(path: "A/One.md")]
+        tree.update(expanded: ["A"], invalidate: ["A"], load: load)
+        #expect(tree.rows.map(\.id) == ["A", "A/One.md"])
+    }
+
     @Test func expandAndSelectInVisualOrder() {
         var tree = FolderTree(pageSize: 2)
         var reads = [String: Int]()
