@@ -31,15 +31,17 @@ struct FilePreview: UIViewControllerRepresentable {
 }
 
 final class InlineHost: UIView {
-    let block: Block
+    private(set) var block: Block
+    private var pointSize: CGFloat
     private let text: String
     private let content: UIView
-    private let hosting: UIViewController?
+    private let hosting: UIHostingController<InlineCard>?
     private static func noteText(_ block: Block, buffer: NoteBuffer) -> String {
         block.kind == "table" ? buffer.source.slice(block.range) : ""
     }
     init(_ block: Block, buffer: NoteBuffer, tab: NoteTab, space: Workspace, size: CGFloat) {
         self.block = block
+        pointSize = size
         text = Self.noteText(block, buffer: buffer)
         let card = InlineCard(block: block, text: text, tab: tab, space: space, size: size)
         // AVKit and Quick Look present child view controllers. A cell's
@@ -83,10 +85,20 @@ final class InlineHost: UIView {
         super.layoutSubviews()
         content.frame = bounds
     }
-    func matches(_ block: Block, buffer: NoteBuffer) -> Bool {
-        self.block.range == block.range && self.block.kind == block.kind && self.block.label == block.label
+    func matches(_ block: Block, buffer: NoteBuffer, size: CGFloat) -> Bool {
+        pointSize == size && self.block.range == block.range && self.block.kind == block.kind
+            && self.block.width == block.width && self.block.height == block.height && self.block.label == block.label
             && self.block.target == block.target && self.block.icon == block.icon && self.block.color == block.color
             && text == Self.noteText(block, buffer: buffer)
+    }
+
+    // Keep the child controller and SwiftUI state (player, page or zoom)
+    // alive while the source and display offsets move during typing.
+    func rebase(_ next: Block, tab: NoteTab, space: Workspace, size: CGFloat) {
+        guard let hosting else { return }
+        block = next
+        pointSize = size
+        hosting.rootView = InlineCard(block: next, text: text, tab: tab, space: space, size: size)
     }
     static func dimensions(_ block: Block, buffer: NoteBuffer, width: CGFloat, fontSize: CGFloat, aspect: CGFloat?)
         -> CGSize
@@ -291,16 +303,17 @@ struct EmbeddedFile: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .task(id: block.target) {
+        .task(id: [block.target, tab.path]) {
             defer { loaded = true }
             let from = tab.path
             guard block.kind == "embed", let vault = tab.book.vault, !target.isRemote else { return }
-            resolved = try? await vault.resolving.perform {
+            let match: (path: String, url: URL)? = try? await vault.resolving.perform {
                 guard let path = vault.resolve(block.target, from: from), vault.relative(vault.url(path)) == path else {
                     return nil
                 }
                 return (path, vault.url(path))
             }
+            if !Task.isCancelled { resolved = match }
         }
     }
 }

@@ -240,7 +240,9 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
 
     private func placeBlocks() {
         guard !rendering, let tab, let space else { return }
-        var used = Set<Int>()
+        guard hasBlocks || !blocks.isEmpty else { return }
+        var available = blocks
+        var placed = [Int: InlineHost]()
         let viewport = bounds.insetBy(dx: 0, dy: -260).offsetBy(
             dx: -textContainerInset.left, dy: -textContainerInset.top)
         if hasBlocks {
@@ -258,19 +260,28 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
                 let frame = CGRect(
                     origin: CGPoint(x: rect.minX + textContainerInset.left, y: rect.minY + textContainerInset.top),
                     size: attachment.bounds.size)
-                if blocks[index]?.matches(block, buffer: buffer) != true {
-                    blocks[index]?.removeFromSuperview()
-                    let view = InlineHost(block, buffer: buffer, tab: tab, space: space, size: style.size)
-                    blocks[index] = view
+                let view: InlineHost
+                if let current = available[index], current.matches(block, buffer: buffer, size: style.size) {
+                    view = current
+                    available.removeValue(forKey: index)
+                } else if block.kind == "embed",
+                    let closest = available.filter({
+                        $0.value.block.kind == "embed" && $0.value.block.target == block.target
+                    }).min(by: { abs($0.key - index) < abs($1.key - index) })
+                {
+                    view = closest.value
+                    available.removeValue(forKey: closest.key)
+                    view.rebase(block, tab: tab, space: space, size: style.size)
+                } else {
+                    view = InlineHost(block, buffer: buffer, tab: tab, space: space, size: style.size)
                     addSubview(view)
                 }
-                blocks[index]?.frame = frame
-                used.insert(index)
+                view.frame = frame
+                placed[index] = view
             }
         }
-        for index in blocks.keys.filter({ !used.contains($0) }) {
-            blocks.removeValue(forKey: index)?.removeFromSuperview()
-        }
+        blocks = placed
+        for view in available.values { view.removeFromSuperview() }
     }
 
     override var keyCommands: [UIKeyCommand]? {

@@ -388,4 +388,19 @@ final class NotebookTests: XCTestCase {
         waitForText("# ")
         XCTAssertTrue(button("writing.done").exists)
     }
+
+    func testKeepImageZoomWhenTextMoves() {
+        let picture = element("picture")
+        XCTAssertTrue(picture.waitForExistence(timeout: 12))
+        picture.doubleTap()
+        waitForValue("200%", of: picture)
+        let point = picture.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0))
+        point.withOffset(CGVector(dx: 0, dy: -49)).tap()
+        XCTAssertTrue(button("writing.done").exists)
+        editor.typeText("opal ")
+        waitForText("opal")
+        waitForValue("200%", of: picture)
+        button("writing.done").tap()
+        waitForValue("200%", of: picture)
+    }
 }
