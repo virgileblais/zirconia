@@ -43,7 +43,7 @@ See the [writing guide](Notes.md) for the shared Markdown syntax, table formulas
 
 ## Build and test
 
-Use Xcode with an iOS 26 or later SDK and an installed simulator. The repository pins rustup targets for Apple silicon. On an Intel Mac, install the matching simulator standard library with `rustup target add x86_64-apple-ios`. Generate the workspace from the repository root.
+Use Xcode with an iOS 26 or later SDK and an installed simulator. The build selects the pinned Rust compiler and installs the device and host-specific simulator standard libraries. Generate the workspace from the repository root.
 
 ```sh
 make workspace

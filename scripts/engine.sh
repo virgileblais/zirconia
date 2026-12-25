@@ -2,7 +2,6 @@
 # Tuist runs this during generation and when an engine input changes in Xcode.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$PATH:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin"
 export MACOSX_DEPLOYMENT_TARGET=26.0 IPHONEOS_DEPLOYMENT_TARGET=26.0
 mkdir -p build
 stage=$(mktemp -d build/engine.XXXXXXXX)
@@ -15,7 +14,7 @@ build_slice() {
     local sdk="$1" target="$2"
     local lib="$stage/$sdk/libZirconiaEngine.a"
     mkdir -p "$stage/$sdk"
-    SDKROOT="$(xcrun --sdk "$sdk" --show-sdk-path)" cargo build --locked --release --lib \
+    SDKROOT="$(xcrun --sdk "$sdk" --show-sdk-path)" scripts/cargo.sh build --locked --release --lib \
         --package zirconia --target-dir target --target "$target"
     cp "target/$target/release/libzirconia.a" "$lib"
     slices+=(-library "$lib" -headers crates/zirconia-engine/include)

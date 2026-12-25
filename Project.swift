@@ -8,7 +8,8 @@ let engine = Target.foreignBuild(
     destinations: applePlatforms,
     script: "bash scripts/engine.sh",
     inputs: [
-        .file("scripts/engine.sh"), .file("rust-toolchain.toml"), .file("Cargo.lock"), .file("Cargo.toml"),
+        .file("scripts/engine.sh"), .file("scripts/cargo.sh"), .file("rust-toolchain.toml"), .file("Cargo.lock"),
+        .file("Cargo.toml"),
         .file("crates/zirconia-engine/Cargo.toml"), .folder("crates/zirconia-engine/include"),
         .folder("crates/zirconia-engine/src"),
     ],

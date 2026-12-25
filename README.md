@@ -72,7 +72,9 @@ The four Swift libraries use Swift package access within the Zirconia workspace.
 
 ## Build on macOS
 
-Use a Metal-capable Mac running macOS 26 or later, Xcode with the macOS 26 or newer SDK and [rustup](https://rustup.rs/). Select Xcode as the active developer directory. The repository pins the Rust toolchain, Cargo dependencies and Tuist CLI. The first workspace build downloads Tuist into `build/tuist` and verifies its SHA-256 checksum. No global Tuist install or account is required. Search uses the system SQLite with FTS5.
+Use a Metal-capable Mac running macOS 26 or later and Xcode with the macOS and iOS 26 or newer SDKs. Select Xcode as the active developer directory. Search uses the system SQLite with FTS5.
+
+The repository pins the Rust toolchain, Cargo dependencies and Tuist CLI. On the first build, [the Cargo launcher](scripts/cargo.sh) uses [rustup](https://rustup.rs/) to install the compiler and target libraries from [rust-toolchain.toml](rust-toolchain.toml). If rustup is missing, the launcher verifies a pinned installer and keeps its toolchain under `~/Library/Caches/Zirconia/DeveloperTools`. It leaves your shell configuration and system compiler unchanged. Workspace generation downloads Tuist into `build/tuist` and checks its SHA-256 checksum. The first build requires network access.
 
 ```sh
 make workspace

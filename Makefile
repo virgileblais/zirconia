@@ -33,8 +33,8 @@ all: $(EXE)
 debug:
 	$(MAKE) CONFIG=debug all
 
-$(LIB): $(wildcard crates/zirconia-engine/src/*.rs) Cargo.lock Cargo.toml rust-toolchain.toml crates/zirconia-engine/Cargo.toml
-	cargo build --locked --lib $(CARGO_FLAGS)
+$(LIB): $(wildcard crates/zirconia-engine/src/*.rs) Cargo.lock Cargo.toml rust-toolchain.toml scripts/cargo.sh crates/zirconia-engine/Cargo.toml
+	scripts/cargo.sh build --locked --lib $(CARGO_FLAGS)
 
 # Use the same module boundaries in headless checks and Xcode.
 $(MODULES)/libZirconiaShared.a: $(wildcard packages/ZirconiaShared/*.swift)
@@ -61,9 +61,9 @@ $(EXE): $(LIB) $(SWIFT_LIBS) $(SWIFT) apps/macOS/Info.plist crates/zirconia-engi
 	codesign --force --sign - "$(APP)"
 
 check: $(SWIFT_LIBS)
-	cargo fmt --check
+	scripts/cargo.sh fmt --check
 	xcrun swift-format lint --strict --configuration .swift-format apps/macOS/*.swift apps/iOS/*.swift apps/Shared/*.swift $(SHARED) tests/*.swift tests/Shared/*.swift tests/iOSUI/*.swift Project.swift Tuist.swift Workspace.swift
-	cargo clippy --locked --all-targets -- -D warnings
+	scripts/cargo.sh clippy --locked --all-targets -- -D warnings
 	swiftc $(SWIFT_FLAGS) -typecheck $(SWIFT)
 
 .PHONY: screenshots
@@ -78,7 +78,7 @@ run: all
 	open "$(APP)"
 
 test-headless:
-	cargo test --locked
+	scripts/cargo.sh test --locked
 	$(MAKE) core-test CONFIG=debug
 
 .PHONY: test-views test-sidebar
@@ -123,7 +123,7 @@ verify: all
 	$(call check-result,$(OUTPUT)/verification)
 
 bench:
-	cargo run --release --locked --example benchmark -- 100000
+	scripts/cargo.sh run --release --locked --example benchmark -- 100000
 
 .PHONY: core-test
 core-test: $(LIB) $(SWIFT_LIBS)

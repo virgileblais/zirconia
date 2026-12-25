@@ -23,12 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Select the pinned Rust toolchain
-        run: |
-          rustup show
-          if [[ "$(uname -m)" == x86_64 ]]; then
-            rustup target add x86_64-apple-ios
-          fi
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        run: scripts/cargo.sh --version
       - name: Check Swift and Rust
         run: make check CONFIG=debug
       - name: Run the engine, editor and AppKit checks
@@ -45,12 +40,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Select the pinned Rust toolchain
-        run: |
-          rustup show
-          if [[ "$(uname -m)" == x86_64 ]]; then
-            rustup target add x86_64-apple-ios
-          fi
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        run: scripts/cargo.sh --version
       - name: Select an installed iPhone simulator
         run: |
           python3 - <<'PY' >> "$GITHUB_ENV"
