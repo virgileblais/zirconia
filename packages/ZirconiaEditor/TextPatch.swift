@@ -32,10 +32,30 @@ package struct TextPatch {
             after.substring(with: NSRange(location: start, length: after.length - start - tail)))
     }
 
+    // NSTextStorage reports the union of the character and attribute edits.
+    // A heading can include both trailing asterisks on every single key.
+    // Prefer the input system's requested range if it explains all the text.
+    private func characters(in display: String, requested: Self?) -> Self? {
+        guard range.length > 0, !text.isEmpty else { return self }
+        let original = display.slice(range)
+        if let requested, requested.range.location >= range.location,
+            requested.range.end <= range.end
+        {
+            let local = NSRange(
+                location: requested.range.location - range.location,
+                length: requested.range.length)
+            if original.replacing(local, with: requested.text).utf8.elementsEqual(text.utf8) {
+                return requested
+            }
+        }
+        guard let delta = Self.difference(from: original, to: text) else { return nil }
+        return Self(NSRange(location: range.location + delta.range.location, length: delta.range.length), delta.text)
+    }
+
     /// Each patch refers to the display after the previous patch. Replaying
     /// separately keeps any hidden Markdown *between* corrections intact.
     package static func reconcile(
-        _ patches: [Self], result: String, in projection: inout Projection
+        _ patches: [Self], result: String, requested: Self? = nil, in projection: inout Projection
     ) -> [Self] {
         func replay(_ patch: Self, on view: inout Projection) -> Self {
             let raw = view.editingRange(patch.range)
@@ -46,16 +66,23 @@ package struct TextPatch {
             first.range == first.range.clamped(to: projection.display.units),
             projection.display.units + first.text.units - first.range.length == result.units
         {
-            return [replay(first, on: &projection)]
+            guard let edit = first.characters(in: projection.display, requested: requested) else { return [] }
+            return [replay(edit, on: &projection)]
         }
         if patches.count > 1 {
             var candidate = projection
             var mapped = [Self]()
+            var valid = true
             for patch in patches {
-                guard patch.range == patch.range.clamped(to: candidate.display.units) else { break }
-                mapped.append(replay(patch, on: &candidate))
+                guard patch.range == patch.range.clamped(to: candidate.display.units) else {
+                    valid = false
+                    break
+                }
+                if let edit = patch.characters(in: candidate.display, requested: nil) {
+                    mapped.append(replay(edit, on: &candidate))
+                }
             }
-            if mapped.count == patches.count && candidate.display.utf8.elementsEqual(result.utf8) {
+            if valid && candidate.display.utf8.elementsEqual(result.utf8) {
                 projection = candidate
                 return mapped
             }

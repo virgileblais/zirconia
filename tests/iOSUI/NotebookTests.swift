@@ -415,4 +415,16 @@ final class NotebookTests: XCTestCase {
         folder.tap()
         XCTAssertTrue(button("row.Research/Refraction.md").exists)
     }
+
+    func testUndoTypingOverHeadingPlaceholder() {
+        button("new.note").tap()
+        waitForText("# ")
+        button("format.bold").tap()
+        waitForText("**text**")
+        editor.typeText("Blue")
+        waitForText("**Blue**")
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "blue", timeout: 8))
+        button("writing.undo").tap()
+        waitForText("**text**")
+    }
 }

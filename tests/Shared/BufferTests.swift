@@ -122,4 +122,30 @@ struct BufferTests {
         #expect(view.display == "a😇a")
         #expect(TextPatch.reconcile([], result: "a😇a", in: &view).isEmpty)
     }
+
+    @Test(arguments: [true, false])
+    func headingAttributeRangesStayOutOfTheUndoHistory(useRequested: Bool) {
+        let original = "# **text**"
+        let buffer = NoteBuffer(original, markdown: true)
+        buffer.sourceSelection = NSRange(location: 4, length: 4)
+        var view = Projection(
+            source: original, model: buffer.model, live: true, active: original.line(at: 0), folded: [])
+        var word = ""
+        for letter in "Blue" {
+            let selection = buffer.sourceSelection
+            let extra = NSRange(location: selection.location, length: selection.length + 2)
+            word.append(letter)
+            let request = useRequested ? TextPatch(selection, String(letter)) : nil
+            let mapped = TextPatch.reconcile(
+                [TextPatch(extra, String(letter) + "**")],
+                result: "# **" + word + "**", requested: request, in: &view)
+            buffer.type(mapped, selection: NSRange(location: selection.location + 1, length: 0))
+        }
+        #expect(buffer.source == "# **Blue**")
+        #expect(buffer.undoDepth == 1)
+        buffer.undo()
+        #expect(buffer.source == original)
+        buffer.redo()
+        #expect(buffer.source == "# **Blue**")
+    }
 }

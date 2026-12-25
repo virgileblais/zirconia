@@ -52,6 +52,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     private var blocks = [Int: InlineHost]()
     private var hasBlocks = false
     private var patches = [TextPatch]()
+    private var requested: TextPatch?
     private var revision = -1
     private var pendingScroll = false
     private var usesSource: Bool { buffer.large || !buffer.markdown }
@@ -181,6 +182,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         }
         let previousOffset = contentOffset
         patches.removeAll(keepingCapacity: true)
+        requested = nil
         textStorage.setAttributedString(next)
         selectedRange = projection.visibleRange(selection).clamped(to: textStorage.length)
         if selectedRange.length == 0 { typingAttributes = attributesForInsertion() }
@@ -367,6 +369,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         guard let buffer, !rendering else { return true }
+        requested = nil
         guard !text.utf8.contains(0) else { return false }
         guard markedTextRange == nil else { return true }
         if range == selectedRange {
@@ -375,6 +378,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
             if text == "\t", buffer.acceptAnswer() || buffer.indentList(outdent: false) { return false }
             if range.length > 0, buffer.surroundSelection(with: text) { return false }
         }
+        requested = TextPatch(range, text)
         return true
     }
 
@@ -391,13 +395,14 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
 
     func textViewDidChange(_ textView: UITextView) {
         guard !rendering, let buffer else { return }
+        defer { requested = nil }
         if patches.contains(where: { $0.text.utf8.contains(0) }) {
             patches.removeAll(keepingCapacity: true)
             buffer.finishParsing()
             render(scroll: false)
             return
         }
-        let changes = TextPatch.reconcile(patches, result: textStorage.string, in: &projection)
+        let changes = TextPatch.reconcile(patches, result: textStorage.string, requested: requested, in: &projection)
         patches.removeAll(keepingCapacity: true)
         let selection = projection.rawRange(selectedRange)
         buffer.type(changes, selection: selection)
