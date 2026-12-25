@@ -17,6 +17,7 @@ import simd
         testCaret()
         testHeadingTransitions()
         testWorkspace()
+        try FileTreeChecks().run()
         checkFocus()
         print("AppKit checks passed for the toolbar, search, caret, sidebar and notices")
     }

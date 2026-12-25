@@ -1,7 +1,7 @@
 import AppKit
 
 extension Verification {
-    private func testToolbarCustomization(_ toolbar: FormattingBar) {
+    func testToolbarCustomization(_ toolbar: FormattingBar) {
         let more = toolbar.moreMenu()
         let item = more.indexOfItem(withTitle: "Customize Toolbar…")
         guard item >= 0, more.item(at: item)?.submenu == nil else {
@@ -50,7 +50,6 @@ extension Verification {
             toolbar.submenu(.text)?.items.map(\.title) == ["Paragraph"] + (1...6).map { "Heading \($0)" }
                 && toolbar.submenu(.list)?.items.map(\.title) == ["Bullet List", "Numbered List", "Checkbox List"],
             "Separate text styles from a single list menu")
-        testToolbarCustomization(toolbar)
         for (tool, expected) in [(FormattingTool.quote, "> x"), (.superscript, "^x^"), (.subscriptText, "~x~")] {
             editor.load("x", path: "Formatting.md", live: true)
             editor.focus(NSRange(location: 0, length: 1))

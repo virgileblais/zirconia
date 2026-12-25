@@ -2,6 +2,87 @@ import AppKit
 
 extension Verification {
     func testTreeEdits(_ done: @escaping () -> Void) {
+        let item = Entry(path: "Trash check.md")
+        let url = app.fixture.appendingPathComponent(item.path)
+        let files = FileManager.default
+        do {
+            try Data("keep".utf8).write(to: url, options: .withoutOverwriting)
+        } catch {
+            check(false, error.localizedDescription)
+            return finish()
+        }
+        let settings = app.manager.settings
+        check(
+            settings.frame.width >= settings.confirmTrash.intrinsicContentSize.width
+                && settings.frame.height > settings.confirmTrash.intrinsicContentSize.height,
+            "Fit the deletion preference in Settings")
+        settings.confirmTrash.performClick(nil)
+        app.trash([item])
+        guard let sheet = app.window.attachedSheet else {
+            check(false, "Ask before moving items to the Trash when enabled")
+            return finish()
+        }
+        app.window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        after(0.4) {
+            self.check(files.fileExists(atPath: url.path), "Leave the file in place after cancelling deletion")
+            let other = Entry(path: "Replace while confirming.md")
+            let replaced = self.app.fixture.appendingPathComponent(other.path)
+            try? Data().write(to: replaced, options: .withoutOverwriting)
+            self.app.trash([item, other])
+            guard let group = self.app.window.attachedSheet else {
+                self.check(false, "Ask once for a group of files")
+                return self.finish()
+            }
+            try? Data("replacement".utf8).write(to: replaced, options: .atomic)
+            self.app.window.endSheet(group, returnCode: .alertFirstButtonReturn)
+            self.after(0.4) {
+                self.check(
+                    files.fileExists(atPath: url.path) && (try? Data(contentsOf: replaced)) == Data("replacement".utf8),
+                    "Cancel the entire deletion when a target was replaced during confirmation")
+                settings.confirmTrash.performClick(nil)
+                self.app.trash([item, other])
+                self.check(
+                    self.app.window.attachedSheet == nil && !files.fileExists(atPath: url.path)
+                        && !files.fileExists(atPath: replaced.path),
+                    "Move the group to the Trash immediately with confirmation disabled")
+                self.testCreationUndo(done)
+            }
+        }
+    }
+
+    private func testCreationUndo(_ done: @escaping () -> Void) {
+        let folder = "Undo creation"
+        let path = app.fixture.appendingPathComponent(folder).path
+        let files = FileManager.default
+        app.window.makeFirstResponder(app.editor.text)
+        app.create(folder: true, in: "", proposed: folder)
+        app.prefs.confirmTrash = true
+        guard performCommand("Edit", "Undo"), let sheet = app.window.attachedSheet else {
+            check(false, "Undo creation uses the deletion preference")
+            return finish()
+        }
+        app.window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        after(0.4) {
+            guard files.fileExists(atPath: path), self.performCommand("Edit", "Undo"),
+                let retry = self.app.window.attachedSheet
+            else {
+                self.check(false, "Cancelling Undo keeps both the folder and the undo action")
+                return self.finish()
+            }
+            self.app.window.endSheet(retry, returnCode: .alertFirstButtonReturn)
+            self.after(0.4) {
+                self.app.prefs.confirmTrash = false
+                self.check(
+                    !files.fileExists(atPath: path) && self.performCommand("Edit", "Redo")
+                        && files.fileExists(atPath: path) && self.performCommand("Edit", "Undo")
+                        && !files.fileExists(atPath: path),
+                    "Undo, redo and undo folder creation through the Edit menu after cancelling once")
+                self.testInlineNames(done)
+            }
+        }
+    }
+
+    private func testInlineNames(_ done: @escaping () -> Void) {
         guard let vault = app.vault else {
             finish()
             return
@@ -104,25 +185,26 @@ extension Verification {
         } catch { check(false, error.localizedDescription) }
         app.favorite(source)
         check(
-            nav.dropDestination(source, in: "Ideas") == nil && nav.dropDestination("Ideas", in: "Ideas") == nil,
+            nav.dropMoves([source], in: "Ideas") == nil && nav.dropMoves(["Ideas"], in: "Ideas") == nil,
             "Reject same-parent and recursive drag proposals")
         check(
-            nav.drop(source, in: "Journal") && fm.fileExists(atPath: vault.url(destination).path)
+            nav.drop([source], in: "Journal") && fm.fileExists(atPath: vault.url(destination).path)
                 && !fm.fileExists(atPath: vault.url(source).path) && app.current == destination
                 && nav.favorites.contains(destination) && nav.icons[destination]?.symbol == "bookmark"
                 && nav.icons[destination]?.imagePNG != nil,
             "Drop the active note into a folder and retarget its favorite and icon")
         after(0.3) {
             self.check(
-                nav.drop("Ideas", in: "Journal")
+                nav.drop(["Ideas"], in: "Journal")
                     && nav.icons["Journal/Ideas"]?.imagePNG != nil
                     && fm.fileExists(atPath: vault.url("Journal/Ideas/untitled-1.md").path),
                 "Drop a folder with its contents intact")
             self.after(0.3) {
                 self.check(
-                    nav.dropDestination("Journal", in: "Journal/Ideas") == nil,
+                    nav.dropMoves(["Journal"], in: "Journal/Ideas") == nil,
                     "Reject moving a folder into a descendant")
-                self.check(nav.drop(destination, in: "") && self.app.current == "Light 💎.md", "Move a file to the root")
+                self.check(
+                    nav.drop([destination], in: "") && self.app.current == "Light 💎.md", "Move a file to the root")
                 self.after(0.25) { self.testSorting(done) }
             }
         }

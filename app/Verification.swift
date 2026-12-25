@@ -71,6 +71,8 @@ final class Verification {
             guard let self else { return }
             self.app.didLoad = nil
             self.after(0.9) {
+                // The palette needs a formatting strip attached to a document window.
+                self.testToolbarCustomization(self.app.view.toolbar)
                 #if WINDOW_CAPTURES
                     if CommandLine.arguments.contains("--glass") {
                         self.captureWindows()
@@ -208,14 +210,22 @@ final class Verification {
         header.showParents(of: "Root.md")
         check(header.location.isHidden && header.breadcrumbs.pathItems.isEmpty, "Leave the root title area clear")
         header.showParents(of: app.current)
-        let actions = app.fileMenu(Entry(path: app.current))
-        let confirmation = Workspace.trashConfirmation(for: Entry(path: app.current))
+        let actions = app.fileMenu([Entry(path: app.current)])
+        let settings = app.manager.settings
         check(
-            actions.item(withTitle: "Move to Trash…") != nil && confirmation.buttons.count == 2
+            NSApp.mainMenu?.items.first?.submenu?.item(withTitle: "Settings…")?.keyEquivalent == ","
+                && settings.confirmTrash.state == .off && !app.prefs.confirmTrash,
+            "Offer Settings with deletion confirmation off by default")
+        settings.confirmTrash.performClick(nil)
+        let confirmation = Workspace.trashConfirmation(for: [Entry(path: app.current)])
+        check(
+            app.prefs.confirmTrash && actions.item(withTitle: "Move to Trash") != nil && confirmation.buttons.count == 2
                 && confirmation.buttons[0].hasDestructiveAction && confirmation.buttons[0].keyEquivalent.isEmpty
                 && confirmation.buttons[1].title == "Cancel"
                 && confirmation.window.defaultButtonCell === confirmation.buttons[1].cell,
-            "Require explicit confirmation before moving a file to the Trash")
+            "Default to Cancel when deletion confirmation is enabled")
+        settings.confirmTrash.performClick(nil)
+        check(!app.prefs.confirmTrash, "Turn off deletion confirmation again")
         check(
             app.window.titleVisibility == .hidden && app.window.representedURL == nil
                 && actions.item(withTitle: "Rename") != nil

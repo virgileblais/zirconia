@@ -21,21 +21,36 @@ func isLocalFile(_ url: URL) -> Bool {
         && (info.st_flags & UInt32(SF_DATALESS)) == 0
 }
 
-// A sheet can stay open while a sync provider moves or replaces its target.
-// Identify the entry without opening the file or hydrating its contents.
-struct TrashTarget: Equatable {
+// Detect replacements during a sheet, drag or clipboard operation without
+// opening a file or hydrating a cloud placeholder.
+struct FileTarget: Equatable {
     let url: URL
+    let directory: Bool
     private let device: dev_t
     private let inode: ino_t
 
     init?(_ item: Entry, in vault: Vault) {
-        url = vault.url(item.path)
+        let url = vault.url(item.path)
+        guard !item.path.isEmpty, vault.relative(url) == item.path else { return nil }
+        self.init(url: url, directory: item.directory)
+    }
+
+    init?(url: URL, directory: Bool) {
         var info = stat()
-        guard !item.path.isEmpty, vault.relative(url) == item.path,
-            lstat(url.path, &info) == 0, info.st_mode & S_IFMT == (item.directory ? S_IFDIR : S_IFREG)
-        else { return nil }
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG) else { return nil }
+        self.url = url
+        self.directory = directory
         device = info.st_dev
         inode = info.st_ino
+    }
+
+    var isCurrent: Bool {
+        url.standardizedFileURL.resolvingSymlinksInPath().path == url.path
+            && Self(url: url, directory: directory) == self
+    }
+
+    func identifies(_ other: FileTarget) -> Bool {
+        device == other.device && inode == other.inode && directory == other.directory
     }
 }
 
@@ -292,45 +307,59 @@ enum AttachmentStore {
                 throw AppError("Choose a regular file to embed.")
             }
             if let local = vault.relative(source) { return local }
-            return try publish(source.lastPathComponent, into: vault) { staged in
-                var readError: NSError?
-                var result: Result<Void, Error>?
-                NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &readError) { url in
-                    result = Result { try FileManager.default.copyItem(at: url, to: staged) }
-                }
-                if let readError { throw readError }
-                guard let result else { throw StorageIssue.missing }
-                try result.get()
-            }
+            return try publish(source.lastPathComponent, into: vault) { try coordinatedCopy(from: source, to: $0) }
         }
     }
 
-    // Stage outside the vault so a provider only sees complete attachments.
     private static func publish(_ original: String, into vault: Vault, write: (URL) throws -> Void) throws -> String {
         let directory = vault.url("Attachments")
         guard vault.relative(directory) == "Attachments" else {
             throw AppError("Choose a local Attachments folder.")
         }
-        let files = FileManager.default
-        try files.createDirectory(at: directory, withIntermediateDirectories: true)
-        let staging = try files.url(
-            for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: directory, create: true)
-        defer { try? files.removeItem(at: staging) }
-        let staged = staging.appendingPathComponent(original)
-        try write(staged)
-        let base = staged.deletingPathExtension().lastPathComponent
-        let ext = staged.pathExtension.isEmpty ? "" : "." + staged.pathExtension
-        var counter = 1
-        while true {
-            let name = counter == 1 ? original : "\(base) \(counter)\(ext)"
-            let target = directory.appendingPathComponent(name)
-            do {
-                // moveItem refuses to replace an item that arrived during a copy.
-                try files.moveItem(at: staged, to: target)
-                return "Attachments/" + name
-            } catch let error as CocoaError where error.code == .fileWriteFileExists {
-                counter += 1
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard let target = FileTarget(url: directory, directory: true) else { throw StorageIssue.missing }
+        return "Attachments/" + (try publishItem(original, in: target, write: write))
+    }
+}
+
+func coordinatedCopy(from source: URL, to staged: URL, matching target: FileTarget? = nil) throws {
+    var readError: NSError?
+    var result: Result<Void, Error>?
+    NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &readError) { url in
+        result = Result {
+            if let target, url.standardizedFileURL.resolvingSymlinksInPath().path != source.path || !target.isCurrent {
+                throw StorageIssue.conflict
             }
+            try FileManager.default.copyItem(at: url, to: staged)
+        }
+    }
+    if let readError { throw readError }
+    guard let result else { throw StorageIssue.missing }
+    try result.get()
+}
+
+// Stage on the destination volume so a provider only sees complete items.
+// moveItem refuses to replace a name that arrived during the copy.
+func publishItem(_ original: String, in folder: FileTarget, isDirectory: Bool = false, write: (URL) throws -> Void)
+    throws -> String
+{
+    let files = FileManager.default
+    let staging = try files.url(
+        for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder.url, create: true)
+    defer { try? files.removeItem(at: staging) }
+    let staged = staging.appendingPathComponent(original)
+    try write(staged)
+    let base = isDirectory ? original : staged.deletingPathExtension().lastPathComponent
+    let ext = isDirectory || staged.pathExtension.isEmpty ? "" : "." + staged.pathExtension
+    var counter = 1
+    while true {
+        guard folder.isCurrent else { throw StorageIssue.conflict }
+        let name = counter == 1 ? original : "\(base) \(counter)\(ext)"
+        do {
+            try files.moveItem(at: staged, to: folder.url.appendingPathComponent(name))
+            return name
+        } catch CocoaError.fileWriteFileExists {
+            counter += 1
         }
     }
 }

@@ -27,6 +27,8 @@ final class VaultSession {
     func detach(_ workspace: Workspace) { observers.remove(workspace) }
 
     func saved(in source: Workspace) {
+        // Coordinated atomic writes give the note a new inode.
+        for workspace in workspaces { workspace.creations.saved(source.current, in: vault) }
         if watcher == nil {
             events([source.current])
         } else {

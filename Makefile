@@ -120,7 +120,7 @@ core-test: $(LIB)
 .PHONY: view-test
 view-test: $(LIB)
 	mkdir -p $(OUTPUT)
-	swiftc $(SWIFT_FLAGS) $(filter-out app/main.swift,$(SWIFT)) tests/ViewChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/ViewChecks
+	swiftc $(SWIFT_FLAGS) $(filter-out app/main.swift,$(SWIFT)) tests/ViewChecks.swift tests/FileTreeChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/ViewChecks
 	$(OUTPUT)/ViewChecks
 
 .PHONY: stress

@@ -33,6 +33,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         Visit(path: current, selection: file == nil ? pendingSelection : editor.sourceSelection)
     }
     private var history = NavigationHistory()
+    var creations = CreationHistory()
     private var savedOffsets = [String: Int]()
     let attachments = DispatchQueue(label: "Zirconia.attachments", qos: .userInitiated)
     var pendingFileOperations = 0
@@ -142,13 +143,16 @@ final class Workspace: NSObject, NSWindowDelegate {
             let term = self.nav.searchTerm
             self.open(path, search: term.isEmpty ? nil : term)
         }
-        nav.context = { [weak self] item in self?.fileMenu(item) }
+        nav.context = { [weak self] items in self?.fileMenu(items) }
         nav.openTab = { [weak self] path in
             if let self { self.manager.newTab(from: self, path: path) }
         }
         nav.onRename = { [weak self] item, name in self?.rename(item, to: name) }
-        nav.onTrash = { [weak self] item in self?.trash(item) }
-        nav.onMove = { [weak self] item, path in self?.relocate(item, to: path) ?? false }
+        nav.onTrash = { [weak self] items in self?.trash(items) }
+        nav.onMove = { [weak self] moves in self?.relocate(moves) ?? false }
+        nav.onCopy = { [weak self] items, cut in self?.copyFiles(items, cut: cut) }
+        nav.canPaste = { [weak self] in self?.canPasteFiles == true }
+        nav.onPaste = { [weak self] folder in self?.pasteFiles(in: folder) }
         nav.onSort = { [weak self] order in
             guard let self else { return }
             self.prefs.set(try? JSONEncoder().encode(order), forKey: self.key + "fileOrder")
@@ -259,6 +263,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             session?.detach(self)
             session = nextSession
             history = NavigationHistory()
+            creations = CreationHistory()
             updateHistoryButtons()
             savedOffsets = [:]
             pendingSelection = nil
@@ -415,7 +420,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                     if let range = selection ?? savedOffsets[path].map({ NSRange(location: $0, length: 0) }) {
                         editor.focus(range, edit: false)
                     }
-                    if !nav.isRenaming { window.makeFirstResponder(editor.text) }
+                    if !nav.isRenaming && !nav.treeFocused { window.makeFirstResponder(editor.text) }
                 }
             } else {
                 // Release the previous note's players, delegates and undo stack.
@@ -580,6 +585,7 @@ final class Workspace: NSObject, NSWindowDelegate {
     }
     private func didEdit(_ next: String) {
         guard let file else { return }
+        if !editor.undo.isUndoing && !editor.undo.isRedoing { creations.discardRedo() }
         headingWork?.cancel()
         headingChanged = editor.markdown
         edited = true
