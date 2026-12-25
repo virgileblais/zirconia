@@ -143,7 +143,7 @@ final class EditorSuggestions {
         revision = editor.revision
         caret = point
         draft = next
-        request.search(next.query, vault: vault, names: true)
+        request.search(next.query, vault: vault, scope: .names)
         position()
     }
 

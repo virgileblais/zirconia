@@ -319,6 +319,16 @@ import simd
         quick.searchFiles("\"blue light\"", vault: vault, includeContents: true)
         try wait("the quoted match") { !quick.isPending }
         precondition(quick.matches.first?.target == "blue light")
+        // Filename matches must not exhaust the page reserved for document
+        // text, even when a common word occurs in hundreds of paths.
+        let paths = (0..<175).map { "Nightfall \($0).md" }
+        for path in paths { try Data().write(to: vault.url(path)) }
+        try vault.refresh(paths)
+        quick.searchFiles("nightfall", vault: vault, includeContents: true)
+        try wait("content behind a full page of filename matches") { !quick.isPending }
+        guard quick.matches.count == 151 && quick.matches.last?.path == "Large.txt" else {
+            throw AppError("Quick Open lost the body match among \(quick.matches.count) results")
+        }
         quick.discard()
         precondition(quick.matches.isEmpty && !quick.isPending)
     }

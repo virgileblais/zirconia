@@ -141,9 +141,9 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
     // filename-only, and use the recent-file list for an empty query.
     func searchFiles(_ text: String, vault: Vault, includeContents: Bool) {
         let query = text.trimmed
-        request.search(query, vault: vault, names: true)
+        request.search(query, vault: vault, scope: .names)
         if includeContents && !query.isEmpty {
-            documents.search(query, vault: vault, names: false)
+            documents.search(query, vault: vault, scope: .contents)
         } else {
             documents.discard()
         }
@@ -169,7 +169,7 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
         // Wait for the initial filename ranking, but keep content hits visible
         // during later refreshes of that same query as the index fills.
         if request.hasResponse, let query = documents.query, query == request.query {
-            // The full-text index also covers paths. Appending only new paths
+            // A file can match both its name and its body. Appending new paths
             // keeps the selected filename stable as slower previews arrive.
             var seen = Set(matches.map(\.path))
             for var hit in documents.matches where seen.insert(hit.path).inserted {

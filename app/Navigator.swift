@@ -841,7 +841,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private func updateSearch(_ text: String) {
         let query = text.trimmed
         if !query.isEmpty, let vault {
-            results.request.search(query, vault: vault, names: false)
+            results.request.search(query, vault: vault)
         } else {
             results.request.discard()
         }

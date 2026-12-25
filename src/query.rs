@@ -211,6 +211,7 @@ struct Query {
     tokens: VecDeque<Token>,
     values: Vec<String>,
     highlights: Vec<String>,
+    contents_only: bool,
 }
 impl Query {
     fn bind(&mut self, s: String) -> String {
@@ -322,9 +323,12 @@ impl Query {
         }
         if terms.is_empty() {
             let literal = self.bind(value);
-            return Ok(Condition::filter(format!(
-                "(instr(f.path,{literal})>0 OR f.id IN (SELECT rowid FROM search WHERE instr(body,{literal})>0))"
-            )));
+            let body = format!("f.id IN (SELECT rowid FROM search WHERE instr(body,{literal})>0)");
+            return Ok(Condition::filter(if self.contents_only {
+                body
+            } else {
+                format!("(instr(f.path,{literal})>0 OR {body})")
+            }));
         }
         let pattern = if exact {
             format!("\"{}\"", value.replace('"', "\"\""))
@@ -335,25 +339,35 @@ impl Query {
                 .collect::<Vec<_>>()
                 .join(" AND ")
         };
-        let mut condition = Condition::matches(format!("({pattern})"));
+        let column = if self.contents_only { "body : " } else { "" };
+        let mut condition = Condition::matches(format!("{column}({pattern})"));
         if exact {
             // FTS tokenization folds accents and drops punctuation. Confirm
             // the literal on hits only. SQLite's built-in lower is ASCII.
             let lower = if value.is_ascii() { "lower" } else { "z_lower" };
             let literal = self.bind(value.to_lowercase());
-            condition.checks.push(format!(
-                " AND (instr({lower}(search.path),{literal})>0 OR instr({lower}(search.body),{literal})>0)"
-            ));
+            let body = format!("instr({lower}(search.body),{literal})>0");
+            condition.checks.push(if self.contents_only {
+                format!(" AND {body}")
+            } else {
+                format!(" AND (instr({lower}(search.path),{literal})>0 OR {body})")
+            });
         }
         Ok(condition)
     }
 }
 
-pub fn search(c: &Connection, input: &str, limit: usize) -> Result<Vec<Entry>> {
+pub fn search(
+    c: &Connection,
+    input: &str,
+    limit: usize,
+    contents_only: bool,
+) -> Result<Vec<Entry>> {
     let mut query = Query {
         tokens: tokenize(input)?,
         values: vec![],
         highlights: vec![],
+        contents_only,
     };
     let filter = query.expression(false)?;
     if !query.tokens.is_empty() {

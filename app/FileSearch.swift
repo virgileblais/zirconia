@@ -10,7 +10,7 @@ final class FileSearch {
     private(set) var message = ""
     private(set) var hasResponse = false
     private var vault: Vault?
-    private var names = false
+    private var scope = SearchScope.all
     private var pending: BlockOperation?
     private var generation = 0
     private var returnWhenReady = false
@@ -49,11 +49,11 @@ final class FileSearch {
         onChange?()
     }
 
-    func search(_ text: String, vault: Vault, names: Bool) {
-        guard text != query || self.vault !== vault || self.names != names else { return }
+    func search(_ text: String, vault: Vault, scope: SearchScope = .all) {
+        guard text != query || self.vault !== vault || self.scope != scope else { return }
         cancel()
         self.vault = vault
-        self.names = names
+        self.scope = scope
         query = text
         schedule()
         clearRows()
@@ -77,9 +77,9 @@ final class FileSearch {
         guard let vault, let query else { return }
         generation &+= 1
         let id = generation
-        let job = BlockOperation { [weak self, names, limit] in
+        let job = BlockOperation { [weak self, scope, limit] in
             let index = try? vault.status()
-            let result = Result { try vault.search(query, names: names, limit: limit) }
+            let result = Result { try vault.search(query, scope: scope, limit: limit) }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == id else { return }
                 self.pending = nil
@@ -106,7 +106,7 @@ final class FileSearch {
             }
         }
         pending = job
-        let queue = names ? vault.searchingNames : vault.searching
+        let queue = scope == .names ? vault.searchingNames : vault.searching
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak job] in
             guard let job, !job.isCancelled else { return }
             queue.addOperation(job)

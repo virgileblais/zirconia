@@ -59,6 +59,13 @@ pub struct Entry {
     pub time: Option<i64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SearchScope {
+    All,
+    Names,
+    Contents,
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SortKey {
@@ -890,11 +897,27 @@ impl Vault {
     }
 
     pub fn search(&self, query: &str, names_only: bool, limit: usize) -> Result<Vec<Entry>> {
+        let scope = if names_only {
+            SearchScope::Names
+        } else {
+            SearchScope::All
+        };
+        self.search_in(query, scope, limit)
+    }
+
+    pub(crate) fn search_in(
+        &self,
+        query: &str,
+        scope: SearchScope,
+        limit: usize,
+    ) -> Result<Vec<Entry>> {
         let c = connect(&self.db)?;
         let limit = limit.clamp(1, 500);
         let key = query.trim().to_lowercase();
+        let names_only = scope == SearchScope::Names;
+        let contents_only = scope == SearchScope::Contents;
         if !names_only && crate::query::has_operators(query) {
-            return crate::query::search(&c, query, limit);
+            return crate::query::search(&c, query, limit, contents_only);
         }
         if !names_only {
             if let Some(tag) = key.strip_prefix("tag:").or_else(|| key.strip_prefix('#')) {
@@ -913,6 +936,9 @@ impl Vault {
             }
         }
         if key.is_empty() {
+            if contents_only {
+                return Ok(Vec::new());
+            }
             let mut q = c.prepare("SELECT path FROM files ORDER BY changed DESC LIMIT ?")?;
             return Ok(q
                 .query_map([limit], |r| {
@@ -948,21 +974,25 @@ impl Vault {
         }
         let mut out = Vec::new();
         let mut seen = HashSet::new();
-        // Preserve punctuation in file searches (dotted names, #, C++, etc).
-        let mut q = c.prepare(
-            "SELECT path FROM files WHERE instr(folded,?1)>0
-            ORDER BY stem=?1 DESC, instr(stem,?1)=1 DESC, length(path),path LIMIT ?2",
-        )?;
-        for path in q.query_map(
-            params![key, if names_only { limit } else { limit.min(20) }],
-            |r| r.get::<_, String>(0),
-        )? {
-            let path = path?;
-            seen.insert(path.clone());
-            out.push(Entry {
-                path,
-                ..Default::default()
-            });
+        // Quick Open has already ranked paths in a separate request. Keep
+        // those paths from using up the document search's result budget.
+        if !contents_only {
+            // Preserve punctuation in file searches (dotted names, #, C++, etc).
+            let mut q = c.prepare(
+                "SELECT path FROM files WHERE instr(folded,?1)>0
+                ORDER BY stem=?1 DESC, instr(stem,?1)=1 DESC, length(path),path LIMIT ?2",
+            )?;
+            for path in q.query_map(
+                params![key, if names_only { limit } else { limit.min(20) }],
+                |r| r.get::<_, String>(0),
+            )? {
+                let path = path?;
+                seen.insert(path.clone());
+                out.push(Entry {
+                    path,
+                    ..Default::default()
+                });
+            }
         }
         let terms = key
             .split(|c: char| !c.is_alphanumeric())
@@ -979,6 +1009,9 @@ impl Vault {
                 pattern = format!("path : ({pattern})");
                 "''"
             } else {
+                if contents_only {
+                    pattern = format!("body : ({pattern})");
+                }
                 crate::query::preview(&c, terms.into_iter())?
             };
             // Sorting by FTS rank alone scores every match, even when the UI
@@ -1096,6 +1129,43 @@ impl Vault {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn quick_open_searches_body_text_independently_of_paths() -> Result<()> {
+        let t = tempdir()?;
+        let dir = t.path().join("Notes");
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("Green glass.md"), "red prism")?;
+        fs::write(dir.join("🌿.md"), "Red light")?;
+        fs::write(
+            dir.join("Other.md"),
+            "---\ntags: [optics]\n---\nGreen glass 🌿",
+        )?;
+        let vault = Vault::new(&dir, &t.path().join("cache"))?;
+        vault.scan()?;
+        let contents = |query| vault.search_in(query, SearchScope::Contents, 20);
+        assert!(contents("")?.is_empty());
+        assert!(contents("glass prism")?.is_empty());
+        for query in [
+            "glass",
+            "\"green glass\"",
+            "green AND glass",
+            "green NOT prism",
+            "glass OR blue",
+            "\"🌿\"",
+            "#optics",
+            "property:tags",
+        ] {
+            let hits = contents(query)?;
+            assert_eq!(hits.len(), 1, "{query}: {hits:?}");
+            assert_eq!(hits[0].path, "Other.md", "{query}");
+        }
+        assert_eq!(vault.search("glass", false, 20)?.len(), 2);
+        assert_eq!(vault.search("\"green glass\"", false, 20)?.len(), 2);
+        assert_eq!(vault.search("glass", true, 20)?[0].path, "Green glass.md");
+        Ok(())
+    }
+
     #[test]
     fn link_suggestions_prioritize_exact_stems_and_fall_back_to_substrings() -> Result<()> {
         let t = tempdir()?;

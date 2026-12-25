@@ -113,7 +113,7 @@ Raw shows an accepted result as `12*8=96<!--calc-->`. Remove just the comment in
 | `property:status` | Notes with a top-level YAML status key |
 | `property:status=In progress` | Notes with that exact value |
 
-The date format is `MM-DD-YYYY`. Both boundaries exclude the named day. The index reads the first 4 MiB of eligible text files. Search results appear during indexing, up to 150 at a time. Use **File → Refresh Index** if a provider delays file change notifications.
+The date format is `MM-DD-YYYY`. Both boundaries exclude the named day. The index reads the first 4 MiB of eligible text files. Search results appear during indexing. The sidebar shows up to 150 matches. Quick Open looks up to 150 filenames and 150 document matches independently. Use **File → Refresh Index** if a provider delays file change notifications.
 
 ## Find and replace
 

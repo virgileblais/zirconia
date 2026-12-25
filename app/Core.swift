@@ -106,6 +106,11 @@ struct Sheet: Decodable {
     }
 }
 
+enum SearchScope: String {
+    case all = "search"
+    case names, contents
+}
+
 struct Entry: Decodable {
     var path: String
     var directory = false
@@ -252,8 +257,8 @@ final class Vault: @unchecked Sendable {
         let needsScan: Bool = try core("refresh", "", encodeJSON(paths), vault: handle)
         if needsScan { try scan() }
     }
-    func search(_ query: String, names: Bool = false, limit: Int = 100) throws -> [Entry] {
-        try core(names ? "names" : "search", query, String(limit), vault: handle)
+    func search(_ query: String, scope: SearchScope = .all, limit: Int = 100) throws -> [Entry] {
+        try core(scope.rawValue, query, String(limit), vault: handle)
     }
     func candidates(_ options: [String: Any]) throws -> FileCandidates {
         try core("candidates", "", encodeJSON(options), vault: handle)
