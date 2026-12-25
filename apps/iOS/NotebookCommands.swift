@@ -150,10 +150,10 @@ final class CommandView: UIView {
     func set(_ next: [Item]) {
         let changed = items.map(\.title) != next.map(\.title)
         items = next
-        if changed { register() }
+        if changed || owner !== window?.rootViewController { register() }
     }
     override func willMove(toWindow next: UIWindow?) {
-        if let window { Self.windows.removeObject(forKey: window) }
+        if let window, Self.windows.object(forKey: window) === self { Self.windows.removeObject(forKey: window) }
         uninstall()
         super.willMove(toWindow: next)
     }
