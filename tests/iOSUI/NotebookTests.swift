@@ -238,4 +238,19 @@ final class NotebookTests: XCTestCase {
         button("history.back").tap()
         waitForText("A glass prism")
     }
+
+    func testEmbedSize() {
+        let picture = app.descendants(matching: .any)["picture"].firstMatch
+        XCTAssertTrue(picture.waitForExistence(timeout: 12))
+        picture.press(forDuration: 1.1)
+        button("embed.settings").tap()
+        let width = app.textFields["embed.width"]
+        XCTAssertTrue(width.waitForExistence(timeout: 5))
+        width.tap()
+        width.typeText("220")
+        button("embed.save").tap()
+        XCTAssertTrue(width.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(picture.waitForExistence(timeout: 8))
+        XCTAssertEqual(picture.frame.width, 220, accuracy: 2)
+    }
 }

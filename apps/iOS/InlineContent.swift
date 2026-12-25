@@ -126,6 +126,7 @@ private struct InlineCard: View {
     let tab: NoteTab
     let space: Workspace
     let size: CGFloat
+    @State private var resizing = false
     var body: some View {
         Group {
             switch block.kind {
@@ -150,6 +151,10 @@ private struct InlineCard: View {
                 InlineTable(text: text).onTapGesture { edit() }
             default:
                 EmbeddedFile(tab: tab, space: space, block: block)
+                    .allowsHitTesting(!resizing)
+                    .overlay {
+                        if resizing { EmbedResize(tab: tab, space: space, block: block, editing: $resizing) }
+                    }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -158,6 +163,11 @@ private struct InlineCard: View {
             Button("Edit Markdown", systemImage: "pencil") { edit() }
             if block.kind == "embed" {
                 Button("Open", systemImage: "arrow.up.right.square") { space.follow(block.target) }
+                Button("Resize", systemImage: "arrow.up.left.and.arrow.down.right") { resizing = true }
+                Button("Embed Settings", systemImage: "slider.horizontal.3") {
+                    space.editingBlock = block
+                    space.panel = .embed
+                }.accessibilityIdentifier("embed.settings")
             }
         }
     }

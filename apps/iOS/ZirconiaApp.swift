@@ -96,6 +96,10 @@ struct WindowView: View {
                         if let b = space.active?.buffer { InkPicker(space: space, buffer: b, highlight: highlight) }
                     case .font:
                         if let b = space.active?.buffer { FontList(space: space, buffer: b) }
+                    case .embed:
+                        if let b = space.active?.buffer, let block = space.editingBlock {
+                            EmbedEditor(space: space, buffer: b, block: block)
+                        }
                     case .diagram:
                         if let b = space.active?.buffer, let block = space.editingBlock {
                             DiagramEditor(space: space, buffer: b, block: block)

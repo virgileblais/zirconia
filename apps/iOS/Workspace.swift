@@ -9,7 +9,7 @@ enum Panel: Identifiable {
     case tabs, search, settings, info, font
     case color(Bool)
     case link(Bool)
-    case callout, diagram, customize, replaceFolder, move, icon, trash
+    case callout, diagram, embed, customize, replaceFolder, move, icon, trash
     var id: String { String(describing: self) }
     var isLarge: Bool {
         switch self {
