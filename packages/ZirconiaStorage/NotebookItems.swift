@@ -110,17 +110,18 @@ package struct NotebookItems {
     /// that cannot move this item to Recently Deleted.
     package func trash(_ target: FileTarget, allow: (FileTarget) -> Bool = { _ in true }) throws {
         guard vault.relative(target.url) != nil else { throw StorageIssue.missing }
-        var error: NSError?
-        var result: Result<Void, Error>?
-        NSFileCoordinator().coordinate(writingItemAt: target.url, options: .forDeleting, error: &error) { item in
-            result = Result {
-                guard item.standardizedFileURL.path == target.url.path, target.isCurrent, allow(target)
-                else { throw StorageIssue.conflict }
-                try FileManager.default.trashItem(at: item, resultingItemURL: nil)
+        // FileProvider coordinates its own move on a worker thread.
+        // Holding an outer delete claim while waiting for it deadlocks.
+        guard target.isCurrent, allow(target) else { throw StorageIssue.conflict }
+        do {
+            try FileManager.default.trashItem(at: target.url, resultingItemURL: nil)
+        } catch let error as CocoaError {
+            switch error.code {
+            case .userCancelled, .fileWriteNoPermission, .fileReadNoPermission, .fileNoSuchFile, .fileReadNoSuchFile:
+                throw error
+            default:
+                try recoverable(target, allow: allow)
             }
         }
-        if let error { throw error }
-        guard let result else { throw StorageIssue.missing }
-        try result.get()
     }
 }

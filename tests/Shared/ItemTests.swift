@@ -38,4 +38,35 @@ struct ItemTests {
             #expect(try Data(contentsOf: vault.url(second.path)) == Data("New file".utf8))
         }.value
     }
+
+    @Test func unsupportedTrashKeepsRestorableCopies() async throws {
+        try await Task.detached {
+            let files = FileManager.default
+            let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let notes = root.appendingPathComponent("Notes")
+            try files.createDirectory(at: notes, withIntermediateDirectories: true)
+            defer { try? files.removeItem(at: root) }
+            let vault = try Vault(root: notes, cache: root, scope: FileScope(notes))
+            let items = NotebookItems(vault)
+            let directory = Entry(path: "Folder", directory: true)
+            _ = try items.create(directory, contents: nil)
+            let note = try items.newNote(in: "Folder")
+            let target = try #require(FileTarget(note, in: vault))
+            try items.recoverable(target)
+            let trash = try items.recentlyRemoved()
+            #expect(trash.count == 1)
+            let item = try #require(trash.first)
+            #expect(item.original == note.path)
+            #expect(try vault.entries(in: "").map(\.name) == ["Folder"])
+            #expect(try items.restore(item) == note.path)
+            #expect(try items.recentlyRemoved().isEmpty)
+            #expect(try Data(contentsOf: vault.url(note.path)) == Data("# ".utf8))
+            let folder = try #require(FileTarget(directory, in: vault))
+            try items.recoverable(folder)
+            let old = try #require(items.recentlyRemoved().first)
+            _ = try items.create(directory, contents: nil)
+            #expect(throws: (any Error).self) { try items.restore(old) }
+            #expect(try items.recentlyRemoved().count == 1)
+        }.value
+    }
 }
