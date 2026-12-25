@@ -132,6 +132,9 @@ enum Panel: Identifiable {
         } else {
             tabs.append(tab)
         }
+        // Prepare the visible Markdown first. A concurrent cold scan can
+        // otherwise make opening a note wait on parser setup at utility QoS.
+        if UIApplication.shared.applicationState != .background { book.startMonitoring() }
         activate(tab)
         if location.newNote { await createNote() }
     }

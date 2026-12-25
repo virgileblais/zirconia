@@ -119,7 +119,6 @@ private final class WeakRef<T: AnyObject> {
         let book = Notebook(scope: scope, vault: vault, local: local)
         open = open.filter { $0.value.value != nil }
         open[key] = WeakRef(book)
-        book.resume()
         return book
     }
 
@@ -185,7 +184,7 @@ private final class WeakRef<T: AnyObject> {
         notifications.append(
             center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) {
                 [weak self] _ in
-                MainActor.assumeIsolated { self?.resume() }
+                MainActor.assumeIsolated { self?.startMonitoring() }
             })
     }
     deinit {
@@ -223,7 +222,7 @@ private final class WeakRef<T: AnyObject> {
         vault?.cancel()
     }
 
-    private func resume() {
+    func startMonitoring() {
         guard observer == nil else { return }
         let presenter = FolderPresenter(scope.url) { [weak self] url in
             Task { @MainActor in
