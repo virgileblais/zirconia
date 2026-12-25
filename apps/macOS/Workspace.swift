@@ -495,11 +495,8 @@ final class Workspace: NSObject, NSWindowDelegate {
     }
 
     private func findFirst(_ term: String) {
-        let match = editor.source.ns.range(of: term, options: [.caseInsensitive, .diacriticInsensitive])
-        if match.location != NSNotFound {
-            editor.focus(match)
-            editor.text.showFindIndicator(for: editor.text.selectedRange())
-        }
+        guard let target = editor.selectSearchMatch(term) else { return }
+        target.showFindIndicator(for: target.selectedRange())
     }
     private func updateHistoryButtons() {
         view.back.isEnabled = history.canNavigate(back: true)

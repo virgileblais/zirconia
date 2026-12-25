@@ -375,7 +375,9 @@ extension Workspace {
 
     func quickOpen() {
         guard let vault else { return }
-        quick.show(in: window, vault: vault, prompt: "Find a file…") { [weak self] name in self?.open(name) }
+        quick.show(in: window, vault: vault, prompt: "Search files and contents…") { [weak self] name, match in
+            self?.open(name, search: match)
+        }
     }
     func insertLink(embed: Bool = false) {
         guard file != nil, editor.markdown, let vault else { return }
@@ -386,7 +388,7 @@ extension Workspace {
             in: window, vault: vault,
             prompt: embed ? "Choose a file or enter a URL…" : "Choose a file, URL or note#heading…",
             allowTarget: true
-        ) { [weak self] target in
+        ) { [weak self] target, _ in
             guard let self, self.current == original else { return }
             let media = MediaTarget(target)
             let (name, external) = vault.destination(target, from: original)

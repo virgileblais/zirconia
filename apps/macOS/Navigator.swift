@@ -231,12 +231,12 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         sort.run = { [weak self] in
             if let self { self.sortMenu().show(below: self.sort) }
         }
-        search.placeholderString = "Search folder"
+        search.placeholderString = "Search"
         search.delegate = self
         search.controlSize = .large
         search.sendsSearchStringImmediately = true
         search.sendsWholeSearchString = false
-        search.setAccessibilityLabel("Search folder")
+        search.setAccessibilityLabel("Search")
         search.toolTip = "Search with AND, OR, NOT, “exact phrases”, #tags, before:MM-DD-YYYY or after:MM-DD-YYYY"
         let column = NSTableColumn(identifier: .init("file"))
         column.resizingMask = .autoresizingMask
@@ -844,7 +844,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private func updateSearch(_ text: String) {
         let query = text.trimmed
         if !query.isEmpty, let vault {
-            results.request.search(query, vault: vault, names: false)
+            results.request.search(query, vault: vault)
         } else {
             results.request.discard()
         }

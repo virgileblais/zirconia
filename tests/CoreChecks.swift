@@ -122,28 +122,28 @@ import ZirconiaStorage
         }
         var accepted = [String]()
         search.onReturn = { [weak search] in accepted.append(search?.matches.first?.path ?? "") }
-        search.search("waves", vault: vault, names: false)
+        search.search("waves", vault: vault)
         try waitForResults()
         precondition(search.matches.map(\.path) == ["Test.md"])
-        search.search("no_such_match", vault: vault, names: false)
+        search.search("no_such_match", vault: vault)
         precondition(search.matches.isEmpty)
         try waitForResults()
         precondition(search.matches.isEmpty && search.message == "No matches")
-        search.search("after:99-99-0000", vault: vault, names: false)
+        search.search("after:99-99-0000", vault: vault)
         try waitForResults()
         precondition(search.matches.isEmpty && !search.message.isEmpty && search.message != "No matches")
-        search.search("waves", vault: vault, names: false)
+        search.search("waves", vault: vault)
         search.accept()
-        search.search("testencoding3", vault: vault, names: false)
+        search.search("testencoding3", vault: vault)
         search.accept()
         for _ in 0..<50 { search.refresh() }
         try waitForResults()
         precondition(accepted == ["50% [A|B] #2 💎.md"] && search.message.isEmpty)
         search.discard()
         precondition(search.matches.isEmpty && search.query == nil)
-        search.search("waves", vault: vault, names: false)
+        search.search("waves", vault: vault)
         search.discard()
-        search.search("Test", vault: vault, names: true)
+        search.search("Test", vault: vault, scope: .names)
         try waitForResults()
         precondition(search.matches.map(\.path) == ["Test.md"] && accepted.count == 1)
     }
@@ -175,7 +175,7 @@ import ZirconiaStorage
         vault.searching.addOperation { release.wait() }
         defer { release.signal() }
         let search = FileSearch()
-        search.search("la", vault: vault, names: false)
+        search.search("la", vault: vault)
         precondition(search.message == "Searching…")
         try wait("the initial query") { !search.isPending }
         precondition(search.matches.isEmpty && search.message == "Indexing…")
@@ -416,7 +416,7 @@ import ZirconiaStorage
             throw AppError("Case-only move left the old name on disk")
         }
         try v.refresh(["naming test.md", "Naming Test.md"])
-        let foundNames = try v.search("naming", names: true).map(\.path)
+        let foundNames = try v.search("naming", scope: .names).map(\.path)
         guard foundNames == ["Naming Test.md"] else { throw AppError("Quick Open after changing case: \(foundNames)") }
         let confirm = Entry(path: "Naming Test.md")
         let target = FileTarget(confirm, in: v)
