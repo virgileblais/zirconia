@@ -6,7 +6,9 @@
 
 Press **⌘N** and type a title into the first heading. A title of **Foo Bar** names the note **foo-bar.md**. In Live view, move the cursor into a line to see its Markdown. **⌘⇧E** switches the whole note between Live and Raw. Click a checked box to toggle it, or press Return to continue a list.
 
-Select text and try the highlighter. You can write ==blue:blue== or ==green:green== highlights, *italics*, **bold**, ~~strikeout~~, H~2~O and x^2^. Right-click the highlighter to change a color. Use Raw to edit front matter.
+Select text and try the highlighter. You can write ==blue:blue== or ==green:green== highlights, *italics*, **bold**, ~~strikeout~~, H~2~O and x^2^. Right-click the highlighter to change a color.
+
+Open [[The color of light]] in Live view to see its front matter in the **Properties** panel on the right. Switch to Raw to edit it.
 
 Choose **View → Customize Toolbar…** and drag a button, divider or spacer onto the formatting bar. Use Font or Text Color on a selection. The Mermaid button inserts a diagram in the note. Click a diagram to edit its source, then move the caret outside it to render it again.
 

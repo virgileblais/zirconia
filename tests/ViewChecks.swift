@@ -6,10 +6,11 @@ import simd
 @MainActor @main struct ViewChecks {
     static func main() throws {
         checkFocus()
+        try testFrontmatter()
         if CommandLine.arguments.contains("--sidebar-only") {
             try testSearch(sidebarOnly: true)
             checkFocus()
-            print("Sidebar checks passed without a window")
+            print("Sidebar, Quick Open and front matter checks passed without a window")
             return
         }
         try testToolbar()
@@ -31,6 +32,88 @@ import simd
     private static func checkFocus() {
         precondition(!(NSApp?.isRunning ?? false))
         precondition(NSApp?.windows.allSatisfy { !$0.isVisible && !$0.isKeyWindow } ?? true)
+    }
+
+    private static func testFrontmatter() throws {
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 970, height: 540))
+        let source = """
+            ---
+            title: 'Zirconia''s 🌞'
+            tags: ["one, two", light]
+            authors: ['D''Arcy, Jamie', "S. \\"Sam\\" Lee"]
+            related: [[Other note]]
+            owner:
+              name: François
+              info:
+                home: Paris
+            aliases:
+              - Alpha
+              - "β, γ"
+            empty:
+            description: |
+              A line
+              and another
+            ---
+            # Title
+
+            Note body.
+            """
+        for note in [source, source.replacingOccurrences(of: "\n", with: "\r\n")] {
+            editor.load(note, path: "Example.md", live: true)
+            editor.layoutSubtreeIfNeeded()
+            guard let panel = editor.frontmatter else { throw AppError("Missing properties in Live") }
+            precondition(!panel.isHidden && panel.glass.style == .regular && panel.glass.frame == panel.bounds)
+            precondition(!panel.values.isEditable && panel.values.isSelectable)
+            precondition(editor.text.string.hasPrefix("Title") && !editor.text.string.contains("---"))
+            precondition(panel.values.string.contains("title\nZirconia's 🌞\ntags\n#one, two  #light"))
+            precondition(panel.values.string.contains("authors\nD'Arcy, Jamie · S. \"Sam\" Lee"))
+            precondition(panel.values.string.contains("related\n[[Other note]]"))
+            precondition(panel.values.string.contains("owner\nname: François\ninfo:\n  home: Paris"))
+            precondition(panel.values.string.contains("aliases\nAlpha · β, γ\nempty\n—"))
+            precondition(panel.values.string.hasSuffix("description\nA line\nand another"))
+            editor.setLive(false)
+            precondition(editor.frontmatter == nil && editor.scroll.frame == editor.bounds)
+            precondition(editor.text.string == note && editor.source == note)
+            editor.focus(note.ns.range(of: "title"), edit: false)
+            editor.setLive(true)
+            precondition(editor.frontmatter != nil && editor.text.string.hasPrefix("Title"))
+            precondition(editor.source == note)
+        }
+        let longValue = String(repeating: "egg🪴", count: 13)
+        let fields = (0..<60).map { "property\($0): \(longValue)" }.joined(separator: "\n")
+        let header = "---\n\(fields)\n---\n"
+        editor.load(header + "Body", path: "Long.md", live: true)
+        guard let panel = editor.frontmatter, let scroll = panel.values.enclosingScrollView else {
+            throw AppError("Missing properties viewport")
+        }
+        editor.fullWidth = true
+        var heights = [CGFloat]()
+        for width: CGFloat in [470, 760, 1220] {
+            editor.setFrameSize(NSSize(width: width, height: 540))
+            editor.layoutSubtreeIfNeeded()
+            precondition(!panel.isHidden && editor.bounds.contains(panel.frame))
+            precondition(editor.scroll.frame.maxX < panel.frame.minX && editor.scroll.frame.width >= 240)
+            precondition(scroll !== editor.scroll && scroll.documentVisibleRect.height < panel.values.frame.height)
+            heights.append(panel.values.frame.height)
+        }
+        precondition(heights[0] > heights[2], "Long values should wrap as the panel narrows")
+        panel.values.scrollToEndOfDocument(nil)
+        let top = scroll.documentVisibleRect.minY
+        precondition(top > 0 && editor.scroll.documentVisibleRect.minY == 0)
+        editor.replace(editor.source.ns.range(of: "Body"), with: "Updated body", reveal: false)
+        editor.layoutSubtreeIfNeeded()
+        precondition(editor.frontmatter === panel && scroll.documentVisibleRect.minY == top)
+        editor.replace(editor.source.ns.range(of: "property0"), with: "status", reveal: false)
+        precondition(editor.frontmatter?.values.string.hasPrefix("status\n") == true)
+        editor.replace(editor.model.blocks[0].range, with: "", reveal: false)
+        editor.layoutSubtreeIfNeeded()
+        precondition(editor.frontmatter == nil && editor.source == "Updated body")
+        precondition(editor.scroll.frame == editor.bounds)
+        editor.load("---\nstatus: Draft\n---\n", path: "Only.md", live: true)
+        precondition(editor.frontmatter?.values.string == "status\nDraft" && editor.text.string.isEmpty)
+        editor.load(source, path: "Example.txt", live: true)
+        precondition(editor.frontmatter == nil && editor.scroll.frame == editor.bounds)
+        checkFocus()
     }
 
     private static func testToolbar() throws {

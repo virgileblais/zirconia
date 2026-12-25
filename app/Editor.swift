@@ -183,8 +183,12 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
     private var requestedLive = true
     private var hasCalculations = false
+    private(set) var frontmatter: FrontmatterPanel?
     private(set) var model = Markdown() {
-        didSet { hasCalculations = model.spans.contains { $0.kind == "mathResult" } }
+        didSet {
+            hasCalculations = model.spans.contains { $0.kind == "mathResult" }
+            updateFrontmatter()
+        }
     }
     private(set) var projection = Projection(source: "", model: Markdown(), live: false, active: nil, folded: [])
     private(set) var folds = Set<Int>()
@@ -301,6 +305,10 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         activeBlocks.removeAll()
         embeds.removeAll()
         lastBlockSource.removeAll()
+        if self.path != path {
+            frontmatter?.removeFromSuperview()
+            frontmatter = nil
+        }
         self.path = path
         markdown = FileKind(path) == .markdown
         source = content
@@ -349,7 +357,30 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         suggestions.position()
     }
 
+    private func updateFrontmatter() {
+        guard live, !model.fields.isEmpty, let block = model.blocks.first, block.kind == "meta", block.start == 0
+        else {
+            if let frontmatter {
+                frontmatter.removeFromSuperview()
+                self.frontmatter = nil
+                needsLayout = true
+            }
+            return
+        }
+        let header = source.slice(block.range)
+        // Body edits reparse the note. Keep the card's scroll and text selection
+        // intact when the front matter itself has not changed.
+        guard frontmatter?.header != header else { return }
+        frontmatter?.removeFromSuperview()
+        let card = FrontmatterPanel(header: header, fields: model.fields)
+        frontmatter = card
+        addSubview(card)
+        needsLayout = true
+    }
+
     @discardableResult private func setInsets() -> Bool {
+        let width = frontmatter?.position(in: bounds.size) ?? bounds.width
+        scroll.place(0, 0, width, bounds.height)
         let w = max(100, scroll.contentSize.width)
         let horizontal = fullWidth ? 22 : max(w < 560 ? 22 : 42, (w - (live ? 760 : 980)) / 2)
         let next = max(60, w - 2 * horizontal)
@@ -372,7 +403,11 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         syncModel()
         requestedLive = value
         live = value
-        editingLine = live && selection.length > 0 ? source.ns.lineRange(for: selection) : nil
+        updateFrontmatter()
+        // A Raw selection inside the header must not reveal a second copy
+        // of the YAML alongside the Properties panel when returning to Live.
+        let selectedBody = selection.length > 0 && selection.location >= (frontmatter?.header.units ?? 0)
+        editingLine = live && selectedBody ? source.ns.lineRange(for: selection) : nil
         folds.removeAll()
         setInsets()
         redraw(selection: selection)

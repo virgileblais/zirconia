@@ -34,6 +34,8 @@ When two tabs show the same note, changes automatically appear in a clean tab. I
 
 **Live** shows formatted Markdown and reveals the source on the active line. **Raw** shows all the source, including YAML front matter. SVG, text OBJ, text STL and RTF files use the same switch between the rendered view and source. Binary files stay in Live. MDX components remain text. Documents above 1 MiB use Raw with visible-range coloring.
 
+When a note has YAML front matter, **Live** displays its fields in a Liquid Glass **Properties** panel on the right. Select a value to copy it or scroll through a long list without moving the note. Switch to **Raw** with **⌘⇧E** to edit the YAML. Viewing the panel leaves the original formatting and comments intact.
+
 The **Text** menu switches between a paragraph and six heading levels. Block Quote has its own button. The list menu offers bullet, numbered and checkbox lists. The toolbar also includes Font, Text Color, superscript, subscript and Mermaid. In Live, click a checkbox to toggle its Markdown marker.
 
 Open **View → Customize Toolbar…** or **… → Customize Toolbar…** in a Markdown or MDX note. Drag a labeled button from the panel onto the formatting bar. The insertion line shows where it will go. Add **Divider** for a vertical line or **Spacer** for a gap. You can use either more than once. **Horizontal Rule** inserts `---` in the note.

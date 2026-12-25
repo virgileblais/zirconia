@@ -285,7 +285,7 @@ final class EditorSuggestions {
         let origin = text.textContainerOrigin
         let caret = NSRect(x: origin.x + rect.maxX, y: origin.y + rect.minY, width: 1, height: rect.height)
         let local = editor.convert(caret, from: text)
-        return editor.bounds.intersects(local) ? local : nil
+        return editor.scroll.frame.intersects(local) ? local : nil
     }
 
     func position() {
@@ -295,24 +295,25 @@ final class EditorSuggestions {
             hint?.isHidden = true
             return
         }
+        let viewport = editor.scroll.frame
         if let hint {
-            let width = min(editor.bounds.width - 16, ceil(hint.intrinsicContentSize.width) + 5)
+            let width = min(viewport.width - 16, ceil(hint.intrinsicContentSize.width) + 5)
             let height = ceil(hint.intrinsicContentSize.height)
-            let fits = caret.maxX + width + 10 < editor.bounds.width
-            let x = fits ? caret.maxX + 3 : editor.bounds.width - width - 8
+            let fits = caret.maxX + width + 10 < viewport.width
+            let x = fits ? caret.maxX + 3 : viewport.width - width - 8
             let y = fits ? caret.midY - height / 2 : caret.maxY + 1
             hint.isHidden = false
             hint.place(x, y, width, height)
         }
         guard let list else { return }
-        let width = min(358, editor.bounds.width - 16)
+        let width = min(358, viewport.width - 16)
         let below = editor.bounds.height - caret.maxY
         let above = caret.minY
         let visible = min(choices.count, max(1, Int((max(below, above) - 21) / 44)))
         let height = CGFloat(visible) * 44 + 10
         let y = below >= height + 7 || below >= above ? caret.maxY + 5 : caret.minY - height - 5
         list.isHidden = width < 100 || height + 5 > max(above, below)
-        list.place(min(max(8, caret.maxX - 12), editor.bounds.width - width - 8), y, width, height)
+        list.place(min(max(8, caret.maxX - 12), viewport.width - width - 8), y, width, height)
         let first = max(0, index + 1 - visible)
         for (i, row) in choices.enumerated() {
             row.isHidden = i < first || i >= first + visible
