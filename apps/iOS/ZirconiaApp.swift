@@ -22,8 +22,6 @@ extension View {
 struct WindowView: View {
     let origin: Location?
     @Environment(\.scenePhase) private var phase
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.supportsMultipleWindows) private var multipleWindows
     @State private var space = Workspace()
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("pointSize") private var pointSize = 17.0
@@ -40,7 +38,7 @@ struct WindowView: View {
         }
     }
 
-    var body: some View {
+    private var navigation: some View {
         Group {
             if size == .compact {
                 NavigationStack {
@@ -68,79 +66,79 @@ struct WindowView: View {
         .onChange(of: size, initial: true) { _, value in space.narrow = value == .compact }
         .tint(.accentColor)
         .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
-        .task { await space.start(origin) }
-        .onChange(of: space.booting ? nil : space.homeAction, initial: true) {
-            space.performHomeAction()
-        }
-        .onOpenURL { space.openURL($0) }
-        .modifier(ItemDialogs(space: space, files: space.files))
-        .onChange(of: phase) { _, phase in if phase != .active { space.flush() } }
-        .fileImporter(
-            isPresented: $space.importing, allowedContentTypes: space.importTypes,
-            allowsMultipleSelection: space.pickingAttachments
-        ) { outcome in
-            do {
-                let list = try outcome.get()
-                if space.pickingAttachments {
-                    space.active?.attach(list.map(IncomingAttachment.file))
-                } else if let url = list.first {
-                    space.openURL(url)
-                }
-            } catch {
-                space.error = error.localizedDescription
+    }
+
+    private var notebook: some View {
+        navigation
+            .task { await space.start(origin) }
+            .onChange(of: space.booting ? nil : space.homeAction, initial: true) {
+                space.performHomeAction()
             }
-        }
-        .sheet(
-            item: $space.panel,
-            onDismiss: {
-                space.editingBlock = nil
-                // A sheet's text field can still own focus when the commands
-                // are registered. Restore the reader after dismissal finishes.
-                space.commands?.focusReader()
-            }
-        ) { panel in
-            NavigationStack {
-                Group {
-                    switch panel {
-                    case .trash:
-                        if let book = space.book, let vault = book.vault { TrashList(book: book, vault: vault) }
-                    case .move:
-                        if let group = space.files.move { DestinationList(space: space, bundle: group) }
-                    case .icon:
-                        if let book = space.book, let item = space.files.icon {
-                            IconPicker(space: space, book: book, item: item)
-                        }
-                    case .replaceFolder:
-                        if let book = space.book, let vault = book.vault {
-                            FolderReplace(space: space, book: book, vault: vault)
-                        }
-                    case .customize: CustomizeBar()
-                    case .link(let embed):
-                        if let tab = space.active { LinkPicker(space: space, tab: tab, embed: embed) }
-                    case .color(let highlight):
-                        if let b = space.active?.buffer { InkPicker(space: space, buffer: b, highlight: highlight) }
-                    case .font:
-                        if let b = space.active?.buffer { FontList(space: space, buffer: b) }
-                    case .table(let grid): TableEditor(space: space, grid: grid)
-                    case .embed:
-                        if let b = space.active?.buffer, let block = space.editingBlock {
-                            EmbedEditor(space: space, buffer: b, block: block)
-                        }
-                    case .diagram:
-                        if let b = space.active?.buffer, let block = space.editingBlock {
-                            DiagramEditor(space: space, buffer: b, block: block)
-                        }
-                    case .callout:
-                        if let b = space.active?.buffer {
-                            CalloutPicker(space: space, buffer: b, block: space.editingBlock)
-                        }
-                    case .tabs: TabList(space: space)
-                    case .settings: Preferences()
-                    case .search: QuickOpen(space: space)
-                    case .info:
-                        if let tab = space.active { FileInfo(space: space, tab: tab) }
+            .onOpenURL { space.openURL($0) }
+            .modifier(ItemDialogs(space: space, files: space.files))
+            .onChange(of: phase) { _, phase in if phase != .active { space.flush() } }
+            .fileImporter(
+                isPresented: $space.importing, allowedContentTypes: space.importTypes,
+                allowsMultipleSelection: space.pickingAttachments
+            ) { outcome in
+                do {
+                    let list = try outcome.get()
+                    if space.pickingAttachments {
+                        space.active?.attach(list.map(IncomingAttachment.file))
+                    } else if let url = list.first {
+                        space.openURL(url)
                     }
+                } catch {
+                    space.error = error.localizedDescription
                 }
+            }
+    }
+
+    @ViewBuilder private func content(for panel: Panel) -> some View {
+        switch panel {
+        case .trash:
+            if let book = space.book, let vault = book.vault { TrashList(book: book, vault: vault) }
+        case .move:
+            if let group = space.files.move { DestinationList(space: space, bundle: group) }
+        case .icon:
+            if let book = space.book, let item = space.files.icon {
+                IconPicker(space: space, book: book, item: item)
+            }
+        case .replaceFolder:
+            if let book = space.book, let vault = book.vault {
+                FolderReplace(space: space, book: book, vault: vault)
+            }
+        case .customize: CustomizeBar()
+        case .link(let embed):
+            if let tab = space.active { LinkPicker(space: space, tab: tab, embed: embed) }
+        case .color(let highlight):
+            if let b = space.active?.buffer { InkPicker(space: space, buffer: b, highlight: highlight) }
+        case .font:
+            if let b = space.active?.buffer { FontList(space: space, buffer: b) }
+        case .table(let grid): TableEditor(space: space, grid: grid)
+        case .embed:
+            if let b = space.active?.buffer, let block = space.editingBlock {
+                EmbedEditor(space: space, buffer: b, block: block)
+            }
+        case .diagram:
+            if let b = space.active?.buffer, let block = space.editingBlock {
+                DiagramEditor(space: space, buffer: b, block: block)
+            }
+        case .callout:
+            if let b = space.active?.buffer {
+                CalloutPicker(space: space, buffer: b, block: space.editingBlock)
+            }
+        case .tabs: TabList(space: space)
+        case .settings: Preferences()
+        case .search: QuickOpen(space: space)
+        case .info:
+            if let tab = space.active { FileInfo(space: space, tab: tab) }
+        }
+    }
+
+    private func sheet(for panel: Panel) -> some View {
+        NavigationStack {
+            content(for: panel)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     if !panel.handlesDismissal {
@@ -149,26 +147,40 @@ struct WindowView: View {
                         }
                     }
                 }
+        }
+        .presentationDetents(panel.isLarge ? [.large] : [.medium, .large])
+        .presentationDragIndicator(.visible)
+        .panelSize(panel)
+    }
+
+    private func dismissPanel() {
+        space.editingBlock = nil
+        // A sheet's text field can still own focus when the commands
+        // are registered. Restore the reader after dismissal finishes.
+        space.commands?.focusReader()
+    }
+
+    private var showingError: Binding<Bool> {
+        Binding(
+            get: { space.error != nil || space.active?.error != nil },
+            set: { visible in
+                if !visible {
+                    space.error = nil
+                    space.active?.error = nil
+                }
+            })
+    }
+
+    var body: some View {
+        notebook
+            .sheet(item: $space.panel, onDismiss: dismissPanel) { panel in
+                sheet(for: panel)
             }
-            .presentationDetents(panel.isLarge ? [.large] : [.medium, .large])
-            .presentationDragIndicator(.visible)
-            .panelSize(panel)
-        }
-        .alert(
-            "Zirconia",
-            isPresented: Binding(
-                get: { space.error != nil || space.active?.error != nil },
-                set: {
-                    if !$0 {
-                        space.error = nil
-                        space.active?.error = nil
-                    }
-                })
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(space.error ?? space.active?.error ?? "")
-        }
+            .alert("Zirconia", isPresented: showingError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(space.error ?? space.active?.error ?? "")
+            }
     }
 }
 
@@ -200,6 +212,116 @@ struct DocumentView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiple
     @Environment(\.horizontalSizeClass) private var size
+
+    private var titleMenu: some View {
+        Menu {
+            if !tab.path.isEmpty {
+                Button("File Details", systemImage: "info.circle") { space.panel = .info }
+                if tab.book.vault != nil {
+                    ItemMenu(space: space, entry: Entry(path: tab.path), tree: false)
+                    Button("Show in Files", systemImage: "folder") {
+                        space.showFiles()
+                    }
+                    let pinned = tab.book.favorites.contains(tab.path)
+                    Button(
+                        pinned ? "Remove from Favorites" : "Add to Favorites",
+                        systemImage: pinned ? "star.slash" : "star"
+                    ) {
+                        tab.book.toggleFavorite(tab.path)
+                    }
+                }
+                if let url = tab.url { ShareLink(item: url) }
+            }
+            OpenMenu(space: space)
+        } label: {
+            HStack(spacing: 5) {
+                Text(tab.title).font(.headline).lineLimit(1).foregroundStyle(.primary)
+                Image(systemName: "chevron.down.circle.fill").font(.caption).symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.secondary)
+            }.frame(maxWidth: 340).foregroundStyle(Color(uiColor: .ink))
+        }
+        .tint(Color(uiColor: .ink)).accessibilityLabel(tab.title).accessibilityIdentifier("document.menu")
+    }
+
+    @ViewBuilder private var editorCommands: some View {
+        Menu("Find", systemImage: "magnifyingglass") {
+            Button("Find in Note", systemImage: "doc.text.magnifyingglass") {
+                tab.find.start(tab, replace: false)
+            }
+            Button("Find and Replace", systemImage: "arrow.triangle.2.circlepath") {
+                tab.find.start(tab, replace: true)
+            }.accessibilityIdentifier("find.open")
+            if tab.book.vault != nil {
+                Button("Replace in Folder", systemImage: "folder") { space.searchFolder() }
+                    .accessibilityIdentifier("batch.open")
+            }
+        }.accessibilityIdentifier("find.menu")
+        ControlGroup {
+            Button("Undo", systemImage: "arrow.uturn.backward") { space.undo() }.disabled(
+                !tab.hasUndo)
+            Button("Redo", systemImage: "arrow.uturn.forward") { space.undo(redo: true) }.disabled(
+                !tab.hasRedo)
+        }
+        if let buffer = tab.buffer, buffer.markdown {
+            Menu("Format", systemImage: "textformat") { FormatMenu(space: space, buffer: buffer) }
+            Menu("Links", systemImage: "link") {
+                Button("Follow Link", systemImage: "arrow.up.right") { space.followAtCursor() }
+                Button("Copy Link to Selection", systemImage: "link") { tab.copyLink() }
+                Button("Copy Block Link", systemImage: "link.badge.plus") { tab.copyLink(block: true) }
+            }
+            Menu("Sections", systemImage: "list.bullet.indent") {
+                Button("Toggle Section") { tab.fold() }
+                Button("Fold All") { tab.fold(true) }
+                Button("Unfold All") { tab.fold(false) }
+            }
+        } else {
+            Button("Copy Link to Selection", systemImage: "link") { tab.copyLink() }
+        }
+        if size == .regular {
+            Toggle("Full Width", systemImage: "arrow.left.and.right", isOn: $tab.wide)
+        }
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            if tab.buffer != nil && (tab.kind == .markdown || tab.path.supportsSourcePreview) {
+                Picker("View", selection: $tab.raw) {
+                    Label("Live", systemImage: "text.page").tag(false)
+                    Label("Raw", systemImage: "chevron.left.forwardslash.chevron.right").tag(true)
+                }.disabled(tab.buffer?.large == true && tab.kind.editable)
+            }
+            if !tab.isEditor {
+                if tab.hasUndo { Button("Undo", systemImage: "arrow.uturn.backward") { space.undo() } }
+                if tab.hasRedo { Button("Redo", systemImage: "arrow.uturn.forward") { space.undo(redo: true) } }
+            }
+            if tab.isEditor {
+                editorCommands
+            }
+            if !tab.path.isEmpty {
+                Button("File Details", systemImage: "info.circle") { space.panel = .info }
+                if let url = tab.url { ShareLink(item: url) }
+            }
+            Section {
+                Button("New Tab", systemImage: "plus.square.on.square") { space.newTab() }
+                if multiple {
+                    Button("New Window", systemImage: "macwindow.badge.plus") {
+                        space.presentWindow(open: openWindow)
+                    }
+                    if space.tabs.count > 1 {
+                        Button("Move Tab to New Window", systemImage: "rectangle.portrait.and.arrow.forward") {
+                            space.presentWindow(open: openWindow, move: true)
+                        }
+                    }
+                }
+                OpenMenu(space: space)
+                Button("Settings", systemImage: "gearshape") { space.panel = .settings }
+            }
+        } label: {
+            Label("More", systemImage: "ellipsis")
+        }
+        .accessibilityIdentifier("document.more")
+    }
+
     var body: some View {
         Group {
             if tab.isEditor, let buffer = tab.buffer {
@@ -224,111 +346,14 @@ struct DocumentView: View {
         .navigationTitle(tab.title)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Menu {
-                    if !tab.path.isEmpty {
-                        Button("File Details", systemImage: "info.circle") { space.panel = .info }
-                        if tab.book.vault != nil {
-                            ItemMenu(space: space, entry: Entry(path: tab.path), tree: false)
-                            Button("Show in Files", systemImage: "folder") {
-                                space.showFiles()
-                            }
-                            let pinned = tab.book.favorites.contains(tab.path)
-                            Button(
-                                pinned ? "Remove from Favorites" : "Add to Favorites",
-                                systemImage: pinned ? "star.slash" : "star"
-                            ) {
-                                tab.book.toggleFavorite(tab.path)
-                            }
-                        }
-                        if let url = tab.url { ShareLink(item: url) }
-                    }
-                    OpenMenu(space: space)
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(tab.title).font(.headline).lineLimit(1).foregroundStyle(.primary)
-                        Image(systemName: "chevron.down.circle.fill").font(.caption).symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(.secondary)
-                    }.frame(maxWidth: 340).foregroundStyle(Color(uiColor: .ink))
-                }
-                .tint(Color(uiColor: .ink)).accessibilityLabel(tab.title).accessibilityIdentifier("document.menu")
+                titleMenu
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if tab.editing {
                     Button("Done", systemImage: "checkmark") { tab.focus?(false) }
                         .accessibilityIdentifier("writing.done")
                 }
-                Menu {
-                    if tab.buffer != nil && (tab.kind == .markdown || tab.path.supportsSourcePreview) {
-                        Picker("View", selection: $tab.raw) {
-                            Label("Live", systemImage: "text.page").tag(false)
-                            Label("Raw", systemImage: "chevron.left.forwardslash.chevron.right").tag(true)
-                        }.disabled(tab.buffer?.large == true && tab.kind.editable)
-                    }
-                    if !tab.isEditor {
-                        if tab.hasUndo { Button("Undo", systemImage: "arrow.uturn.backward") { space.undo() } }
-                        if tab.hasRedo { Button("Redo", systemImage: "arrow.uturn.forward") { space.undo(redo: true) } }
-                    }
-                    if tab.isEditor {
-                        Menu("Find", systemImage: "magnifyingglass") {
-                            Button("Find in Note", systemImage: "doc.text.magnifyingglass") {
-                                tab.find.start(tab, replace: false)
-                            }
-                            Button("Find and Replace", systemImage: "arrow.triangle.2.circlepath") {
-                                tab.find.start(tab, replace: true)
-                            }.accessibilityIdentifier("find.open")
-                            if tab.book.vault != nil {
-                                Button("Replace in Folder", systemImage: "folder") { space.searchFolder() }
-                                    .accessibilityIdentifier("batch.open")
-                            }
-                        }.accessibilityIdentifier("find.menu")
-                        ControlGroup {
-                            Button("Undo", systemImage: "arrow.uturn.backward") { space.undo() }.disabled(
-                                !tab.hasUndo)
-                            Button("Redo", systemImage: "arrow.uturn.forward") { space.undo(redo: true) }.disabled(
-                                !tab.hasRedo)
-                        }
-                        if let buffer = tab.buffer, buffer.markdown {
-                            Menu("Format", systemImage: "textformat") { FormatMenu(space: space, buffer: buffer) }
-                            Menu("Links", systemImage: "link") {
-                                Button("Follow Link", systemImage: "arrow.up.right") { space.followAtCursor() }
-                                Button("Copy Link to Selection", systemImage: "link") { tab.copyLink() }
-                                Button("Copy Block Link", systemImage: "link.badge.plus") { tab.copyLink(block: true) }
-                            }
-                            Menu("Sections", systemImage: "list.bullet.indent") {
-                                Button("Toggle Section") { tab.fold() }
-                                Button("Fold All") { tab.fold(true) }
-                                Button("Unfold All") { tab.fold(false) }
-                            }
-                        } else {
-                            Button("Copy Link to Selection", systemImage: "link") { tab.copyLink() }
-                        }
-                        if size == .regular {
-                            Toggle("Full Width", systemImage: "arrow.left.and.right", isOn: $tab.wide)
-                        }
-                    }
-                    if !tab.path.isEmpty {
-                        Button("File Details", systemImage: "info.circle") { space.panel = .info }
-                        if let url = tab.url { ShareLink(item: url) }
-                    }
-                    Section {
-                        Button("New Tab", systemImage: "plus.square.on.square") { space.newTab() }
-                        if multiple {
-                            Button("New Window", systemImage: "macwindow.badge.plus") {
-                                space.presentWindow(open: openWindow)
-                            }
-                            if space.tabs.count > 1 {
-                                Button("Move Tab to New Window", systemImage: "rectangle.portrait.and.arrow.forward") {
-                                    space.presentWindow(open: openWindow, move: true)
-                                }
-                            }
-                        }
-                        OpenMenu(space: space)
-                        Button("Settings", systemImage: "gearshape") { space.panel = .settings }
-                    }
-                } label: {
-                    Label("More", systemImage: "ellipsis")
-                }
-                .accessibilityIdentifier("document.more")
+                moreMenu
             }
             if !tab.editing && !tab.find.visible {
                 ToolbarItemGroup(placement: .bottomBar) {
