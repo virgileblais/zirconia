@@ -11,56 +11,6 @@ extension NSImage {
     }()
 }
 
-extension NSColor {
-    static func hex(_ rgb: Int, alpha: CGFloat = 1) -> NSColor {
-        NSColor(
-            srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
-            blue: CGFloat(rgb & 255) / 255, alpha: alpha)
-    }
-    static func adaptive(_ light: Int, _ dark: Int) -> NSColor {
-        NSColor(name: nil) { a in .hex(a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light) }
-    }
-    // A neutral accent for interactive text and symbols on light and dark paper.
-    static let zircon = NSColor.adaptive(0x324F64, 0xEFF9FF)
-    static let page = NSColor.adaptive(0xFFFFFF, 0x191B1E)
-    static let ink = NSColor.adaptive(0x202428, 0xEBEFF2)
-    static let mutedInk = NSColor.adaptive(0x616973, 0xB5BDC6)
-    static let subtle = NSColor.adaptive(0xF3F6F8, 0x272C30)
-    static let hairline = NSColor.separatorColor
-    static let azure = NSColor.adaptive(0x2673CB, 0x79BCFF)
-    static let colors = ["yellow", "orange", "pink", "purple", "blue", "green"]
-    static func named(_ name: String) -> NSColor {
-        let value = name.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-        if value.count == 6, let rgb = Int(value, radix: 16) { return .hex(rgb) }
-        switch value {
-        case "purple", "violet": return .systemPurple
-        case "crystal", "silver": return .zircon
-        case "indigo": return .systemIndigo
-        case "blue": return .azure
-        case "teal", "cyan": return .systemTeal
-        case "green": return .adaptive(0x168656, 0x68DCA2)
-        case "orange", "amber": return .systemOrange
-        case "red": return .systemRed
-        case "pink", "rose": return .systemPink
-        case "yellow": return .systemYellow
-        case "gray", "grey": return .mutedInk
-        default: return .zircon
-        }
-    }
-    static func mark(_ name: String) -> NSColor {
-        let color: NSColor
-        switch name {
-        case "green": color = .hex(0x46D991)
-        case "blue": color = .hex(0x62B2FF)
-        case "pink": color = .hex(0xFF88B9)
-        case "purple": color = .hex(0xB798FF)
-        case "orange": color = .hex(0xFFAB51)
-        default: color = name.hasPrefix("#") ? .named(name) : .hex(0xFFDA32)
-        }
-        return color.withAlphaComponent(0.36)
-    }
-}
-
 func symbol(_ name: String, _ size: CGFloat = 14, weight: NSFont.Weight = .regular) -> NSImage? {
     NSImage(systemSymbolName: name, accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: size, weight: weight))

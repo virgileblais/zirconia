@@ -1,5 +1,6 @@
 import AppKit
 import ZirconiaCore
+import ZirconiaEditor
 import ZirconiaShared
 
 /// Leave the target nil so AppKit sends the command to the key workspace window.

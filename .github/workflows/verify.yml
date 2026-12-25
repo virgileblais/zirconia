@@ -23,12 +23,46 @@ jobs:
         with:
           persist-credentials: false
       - name: Select the pinned Rust toolchain
-        run: |
-          rustup show
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        run: scripts/cargo.sh --version
       - name: Check Swift and Rust
         run: make check CONFIG=debug
       - name: Run the engine, editor and AppKit checks
         run: make test-headless test-views
       - name: Build the generated workspace
         run: make xcode-mac test-shared
+
+  ios:
+    name: iOS device and simulator
+    runs-on: macos-26
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Select the pinned Rust toolchain
+        run: scripts/cargo.sh --version
+      - name: Select an installed iPhone simulator
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, re, subprocess
+          devices = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          candidates = []
+          for runtime, models in devices["devices"].items():
+              match = re.search(r"\.iOS-(\d+)-(\d+)", runtime)
+              if match and int(match[1]) >= 26:
+                  version = (int(match[1]), int(match[2]))
+                  for model in models:
+                      if model["name"].startswith("iPhone"):
+                          candidates.append((version, model["name"] == "iPhone 17", model["udid"]))
+          if not candidates:
+              raise SystemExit("An iOS 26 or newer simulator is required.")
+          device = max(candidates)[2]
+          print("IOS_DESTINATION=platform=iOS Simulator,id=" + device)
+          print("IOS_DEVICE=" + device)
+          PY
+      - name: Compile the unsigned device app and test the shared modules
+        run: |
+          xcrun simctl bootstatus "$IOS_DEVICE" -b
+          make ios-device test-shared-ios
+      - name: Exercise the app with disposable simulator notebooks
+        run: python3 scripts/check-mobile.py

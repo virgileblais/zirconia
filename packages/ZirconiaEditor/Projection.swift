@@ -199,6 +199,13 @@ package struct Projection {
         return i < changes.count && changes[i].visible.includes(shown) ? changes[i] : nil
     }
 
+    /// The text layout asks about just the visible portion on every scroll.
+    package func substitutions(in region: NSRange) -> ArraySlice<Change> {
+        let start = boundary { $0.visible.end <= region.location }
+        let end = boundary { $0.visible.location < region.end }
+        return changes[start..<max(start, end)]
+    }
+
     // Keep offsets coherent during a burst of keystrokes while a fresh parse
     // is pending, without reparsing or rebuilding attachments on each key.
     package mutating func apply(raw: NSRange, shown: NSRange, text: String) {
@@ -213,6 +220,8 @@ package struct Projection {
             for i in from..<changes.count {
                 changes[i].raw.location += rawDelta
                 changes[i].visible.location += visibleDelta
+                changes[i].block?.start += rawDelta
+                changes[i].block?.end += rawDelta
             }
         }
     }

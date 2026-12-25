@@ -112,12 +112,18 @@ struct Record {
 }
 
 fn stamp(m: &fs::Metadata) -> Stamp {
-    #[cfg(target_os = "macos")]
+    // File Provider placeholders must remain searchable by name without
+    // downloading the contents of an entire cloud folder during a scan.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     let offline = {
+        #[cfg(target_os = "ios")]
+        use std::os::ios::fs::MetadataExt;
+        #[cfg(target_os = "macos")]
         use std::os::macos::fs::MetadataExt;
-        (m.st_flags() & 0x40000000) != 0
+        const SF_DATALESS: u32 = 0x40000000;
+        m.st_flags() & SF_DATALESS != 0
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     let offline = false;
     let changed = m
         .modified()
