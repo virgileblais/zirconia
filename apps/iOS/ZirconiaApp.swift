@@ -84,7 +84,15 @@ struct WindowView: View {
                 space.error = error.localizedDescription
             }
         }
-        .sheet(item: $space.panel, onDismiss: { space.editingBlock = nil }) { panel in
+        .sheet(
+            item: $space.panel,
+            onDismiss: {
+                space.editingBlock = nil
+                // A sheet's text field can still own focus when the commands
+                // are registered. Restore the reader after dismissal finishes.
+                space.commands?.focusReader()
+            }
+        ) { panel in
             NavigationStack {
                 Group {
                     switch panel {

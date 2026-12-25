@@ -25,6 +25,7 @@ enum Panel: Identifiable {
 }
 
 @MainActor @Observable final class Workspace {
+    @ObservationIgnored weak var commands: CommandView?
     let files = ItemActions()
     var tabs = [NoteTab]()
     var active: NoteTab?

@@ -168,7 +168,10 @@ final class CommandView: UIView {
             Self.windows.setObject(self, forKey: window)
             NotificationCenter.default.addObserver(
                 self, selector: #selector(becameKey(_:)), name: UIWindow.didBecomeKeyNotification, object: window)
-            if let workspace { NotebookScene.attach(workspace, window: window) }
+            if let workspace {
+                workspace.commands = self
+                NotebookScene.attach(workspace, window: window)
+            }
             register()
         }
     }
@@ -195,7 +198,7 @@ final class CommandView: UIView {
 
     @objc private func becameKey(_ note: Notification) { focusReader() }
 
-    private func focusReader() {
+    func focusReader() {
         guard !items.isEmpty, !isFirstResponder, let window, window.isKeyWindow,
             owner?.presentedViewController == nil, let workspace,
             !workspace.searchPresented, workspace.active?.find.visible != true,
