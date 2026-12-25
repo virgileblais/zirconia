@@ -121,8 +121,10 @@ struct NotebookCommands: UIViewRepresentable {
             bind("Reset Zoom", "0") { zoom(0) }
             bind("Fit Preview", UIKeyCommand.f6, []) { tab.previewFocus.selected?.magnify(0) }
         }
-        guard tab.isEditor, tab.buffer?.markdown == true else { return }
+        guard tab.isEditor else { return }
         bind("Full Width", "w", [.control, .command]) { tab.wide.toggle() }
+        bind("Copy Link to Selection", "c", option) { tab.copyLink() }
+        guard tab.buffer?.markdown == true else { return }
         bind("Toggle Formatting Bar", "t", shift) {
             let prefs = UserDefaults.standard
             prefs.set(!(prefs.object(forKey: "formattingVisible") as? Bool ?? true), forKey: "formattingVisible")
@@ -137,11 +139,11 @@ struct NotebookCommands: UIViewRepresentable {
         for level in 1...6 {
             bind("Heading \(level)", String(level)) { tab.buffer?.prefix(String(repeating: "#", count: level) + " ") }
         }
+        bind("Paragraph", "0", option) { space.format(.text) }
         bind("Task List", "l", shift) { space.format(.list) }
         bind("Table", "t", option) { space.format(.table) }
         bind("Insert Link", "k") { space.panel = .link(false) }
         bind("Embed", "k", shift) { space.panel = .link(true) }
-        bind("Copy Link to Selection", "c", option) { tab.copyLink() }
         bind("Follow Link", "\r") { space.followAtCursor() }
         bind("Toggle Section", UIKeyCommand.inputLeftArrow, option) { tab.fold() }
         bind("Fold All", UIKeyCommand.inputLeftArrow, both) { tab.fold(true) }

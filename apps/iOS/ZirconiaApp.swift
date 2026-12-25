@@ -299,6 +299,8 @@ struct DocumentView: View {
                                 Button("Fold All") { tab.fold(true) }
                                 Button("Unfold All") { tab.fold(false) }
                             }
+                        } else {
+                            Button("Copy Link to Selection", systemImage: "link") { tab.copyLink() }
                         }
                         if size == .regular {
                             Toggle("Full Width", systemImage: "arrow.left.and.right", isOn: $tab.wide)

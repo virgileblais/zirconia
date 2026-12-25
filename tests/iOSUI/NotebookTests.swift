@@ -13,16 +13,19 @@ final class NotebookTests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["ZIRCONIA_TEST_NOTEBOOK"] = UUID().uuidString
         if name.contains("Media") { app.launchEnvironment["ZIRCONIA_TEST_FILES"] = try await MediaFixtures.files() }
+        var files = [String: Data]()
         if name.contains("FilePageAfterRefresh") {
-            var files = [String: Data]()
             for index in 1...320 { files["Crystal \(index).md"] = Data() }
             files["Zircon 321.md"] = Data("Last note in the folder".utf8)
-            app.launchEnvironment["ZIRCONIA_TEST_FILES"] = String(
-                decoding: try JSONEncoder().encode(files), as: UTF8.self)
+        }
+        if name.contains("ParagraphAndTextLink") {
+            files["Birefringence.txt"] = Data("Two rays".utf8)
         }
         if name.contains("TaskAndLink") {
             let input = "- [ ] Inspect sample\n[[/Research/Refraction.md|Open Refraction]]\n"
-            let files = ["Checklist.md": Data(input.utf8)]
+            files["Checklist.md"] = Data(input.utf8)
+        }
+        if !files.isEmpty {
             app.launchEnvironment["ZIRCONIA_TEST_FILES"] = String(
                 decoding: try JSONEncoder().encode(files), as: UTF8.self)
         }
@@ -305,6 +308,23 @@ final class NotebookTests: XCTestCase {
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: view)
         XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 7), .completed)
     }
+    func testParagraphAndTextLink() {
+        openNote("Birefringence.txt")
+        waitForText("Two rays")
+        button("document.more").tap()
+        button("Copy Link to Selection").tap()
+        button("new.note").tap()
+        waitForText("# ")
+        XCTAssertTrue(app.buttons["writing.done"].waitForExistence(timeout: 6))
+        editor.typeText("Twinning")
+        waitForText("# Twinning")
+        app.typeKey("0", modifierFlags: [.command, .option])
+        waitForValue("Twinning", of: editor)
+        editor.typeText("\n")
+        shortcut("v")
+        waitForText("[[/Birefringence.txt#L1]]")
+    }
+
     func testPictureGestures() {
         let picture = app.descendants(matching: .any)["picture"].firstMatch
         XCTAssertTrue(picture.waitForExistence(timeout: 12))
