@@ -294,6 +294,13 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
             return command
         }
         var commands = [key("z", .command), key("z", [.command, .shift])]
+        if space?.commandTab === tab {
+            for shortcut in TabShortcut.allCases {
+                let command = key(shortcut.rawValue, shortcut.modifiers)
+                command.discoverabilityTitle = shortcut.title
+                commands.append(command)
+            }
+        }
         if buffer.markdown {
             commands += [key("b", .command), key("i", .command), key("e", .command), key("\t"), key("\t", .shift)]
         }
@@ -313,6 +320,12 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
 
     @objc private func handleKey(_ key: UIKeyCommand) {
         guard let space, let tab, let buffer else { return }
+        if let input = key.input, let shortcut = TabShortcut(rawValue: input),
+            key.modifierFlags == shortcut.modifiers
+        {
+            shortcut.perform(in: space, from: tab)
+            return
+        }
         let shift = key.modifierFlags.contains(.shift)
         switch key.input {
         case "z": space.undo(redo: shift)

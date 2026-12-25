@@ -473,15 +473,17 @@ final class NotebookTests: XCTestCase {
         visibleButton("new.note").tap()
         waitForText("# ")
         XCTAssertTrue(app.buttons["writing.done"].waitForExistence(timeout: 6))
-        editor.typeText("Blue\n\nLapis")
-        waitForText("Lapis")
+        // Normal t keystrokes belong in the draft. A modified t must not
+        // insert another character, even when the caret is still active.
+        let draft = "Blue\n\nLapis test."
+        editor.typeText(draft)
+        waitForValue(draft, of: editor)
         XCTAssertTrue(app.buttons["writing.done"].exists)
 
-        // Keep the insertion caret active while opening a blank tab.
-        shortcut("t")
+        editor.typeKey("t", modifierFlags: .command)
         XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
         shortcut("[", shift: true)
-        waitForText("Lapis")
+        waitForValue(draft, of: editor)
         shortcut("p")
         XCTAssertTrue(app.textFields["quick.input"].firstMatch.waitForExistence(timeout: 7))
     }
