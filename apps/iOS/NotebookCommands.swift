@@ -10,7 +10,11 @@ struct NotebookCommands: UIViewRepresentable {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiple
 
-    func makeUIView(context: Context) -> CommandView { CommandView(frame: .zero) }
+    func makeUIView(context: Context) -> CommandView {
+        let view = CommandView(frame: .zero)
+        view.workspace = space
+        return view
+    }
 
     func updateUIView(_ view: CommandView, context: Context) {
         var items = [CommandView.Item]()
@@ -120,6 +124,7 @@ struct NotebookCommands: UIViewRepresentable {
 }
 
 final class CommandView: UIView {
+    weak var workspace: Workspace?
     struct Item {
         let title: String
         let input: String
@@ -144,6 +149,7 @@ final class CommandView: UIView {
         super.didMoveToWindow()
         if let window {
             Self.windows.setObject(self, forKey: window)
+            if let workspace { NotebookScene.attach(workspace, window: window) }
             register()
         }
     }

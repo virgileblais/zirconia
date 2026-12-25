@@ -6,6 +6,7 @@ import ZirconiaStorage
 
 @main
 struct ZirconiaApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     var body: some Scene {
         WindowGroup(for: Location.self) { location in
             WindowView(origin: location.wrappedValue)
@@ -62,6 +63,9 @@ struct WindowView: View {
         .tint(.accentColor)
         .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
         .task { await space.start(origin) }
+        .onChange(of: space.booting ? nil : space.homeAction, initial: true) {
+            space.performHomeAction()
+        }
         .onOpenURL { space.openURL($0) }
         .modifier(ItemDialogs(space: space, files: space.files))
         .onChange(of: phase) { _, phase in if phase != .active { space.flush() } }

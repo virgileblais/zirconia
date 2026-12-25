@@ -30,6 +30,7 @@ enum Panel: Identifiable {
     var active: NoteTab?
     var error: String?
     var booting = true
+    var homeAction: HomeAction?
     var narrow = true
     var searchPresented = false
     func toggleSidebar() {

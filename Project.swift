@@ -70,6 +70,18 @@ let mobile = Target.target(
         "CFBundleDisplayName": "Zirconia",
         "CFBundleShortVersionString": "4.2.1", "CFBundleVersion": "40201",
         "UILaunchScreen": [:],
+        "UIApplicationShortcutItems": [
+            [
+                "UIApplicationShortcutItemType": "com.virgileblais.Zirconia.ios.newNote",
+                "UIApplicationShortcutItemTitle": "New Note",
+                "UIApplicationShortcutItemIconType": "UIApplicationShortcutIconTypeCompose",
+            ],
+            [
+                "UIApplicationShortcutItemType": "com.virgileblais.Zirconia.ios.quickOpen",
+                "UIApplicationShortcutItemTitle": "Quick Open",
+                "UIApplicationShortcutItemIconType": "UIApplicationShortcutIconTypeSearch",
+            ],
+        ],
         "UIApplicationSceneManifest": ["UIApplicationSupportsMultipleScenes": true],
         "UIFileSharingEnabled": true, "LSSupportsOpeningDocumentsInPlace": true,
         "UISupportsDocumentBrowser": false,
