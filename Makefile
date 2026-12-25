@@ -12,7 +12,7 @@ DMG := $(OUTPUT)/$(APP_NAME)-$(VERSION).dmg
 EXE := $(APP)/Contents/MacOS/$(APP_NAME)
 LIB := target/$(CONFIG)/libzirconia.a
 SHARED := $(wildcard packages/*/*.swift)
-SWIFT := $(wildcard apps/macOS/*.swift)
+SWIFT := $(wildcard apps/macOS/*.swift apps/Shared/*.swift)
 SWIFT_FLAGS := -target $(TARGET) -sdk $(SDK) -swift-version 5 -module-cache-path build/ModuleCache -package-name Zirconia -I crates/zirconia-engine/include -I $(OUTPUT)/modules
 MODULES := $(OUTPUT)/modules
 SWIFT_LIBS := $(addprefix $(MODULES)/libZirconia,Editor.a Storage.a Core.a Shared.a)
@@ -62,7 +62,7 @@ $(EXE): $(LIB) $(SWIFT_LIBS) $(SWIFT) apps/macOS/Info.plist crates/zirconia-engi
 
 check: $(SWIFT_LIBS)
 	cargo fmt --check
-	xcrun swift-format lint --strict --configuration .swift-format apps/macOS/*.swift $(SHARED) tests/*.swift tests/Shared/*.swift Project.swift Tuist.swift Workspace.swift
+	xcrun swift-format lint --strict --configuration .swift-format apps/macOS/*.swift apps/Shared/*.swift $(SHARED) tests/*.swift tests/Shared/*.swift Project.swift Tuist.swift Workspace.swift
 	cargo clippy --locked --all-targets -- -D warnings
 	swiftc $(SWIFT_FLAGS) -typecheck $(SWIFT)
 
@@ -128,7 +128,7 @@ bench:
 .PHONY: core-test
 core-test: $(LIB) $(SWIFT_LIBS)
 	mkdir -p $(OUTPUT)
-	swiftc $(SWIFT_FLAGS) apps/macOS/VaultWatcher.swift apps/macOS/Theme.swift apps/macOS/Styles.swift apps/macOS/TaskCheckbox.swift tests/TextKitChecks.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
+	swiftc $(SWIFT_FLAGS) apps/macOS/VaultWatcher.swift apps/macOS/Theme.swift apps/Shared/*.swift apps/macOS/TaskCheckbox.swift tests/TextKitChecks.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
 	$(OUTPUT)/CoreChecks
 
 # Instantiate real AppKit controls in memory. Do not link the entry point

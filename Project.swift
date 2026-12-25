@@ -43,7 +43,7 @@ let mac = Target.target(
     name: "ZirconiaMac", destinations: .macOS, product: .app, productName: "Zirconia",
     bundleId: "com.virgileblais.Zirconia", deploymentTargets: .macOS("26.0"),
     infoPlist: .file(path: "apps/macOS/Info.plist"),
-    sources: ["apps/macOS/*.swift"],
+    sources: ["apps/macOS/*.swift", "apps/Shared/*.swift"],
     scripts: [
         .post(
             script: """

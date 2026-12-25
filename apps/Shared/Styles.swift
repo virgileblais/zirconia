@@ -1,7 +1,35 @@
-import AppKit
 import ZirconiaCore
 import ZirconiaEditor
 import ZirconiaShared
+
+#if os(macOS)
+    import AppKit
+    typealias NoteTraits = NSFontTraitMask
+    typealias NoteFont = NSFont
+    typealias NoteInk = NSColor
+    typealias NoteFonts = NSFontManager
+#else
+    import UIKit
+    typealias NoteTraits = UIFontDescriptor.SymbolicTraits
+    typealias NoteFont = UIFont
+    typealias NoteInk = UIColor
+    extension NoteTraits {
+        static let boldFontMask = NoteTraits.traitBold
+        static let italicFontMask = NoteTraits.traitItalic
+    }
+    struct NoteFonts {
+        static let shared = NoteFonts()
+        func traits(of font: UIFont) -> NoteTraits { font.fontDescriptor.symbolicTraits }
+        func convert(_ font: UIFont, toHaveTrait traits: NoteTraits) -> UIFont {
+            let combined = font.fontDescriptor.symbolicTraits.union(traits)
+            guard let descriptor = font.fontDescriptor.withSymbolicTraits(combined) else { return font }
+            return UIFont(descriptor: descriptor, size: font.pointSize)
+        }
+        func font(withFamily family: String, traits: NoteTraits, weight: Int, size: CGFloat) -> UIFont? {
+            UIFont.fontNames(forFamilyName: family).first.flatMap { UIFont(name: $0, size: size) }
+        }
+    }
+#endif
 
 enum CodeInk {
     // Regex passes are confined to visible plain-text ranges or a single fence.
@@ -29,7 +57,7 @@ enum CodeInk {
         guard range.length > 0, range.end <= t.length else { return }
         let s = t.string
         let lang = language.lowercased()
-        var pass: [(NSRegularExpression, NSColor)] = [
+        var pass: [(NSRegularExpression, NoteInk)] = [
             (tags, .adaptive(0x166472, 0x7BD6E4)),
             (type, .adaptive(0x2464BA, 0x8AB7FF)),
             (keyword, .adaptive(0xA1288B, 0xEC8BD5)),
@@ -51,7 +79,7 @@ enum CodeInk {
         }
         comments.enumerateMatches(in: s, range: range) { match, _, _ in
             guard let match else { return }
-            let ink: NSColor = match.range(at: 1).location == NSNotFound ? .mutedInk : .adaptive(0x14704B, 0x8BDEB7)
+            let ink: NoteInk = match.range(at: 1).location == NSNotFound ? .mutedInk : .adaptive(0x14704B, 0x8BDEB7)
             t.addAttribute(.foregroundColor, value: ink, range: match.range)
         }
     }
@@ -60,25 +88,29 @@ enum CodeInk {
 struct EditorStyle {
     var size: CGFloat
     var live: Bool
-    var body: NSFont { live ? .systemFont(ofSize: size) : .monospacedSystemFont(ofSize: size - 2, weight: .regular) }
+    var body: NoteFont { live ? .systemFont(ofSize: size) : .monospacedSystemFont(ofSize: size - 2, weight: .regular) }
     var typing: [NSAttributedString.Key: Any] {
         let p = NSMutableParagraphStyle()
         p.lineSpacing = live ? 4 : 3
         p.lineBreakMode = .byWordWrapping
         p.defaultTabInterval = (size - 2) * 2.4
         p.tabStops = []
-        return [.font: body, .foregroundColor: NSColor.ink, .paragraphStyle: p]
+        return [.font: body, .foregroundColor: NoteInk.ink, .paragraphStyle: p]
     }
     private static let atx = try! NSRegularExpression(pattern: #"^ {0,3}(#{1,6})(?=[ \t\r\n]|$)"#)
 
     func heading(_ level: Int, first: Bool) -> [NSAttributedString.Key: Any] {
-        let scale: [CGFloat] = [2.03, 1.42, 1.2, 1.08, 1, 0.94]
+        #if os(macOS)
+            let scale: [CGFloat] = [2.03, 1.42, 1.2, 1.08, 1, 0.94]
+        #else
+            let scale: [CGFloat] = [1.85, 1.34, 1.16, 1.08, 1, 0.94]
+        #endif
         let points = size * scale[min(5, max(0, level - 1))]
         let p = NSMutableParagraphStyle()
         p.paragraphSpacingBefore = first ? 0 : 5
         p.paragraphSpacing = 3
         return [
-            .font: NSFont.systemFont(ofSize: points, weight: level == 1 ? .bold : .semibold),
+            .font: NoteFont.systemFont(ofSize: points, weight: level == 1 ? .bold : .semibold),
             .kern: level == 1 ? -0.85 : -0.28, .paragraphStyle: p,
         ]
     }
@@ -109,17 +141,18 @@ struct EditorStyle {
         }
         // Blank paragraphs use the same font as body text. TextKit uses
         // the newline's font to size the caret during vertical navigation.
-        let fmt = NSFontManager.shared
+        let fmt = NoteFonts.shared
         for span in model.spans {
             if let fragment, span.start >= fragment.end || span.end <= fragment.location { continue }
             let range = local(projection.visibleRange(span.range)).clamped(to: all.length)
             if range.length == 0 { continue }
             let editing = !live || (active.map { NSIntersectionRange(span.range, $0).length > 0 } ?? false)
-            func ink(_ color: NSColor) { t.addAttribute(.foregroundColor, value: color, range: range) }
-            func font(_ f: NSFont) { t.addAttribute(.font, value: f, range: range) }
-            func trait(_ traits: NSFontTraitMask) {
+            func ink(_ color: NoteInk) { t.addAttribute(.foregroundColor, value: color, range: range) }
+            func font(_ f: NoteFont) { t.addAttribute(.font, value: f, range: range) }
+            func trait(_ traits: NoteTraits) {
                 t.enumerateAttribute(.font, in: range) { value, r, _ in
-                    t.addAttribute(.font, value: fmt.convert((value as? NSFont) ?? body, toHaveTrait: traits), range: r)
+                    t.addAttribute(
+                        .font, value: fmt.convert((value as? NoteFont) ?? body, toHaveTrait: traits), range: r)
                 }
             }
             switch span.kind {
@@ -144,15 +177,29 @@ struct EditorStyle {
                     ink(.secondaryLabelColor)
                 } else if range.length == 1 {
                     let marker = NSTextAttachment()
-                    marker.attachmentCell = TaskCheckbox(checked: span.arg == "1", font: body)
+                    #if os(macOS)
+                        marker.attachmentCell = TaskCheckbox(checked: span.arg == "1", font: body)
+                    #else
+                        let checked = span.arg == "1"
+                        let symbol = checked ? "checkmark.square.fill" : "square"
+                        marker.image = UIImage(
+                            systemName: symbol,
+                            withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .medium))?
+                            .withTintColor(checked ? .zircon : .secondaryLabel, renderingMode: .alwaysOriginal)
+                        marker.bounds = CGRect(x: 0, y: -3, width: size + 1, height: size + 1)
+                        marker.accessibilityLabel = checked ? "Checked task" : "Unchecked task"
+                    #endif
                     t.addAttribute(.attachment, value: marker, range: range)
                 }
             case "bullet": ink(.zircon)
             case "mathResult" where live:
                 ink(span.arg == "?" ? .systemRed : .zircon)
-                t.addAttribute(
-                    .toolTip, value: span.arg == "?" ? "Check the expression and its variables" : "Calculated result",
-                    range: range)
+                #if os(macOS)
+                    t.addAttribute(
+                        .toolTip,
+                        value: span.arg == "?" ? "Check the expression and its variables" : "Calculated result",
+                        range: range)
+                #endif
             case "mathMarker": ink(.secondaryLabelColor)
             case "blockID", "rule": ink(.tertiaryLabelColor)
             case "sub", "sup":
@@ -163,17 +210,17 @@ struct EditorStyle {
                     ink(.zircon)
                 }
             case "highlight":
-                t.addAttribute(.backgroundColor, value: NSColor.mark(span.arg), range: range)
+                t.addAttribute(.backgroundColor, value: NoteInk.mark(span.arg), range: range)
             case "textColor" where live:
                 ink(.named(span.arg))
             case "font" where live:
                 // Preserve the heading scale and any emphasis inside the run.
-                // Missing fonts leave the system face in place on this Mac.
+                // Missing fonts leave the system face in place on this device.
                 t.enumerateAttribute(.font, in: range) { value, r, _ in
-                    let current = (value as? NSFont) ?? body
+                    let current = (value as? NoteFont) ?? body
                     let traits = fmt.traits(of: current).intersection([.boldFontMask, .italicFontMask])
                     guard
-                        var replacement = NSFont(name: span.arg, size: current.pointSize)
+                        var replacement = NoteFont(name: span.arg, size: current.pointSize)
                             ?? fmt.font(withFamily: span.arg, traits: [], weight: 5, size: current.pointSize)
                     else { return }
                     if !traits.isEmpty { replacement = fmt.convert(replacement, toHaveTrait: traits) }
@@ -181,14 +228,20 @@ struct EditorStyle {
                 }
             case "tag":
                 ink(.systemTeal)
-                t.addAttribute(.toolTip, value: "Command-click to search this tag", range: range)
+                #if os(macOS)
+                    t.addAttribute(.toolTip, value: "Command-click to search this tag", range: range)
+                #endif
             case "link":
                 ink(.zircon)
                 if !editing {
-                    t.addAttribute(.cursor, value: NSCursor.pointingHand, range: range)
-                    t.addAttribute(.toolTip, value: span.arg, range: range)
+                    #if os(macOS)
+                        t.addAttribute(.cursor, value: NSCursor.pointingHand, range: range)
+                    #endif
+                    #if os(macOS)
+                        t.addAttribute(.toolTip, value: span.arg, range: range)
+                    #endif
                     t.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
-                    t.addAttribute(.underlineColor, value: NSColor.zircon.withAlphaComponent(0.32), range: range)
+                    t.addAttribute(.underlineColor, value: NoteInk.zircon.withAlphaComponent(0.32), range: range)
                 }
             case "quote":
                 ink(.mutedInk)
@@ -202,7 +255,7 @@ struct EditorStyle {
                 }
             case "code", "codeblock":
                 font(.monospacedSystemFont(ofSize: size - 2, weight: .regular))
-                t.addAttribute(.backgroundColor, value: NSColor.subtle, range: range)
+                t.addAttribute(.backgroundColor, value: NoteInk.subtle, range: range)
                 if span.kind == "codeblock" {
                     CodeInk.color(t, range: range, language: span.arg)
                 } else {
@@ -215,10 +268,12 @@ struct EditorStyle {
             if change.kind == "fold" || change.kind == "task" {
                 let range = local(change.visible)
                 guard range.length > 0 else { continue }
-                t.addAttribute(.cursor, value: NSCursor.pointingHand, range: range)
+                #if os(macOS)
+                    t.addAttribute(.cursor, value: NSCursor.pointingHand, range: range)
+                #endif
                 if change.kind == "fold" {
                     t.addAttributes(
-                        [.foregroundColor: NSColor.zircon, .font: NSFont.systemFont(ofSize: 13, weight: .medium)],
+                        [.foregroundColor: NoteInk.zircon, .font: NoteFont.systemFont(ofSize: 13, weight: .medium)],
                         range: range)
                 }
             }
@@ -229,7 +284,7 @@ struct EditorStyle {
             if visible.length == 0 { continue }
             if block.kind == "meta" || block.kind == "table" {
                 t.addAttribute(
-                    .font, value: NSFont.monospacedSystemFont(ofSize: size - 2, weight: .regular), range: visible)
+                    .font, value: NoteFont.monospacedSystemFont(ofSize: size - 2, weight: .regular), range: visible)
                 if block.kind == "meta" { CodeInk.color(t, range: visible, language: "yaml") }
             }
         }
