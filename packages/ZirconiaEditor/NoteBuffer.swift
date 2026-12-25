@@ -71,14 +71,27 @@ package final class NoteBuffer: MarkdownEditing {
         edit(range, text, selection, false, true)
     }
 
-    private func edit(_ range: NSRange, _ value: String, _ select: NSRange?, _ reveal: Bool, _ typing: Bool) {
+    package func type(_ patches: [TextPatch], selection: NSRange) {
+        guard let first = patches.first else { return }
+        edit(first.range, first.text, selection, false, true, rest: patches.dropFirst())
+    }
+
+    private func edit(
+        _ range: NSRange, _ value: String, _ select: NSRange?, _ reveal: Bool, _ typing: Bool,
+        rest: ArraySlice<TextPatch> = []
+    ) {
         guard range == range.clamped(to: source.units), !value.utf8.contains(0) else { return }
+        var length = source.units + value.units - range.length
+        for patch in rest {
+            guard patch.range == patch.range.clamped(to: length), !patch.text.utf8.contains(0) else { return }
+            length += patch.text.units - patch.range.length
+        }
         let step = Delta(offset: range.location, before: source.slice(range), after: value)
         let now = ProcessInfo.processInfo.systemUptime
-        let single = typing && value.units <= 16 && value.count == 1 && !value.contains("\n")
+        let single = typing && rest.isEmpty && value.units <= 16 && value.count == 1 && !value.contains("\n")
         let deadline = single ? now + 1.1 : 0
         let next = (select ?? NSRange(location: range.location + value.units, length: 0))
-            .clamped(to: source.units + value.units - range.length)
+            .clamped(to: length)
         if cursor < journal.count {
             for edit in journal[cursor...] { for delta in edit.deltas { cost -= delta.cost } }
             journal.removeSubrange(cursor...)
@@ -98,11 +111,17 @@ package final class NoteBuffer: MarkdownEditing {
             cursor += 1
         }
         cost += step.cost
+        apply(step)
+        for patch in rest {
+            let extra = Delta(offset: patch.range.location, before: source.slice(patch.range), after: patch.text)
+            journal[cursor - 1].deltas.append(extra)
+            cost += extra.cost
+            apply(extra)
+        }
         while cursor > 1 && (cost > 16 * 1024 * 1024 || cursor > 500) {
             for delta in journal.removeFirst().deltas { cost -= delta.cost }
             cursor -= 1
         }
-        apply(step)
         sourceSelection = next
         if !typing || large || !markdown { finishParsing() }
         changed?(reveal, typing)

@@ -92,4 +92,34 @@ struct BufferTests {
         #expect(source.slice(block.range).trimmed == "![[B.jpg]]")
         #expect(view.substitutions(in: visible).isEmpty)
     }
+
+    @Test func simultaneousCorrectionsPreserveHiddenMarkup() throws {
+        let input = "Two **strong** words and [[Refraction|light]]"
+        let buffer = NoteBuffer(input, markdown: true)
+        var view = Projection(source: input, model: buffer.model, live: true, active: nil, folded: [])
+        let patches = [
+            TextPatch(view.display.ns.range(of: "Two"), "New"),
+            TextPatch(view.display.ns.range(of: "light"), "rays"),
+        ]
+        let result = "New strong words and rays"
+        let mapped = TextPatch.reconcile(patches, result: result, in: &view)
+        #expect(mapped.count == 2)
+        #expect(view.display == result)
+        buffer.type(mapped, selection: view.rawRange(NSRange(location: result.units, length: 0)))
+        #expect(buffer.source == "New **strong** words and [[Refraction|rays]]")
+        #expect(buffer.undoDepth == 1)
+        buffer.undo()
+        #expect(buffer.source == input)
+        buffer.redo()
+        #expect(buffer.source == "New **strong** words and [[Refraction|rays]]")
+    }
+
+    @Test func inputFallbackKeepsCompleteEmoji() {
+        var view = Projection(source: "a😃a", model: Markdown(), live: false, active: nil, folded: [])
+        let changes = TextPatch.reconcile([], result: "a😇a", in: &view)
+        #expect(changes.first?.range == NSRange(location: 1, length: 2))
+        #expect(changes.first?.text == "😇")
+        #expect(view.display == "a😇a")
+        #expect(TextPatch.reconcile([], result: "a😇a", in: &view).isEmpty)
+    }
 }

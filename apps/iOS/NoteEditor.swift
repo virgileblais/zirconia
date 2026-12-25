@@ -51,7 +51,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     private static let clearPixel = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
     private var blocks = [Int: InlineHost]()
     private var hasBlocks = false
-    private var pendingEdit: (range: NSRange, text: String)?
+    private var patches = [TextPatch]()
     private var revision = -1
     private var pendingScroll = false
     private var usesSource: Bool { buffer.large || !buffer.markdown }
@@ -180,6 +180,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
             hasBlocks = true
         }
         let previousOffset = contentOffset
+        patches.removeAll(keepingCapacity: true)
         textStorage.setAttributedString(next)
         selectedRange = projection.visibleRange(selection).clamped(to: textStorage.length)
         if selectedRange.length == 0 { typingAttributes = attributesForInsertion() }
@@ -356,7 +357,6 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         guard let buffer, !rendering else { return true }
         guard !text.utf8.contains(0) else { return false }
-        pendingEdit = nil
         guard markedTextRange == nil else { return true }
         if range == selectedRange {
             if text == "\n" || text == "\t", tab?.suggestions.accept(buffer) == true { return false }
@@ -373,49 +373,30 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     ) {
         guard !rendering, editedMask.contains(.editedCharacters), editedRange.location != NSNotFound else { return }
         let previous = NSRange(location: editedRange.location, length: editedRange.length - delta)
-        if previous.length >= 0 && previous.end <= projection.display.units && editedRange.end <= textStorage.length {
-            pendingEdit = (previous, textStorage.mutableString.substring(with: editedRange))
+        if previous.length >= 0 && editedRange.end <= textStorage.length {
+            patches.append(TextPatch(previous, textStorage.mutableString.substring(with: editedRange)))
         }
     }
 
     func textViewDidChange(_ textView: UITextView) {
         guard !rendering, let buffer else { return }
-        let shown = textStorage.string
-        var change = pendingEdit
-        pendingEdit = nil
-        // Dictation, marked text and writing tools can perform several edits
-        // before one delegate notification. Coalesce those edits as one patch.
-        if change == nil || projection.display.units + change!.text.units - change!.range.length != shown.units {
-            let before = projection.display.ns
-            let after = shown.ns
-            var start = 0
-            while start < min(before.length, after.length) && before.character(at: start) == after.character(at: start)
-            { start += 1 }
-            var tail = 0
-            while tail < min(before.length, after.length) - start
-                && before.character(at: before.length - tail - 1) == after.character(at: after.length - tail - 1)
-            { tail += 1 }
-            if start > 0 && start < before.length && CFStringIsSurrogateLowCharacter(before.character(at: start)) {
-                start -= 1
-            }
-            if tail > 0 && CFStringIsSurrogateLowCharacter(before.character(at: before.length - tail)) { tail -= 1 }
-            change = (
-                NSRange(location: start, length: before.length - start - tail),
-                after.substring(with: NSRange(location: start, length: after.length - start - tail))
-            )
+        if patches.contains(where: { $0.text.utf8.contains(0) }) {
+            patches.removeAll(keepingCapacity: true)
+            buffer.finishParsing()
+            render(scroll: false)
+            return
         }
-        guard let change else { return }
-        let raw = projection.editingRange(change.range)
-        projection.apply(raw: raw, shown: change.range, text: change.text)
+        let changes = TextPatch.reconcile(patches, result: textStorage.string, in: &projection)
+        patches.removeAll(keepingCapacity: true)
         let selection = projection.rawRange(selectedRange)
-        buffer.type(raw, text: change.text, selection: selection)
+        buffer.type(changes, selection: selection)
         revision = buffer.revision
         styledRegion = nil
         if markedTextRange == nil && selectedRange.length == 0 { typingAttributes = attributesForInsertion() }
         activityChanged()
     }
     func textViewDidChangeSelection(_ textView: UITextView) {
-        guard !rendering, buffer != nil, projection.display.units == textStorage.length, pendingEdit == nil,
+        guard !rendering, buffer != nil, projection.display.units == textStorage.length, patches.isEmpty,
             selectedRange.location != NSNotFound
         else { return }
         buffer.sourceSelection = projection.rawRange(selectedRange).clamped(to: buffer.source.units)
