@@ -304,6 +304,13 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         return commands
     }
 
+    override func toggleBoldface(_ sender: Any?) {
+        if buffer?.markdown == true { space?.format(.bold) } else { super.toggleBoldface(sender) }
+    }
+    override func toggleItalics(_ sender: Any?) {
+        if buffer?.markdown == true { space?.format(.italic) } else { super.toggleItalics(sender) }
+    }
+
     @objc private func handleKey(_ key: UIKeyCommand) {
         guard let space, let tab, let buffer else { return }
         let shift = key.modifierFlags.contains(.shift)

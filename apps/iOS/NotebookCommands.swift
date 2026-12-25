@@ -63,7 +63,12 @@ struct NotebookCommands: UIViewRepresentable {
                 space.searchPresented = true
             }
             bind("Replace in Folder", "f", both) { space.searchFolder() }
-            if space.files.selecting && !space.searchPresented {
+            if space.files.selecting && !space.searchPresented && !tab.editing && !tab.find.visible {
+                if space.files.selected.count == 1 {
+                    bind("Rename Selected Item", UIKeyCommand.f2, []) {
+                        if let item = space.files.selection.first { space.files.name(item) }
+                    }
+                }
                 bind("Copy Files", "c") { space.copyFiles(space.files.selection, cut: false) }
                 bind("Cut Files", "x") { space.copyFiles(space.files.selection, cut: true) }
                 bind("Paste Files", "v") {
@@ -89,13 +94,18 @@ struct NotebookCommands: UIViewRepresentable {
                 return
             }
         }
-        bind("Undo", "z") { space.undo() }
-        bind("Redo", "z", shift) { space.undo(redo: true) }
+        // Let the text view own these while typing. Two priority key
+        // commands for the same input can compete in the responder chain.
+        if !tab.editing {
+            bind("Undo", "z") { space.undo() }
+            bind("Redo", "z", shift) { space.undo(redo: true) }
+        }
         if tab.buffer != nil, tab.kind == .markdown || tab.path.supportsSourcePreview, tab.buffer?.large != true {
             bind("Live or Raw", "e", shift) { tab.raw.toggle() }
         }
         bind("Zoom In", "=") { tab.previewFocus.selected?.magnify(1.25) }
         bind("Zoom Out", "-") { tab.previewFocus.selected?.magnify(0.8) }
+        bind("Fit Preview", UIKeyCommand.f6, []) { tab.previewFocus.selected?.magnify(0) }
         bind("Fit", "0") { tab.previewFocus.selected?.magnify(0) }
         guard tab.isEditor, tab.buffer?.markdown == true else { return }
         bind("Full Width", "w", [.control, .command]) { tab.wide.toggle() }
@@ -103,9 +113,11 @@ struct NotebookCommands: UIViewRepresentable {
             let prefs = UserDefaults.standard
             prefs.set(!(prefs.object(forKey: "formattingVisible") as? Bool ?? true), forKey: "formattingVisible")
         }
-        bind("Bold", "b") { space.format(.bold) }
-        bind("Italic", "i") { space.format(.italic) }
-        bind("Inline Code", "e") { space.format(.code) }
+        if !tab.editing {
+            bind("Bold", "b") { space.format(.bold) }
+            bind("Italic", "i") { space.format(.italic) }
+            bind("Inline Code", "e") { space.format(.code) }
+        }
         bind("Strikethrough", "x", shift) { space.format(.strike) }
         bind("Highlight", "h", shift) { space.format(.highlight) }
         for level in 1...6 {
