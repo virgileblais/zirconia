@@ -38,7 +38,7 @@ if ! command -v rustup >/dev/null; then
 fi
 
 # Read rust-toolchain.toml even when Homebrew's cargo is first on PATH.
-if rustup toolchain install --help | grep -q -- '--no-update'; then
+if [[ "$(rustup toolchain install --help)" == *--no-update* ]]; then
     rustup -q toolchain install --no-self-update --no-update
 else
     # Older rustup releases install missing overrides when queried.
