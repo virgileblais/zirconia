@@ -368,7 +368,7 @@ struct TabList: View {
     let space: Workspace
     var body: some View {
         List {
-            ForEach(space.tabs) { tab in
+            ForEach(Array(space.tabs.enumerated()), id: \.element.id) { index, tab in
                 HStack {
                     Button {
                         space.activate(tab)
@@ -384,7 +384,10 @@ struct TabList: View {
                             Spacer()
                             if tab.dirty { Circle().fill(.orange).frame(width: 8, height: 8) }
                         }.contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("tab.\(index)")
+                    .accessibilityAddTraits(tab === space.active ? .isSelected : [])
                     Button("Close Tab", systemImage: "xmark") { Task { await space.close(tab) } }
                         .labelStyle(.iconOnly).buttonStyle(.borderless)
                 }

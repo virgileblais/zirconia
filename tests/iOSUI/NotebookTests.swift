@@ -186,15 +186,19 @@ final class NotebookTests: XCTestCase {
         button("Show in Files").tap()
         let favorite = button("row.Research/Study.md")
         screenshot("Sidebar")
-        // Reveal the two leading actions without triggering the full swipe.
-        let start = favorite.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
-        let end = favorite.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
-        start.press(forDuration: 0.1, thenDragTo: end)
-        visibleButton("Open in New Tab").tap()
+        openInNewTab(favorite)
         waitForText("A glass prism")
         visibleButton("tabs").tap()
         XCTAssertTrue(app.buttons["Close Tab"].firstMatch.waitForExistence(timeout: 7))
         XCTAssertEqual(app.buttons.matching(identifier: "Close Tab").count, 2)
+    }
+
+    private func openInNewTab(_ row: XCUIElement) {
+        // Reveal the two leading actions without triggering the full swipe.
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        visibleButton("Open in New Tab").tap()
     }
 
     private func openNote(_ path: String) {
@@ -416,23 +420,20 @@ final class NotebookTests: XCTestCase {
         editor.typeText("Twin\n\nOriginal")
         button("writing.done").tap()
         XCTAssertTrue(title.wait(for: \.label, toEqual: "twin", timeout: 8))
-        app.typeKey("t", modifierFlags: .command)
-        XCTAssertTrue(editor.waitForNonExistence(timeout: 6))
-        app.typeKey("p", modifierFlags: .command)
-        let field = app.textFields["quick.input"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 6))
-        field.tap()
-        field.typeText("twin")
-        button("result.twin.md").tap()
+        button("document.menu").tap()
+        button("Show in Files").tap()
+        openInNewTab(visibleButton("row.twin.md"))
         waitForText("Original")
         editor.tap()
         editor.typeText("\n\nBoth views")
         waitForText("Both views")
         button("writing.done").tap()
-        app.typeKey("[", modifierFlags: [.command, .shift])
+        visibleButton("tabs").tap()
+        XCTAssertTrue(button("tab.1").isSelected)
+        button("tab.0").tap()
         waitForText("Both views")
         visibleButton("tabs").tap()
-        XCTAssertTrue(app.buttons["Close Tab"].firstMatch.waitForExistence(timeout: 7))
+        XCTAssertTrue(button("tab.0").isSelected)
         XCTAssertEqual(app.buttons.matching(identifier: "Close Tab").count, 2)
     }
 
