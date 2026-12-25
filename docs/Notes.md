@@ -18,7 +18,7 @@ Command-click or middle-click a file in the tree to open it in a new tab. **⌘T
 
 Right-click Zirconia’s Dock icon and choose **New Window** or **New Note**. Both commands use the most recently active window. If you’re on the welcome screen, **New Note** asks you to choose a folder first.
 
-Right-click a file or folder and choose **Move to Trash…** or press Delete on a selected file-tree row. The sheet names the item and defaults to **Cancel**. When the active file is removed, its tab stays open. Use **Back**, **⌘[**, or the mouse’s Back button to return to the previous available document.
+Right-click a file or folder and choose **Move to Trash** or press Delete on a selected file-tree row. By default, items go directly to the Trash. To ask first, open **Zirconia → Settings…** (⌘,) and turn on **Ask before moving items to the Trash**. The confirmation sheet defaults to **Cancel**. When the active file is removed, its tab stays open. Use **Back**, **⌘[**, or the mouse’s Back button to return to the previous available document.
 
 When two tabs show the same note, changes automatically appear in a clean tab. If there are competing changes, choose **Keep Editing**, **Reload from Disk** or **Replace on Disk**. Keep Editing preserves the version in your editor while you review it. Copy any material you want to keep before choosing which version to use.
 

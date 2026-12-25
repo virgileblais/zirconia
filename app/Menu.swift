@@ -63,6 +63,8 @@ extension Workspace {
             withTitle: "About Zirconia", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: "")
         app.separator()
+        app.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
+        app.separator()
         let services = app.branch("Services")
         NSApp.servicesMenu = services
         app.separator()
@@ -106,7 +108,7 @@ extension Workspace {
         file.separator()
         file.command("Rename", "pencil", key: "r", when: hasSelection) { $0.beginRename(Entry(path: $0.current)) }
         file.command("Toggle Favorite", "star", key: "d", when: hasSelection) { $0.favorite($0.current) }
-        file.command("Move to Trash…", "trash", when: canTrash) {
+        file.command("Move to Trash", "trash", when: canTrash) {
             if let item = $0.trashSelection { $0.trash(item) }
         }
         file.separator()

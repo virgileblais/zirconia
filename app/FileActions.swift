@@ -58,7 +58,7 @@ extension Workspace {
             if let url = self?.vault?.url(item.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         }
         menu.separator()
-        menu.entry("Move to Trash…", "trash") { [weak self] in self?.trash(item) }
+        menu.entry("Move to Trash", "trash") { [weak self] in self?.trash(item) }
         return menu
     }
 
@@ -267,6 +267,14 @@ extension Workspace {
             view.notice("This item has moved or is no longer available.")
             return
         }
+        func moveToTrash() {
+            do {
+                try manager.moveToTrash(target.url)
+                updatePaths { item.contains($0) ? nil : $0 }
+                session?.events([item.path])
+            } catch { show(error) }
+        }
+        guard prefs.confirmTrash else { return moveToTrash() }
         Self.trashConfirmation(for: item).beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn, let self, self.vault === vault else { return }
             guard self.saveAffectedEditors(item) else { return }
@@ -274,11 +282,7 @@ extension Workspace {
                 self.view.notice("The item changed while the dialog was open. Nothing was deleted.")
                 return
             }
-            do {
-                try FileManager.default.trashItem(at: target.url, resultingItemURL: nil)
-                self.updatePaths { item.contains($0) ? nil : $0 }
-                self.session?.events([item.path])
-            } catch { self.show(error) }
+            moveToTrash()
         }
     }
 

@@ -35,6 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ sender: NSApplication, open urls: [URL]) {
         if let manager { manager.open(urls) } else { launchURLs.append(contentsOf: urls) }
     }
+    @objc func showSettings(_ sender: Any?) {
+        manager?.settings.makeKeyAndOrderFront(nil)
+    }
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         // The Dock can invoke these while another app owns the key window.
         let menu = NSMenu()

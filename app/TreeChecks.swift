@@ -2,6 +2,39 @@ import AppKit
 
 extension Verification {
     func testTreeEdits(_ done: @escaping () -> Void) {
+        let item = Entry(path: "Trash check.md")
+        let url = app.fixture.appendingPathComponent(item.path)
+        let files = FileManager.default
+        do {
+            try Data("keep".utf8).write(to: url, options: .withoutOverwriting)
+        } catch {
+            check(false, error.localizedDescription)
+            return finish()
+        }
+        let settings = app.manager.settings
+        check(
+            settings.frame.width >= settings.confirmTrash.intrinsicContentSize.width
+                && settings.frame.height > settings.confirmTrash.intrinsicContentSize.height,
+            "Fit the deletion preference in Settings")
+        settings.confirmTrash.performClick(nil)
+        app.trash(item)
+        guard let sheet = app.window.attachedSheet else {
+            check(false, "Ask before moving items to the Trash when enabled")
+            return finish()
+        }
+        app.window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        after(0.4) {
+            self.check(files.fileExists(atPath: url.path), "Leave the file in place after cancelling deletion")
+            settings.confirmTrash.performClick(nil)
+            self.app.trash(item)
+            self.check(
+                self.app.window.attachedSheet == nil && !files.fileExists(atPath: url.path),
+                "Move a file to the Trash immediately with confirmation disabled")
+            self.testInlineNames(done)
+        }
+    }
+
+    private func testInlineNames(_ done: @escaping () -> Void) {
         guard let vault = app.vault else {
             finish()
             return
