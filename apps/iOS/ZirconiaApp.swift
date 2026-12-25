@@ -288,7 +288,12 @@ struct DocumentView: View {
                         Button("New Tab", systemImage: "plus.square.on.square") { space.newTab() }
                         if multiple {
                             Button("New Window", systemImage: "macwindow.badge.plus") {
-                                openWindow(value: tab.location)
+                                space.presentWindow(open: openWindow)
+                            }
+                            if space.tabs.count > 1 {
+                                Button("Move Tab to New Window", systemImage: "rectangle.portrait.and.arrow.forward") {
+                                    space.presentWindow(open: openWindow, move: true)
+                                }
                             }
                         }
                         OpenMenu(space: space)

@@ -57,6 +57,10 @@ enum Panel: Identifiable {
     func start(_ location: Location?) async {
         guard !started else { return }
         started = true
+        if let location, acceptWindow(location) {
+            booting = false
+            return
+        }
         let initial = location ?? Location.recent
         await restore(initial)
         if active == nil && initial.bookmark != nil {
@@ -103,7 +107,7 @@ enum Panel: Identifiable {
         let tab = makeTab(in: book)
         let path = location.single ? scope.url.lastPathComponent : location.path
         if !path.isEmpty, let url = try? book.url(path), FileManager.default.fileExists(atPath: url.path) {
-            await tab.open(path)
+            await tab.open(path, selection: location.caret)
         }
         guard request == token, previous === active, previous?.dirty != true else { return }
         if let previous, let index = tabs.firstIndex(where: { $0 === previous }) {
@@ -115,12 +119,15 @@ enum Panel: Identifiable {
         if location.newNote { await createNote() }
     }
 
-    private func makeTab(in book: Notebook) -> NoteTab {
+    func makeTab(in book: Notebook) -> NoteTab {
         let tab = NoteTab(book)
+        bind(tab)
+        return tab
+    }
+    func bind(_ tab: NoteTab) {
         tab.remember = { [weak self, weak tab] in
             if let tab, self?.active === tab { tab.location.remember() }
         }
-        return tab
     }
 
     func activate(_ tab: NoteTab) {
@@ -148,14 +155,7 @@ enum Panel: Identifiable {
             activate(tab)
             return
         }
-        tabs.remove(at: index)
-        if tabs.isEmpty {
-            let empty = makeTab(in: tab.book)
-            tabs = [empty]
-            activate(empty)
-        } else if active === tab {
-            activate(tabs[min(index, tabs.count - 1)])
-        }
+        detach(at: index)
     }
 
     func flush() {

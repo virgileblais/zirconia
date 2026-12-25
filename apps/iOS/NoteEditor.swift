@@ -87,6 +87,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
                 other.require(toFail: singleTap)
             }
         }
+        tab.editorView = self
         tab.paint = { [weak self] scroll in self?.render(scroll: scroll) }
         tab.focus = { [weak self] edit in
             if edit { self?.becomeFirstResponder() } else { self?.resignFirstResponder() }
@@ -96,7 +97,8 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     }
 
     func detach() {
-        if tab?.buffer === buffer {
+        if tab?.editorView === self {
+            tab?.editorView = nil
             tab?.paint = nil
             tab?.focus = nil
             tab?.editing = false

@@ -20,6 +20,8 @@ struct Location: Codable, Hashable {
     var single = false
     var path = ""
     var newNote = false
+    var windowID: UUID?
+    var caret: NSRange?
     static let sample = "Research/The color of light.md"
     private static let testing: String? = {
         #if DEBUG && targetEnvironment(simulator)

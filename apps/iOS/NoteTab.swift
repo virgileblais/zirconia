@@ -64,6 +64,7 @@ private struct Opened {
     var canUndo = false
     var canRedo = false
     var selected: NSRange = NSRange(location: 0, length: 0)
+    @ObservationIgnored weak var editorView: WritingView?
     @ObservationIgnored var paint: ((_ scroll: Bool) -> Void)?
     @ObservationIgnored var focus: ((_ edit: Bool) -> Void)?
     @ObservationIgnored var activity: (() -> Void)?
@@ -161,6 +162,7 @@ private struct Opened {
         canRedo = false
         target = MediaTarget("")
         paint = nil
+        editorView = nil
         focus = nil
         activity = nil
     }
