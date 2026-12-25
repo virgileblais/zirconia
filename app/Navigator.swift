@@ -20,14 +20,22 @@ private final class FileOutline: NSOutlineView {
 
     // row(at:) includes both source-list gutters and the indentation before a
     // nested item. Only the cell and a folder's disclosure control are targets.
-    func nodeRow(at locationInWindow: NSPoint) -> Int? {
+    func nodeHit(at locationInWindow: NSPoint) -> (row: Int, disclosure: Bool)? {
         let point = convert(locationInWindow, from: nil)
         guard !isHiddenOrHasHiddenAncestor, visibleRect.contains(point) else { return nil }
         let row = row(at: point)
-        guard row >= 0,
-            frameOfCell(atColumn: 0, row: row).contains(point) || frameOfOutlineCell(atRow: row).contains(point)
-        else { return nil }
-        return row
+        guard row >= 0 else { return nil }
+        if frameOfCell(atColumn: 0, row: row).contains(point) { return (row, false) }
+        return frameOfOutlineCell(atRow: row).contains(point) ? (row, true) : nil
+    }
+    @discardableResult func clearRange() -> Bool {
+        guard numberOfSelectedRows > 1 else { return false }
+        rangeAnchor = nil
+        deselectAll(nil)
+        return true
+    }
+    override func cancelOperation(_ sender: Any?) {
+        if !clearRange() { super.cancelOperation(sender) }
     }
     private func tryOpenTab(_ row: Int) -> Bool {
         guard let entry = (item(atRow: row) as? TreeNode)?.entry, !entry.directory else { return false }
@@ -35,7 +43,10 @@ private final class FileOutline: NSOutlineView {
         return true
     }
     override func mouseDown(with event: NSEvent) {
-        guard let end = nodeRow(at: event.locationInWindow) else { return }
+        guard let end = nodeHit(at: event.locationInWindow)?.row else {
+            clearRange()
+            return
+        }
         if event.modifierFlags.contains(.command) && tryOpenTab(end) { return }
         if event.modifierFlags.contains(.shift), selectedRow >= 0 {
             // Keep the original endpoint as the user extends, shrinks or
@@ -52,7 +63,7 @@ private final class FileOutline: NSOutlineView {
     }
     override func otherMouseDown(with event: NSEvent) {
         if event.buttonNumber == 2 {
-            guard let row = nodeRow(at: event.locationInWindow) else { return }
+            guard let row = nodeHit(at: event.locationInWindow)?.row else { return }
             if tryOpenTab(row) { return }
         }
         super.otherMouseDown(with: event)
@@ -76,12 +87,13 @@ private final class FileOutline: NSOutlineView {
     }
     var onKey: ((UInt16) -> Bool)?
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let i = nodeRow(at: event.locationInWindow), let node = item(atRow: i) as? TreeNode else {
+        guard let i = nodeHit(at: event.locationInWindow)?.row, let node = item(atRow: i) as? TreeNode else {
             return context?([])
         }
         return context?(isRowSelected(i) ? selectedEntries : [node.entry])
     }
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 && clearRange() { return }
         if onKey?(event.keyCode) != true { super.keyDown(with: event) }
     }
 }
@@ -159,6 +171,23 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     var favorites = [String]() { didSet { setupFavorites() } }
     var treeFocused: Bool { window?.firstResponder === tree && !scroll.isHidden && !isRenaming }
     var selectedEntries: [Entry] { tree.selectedEntries }
+
+    // Called before dispatch so blank areas that never take keyboard focus
+    // also end a range. Leave presses on selected rows to AppKit until it
+    // distinguishes a single click from a group drag or a context menu.
+    func prepareForClick(_ event: NSEvent) {
+        guard tree.numberOfSelectedRows > 1 else { return }
+        if let hit = tree.nodeHit(at: event.locationInWindow) {
+            if event.type == .leftMouseDown && event.modifierFlags.contains(.shift) { return }
+            if tree.isRowSelected(hit.row) {
+                if event.type == .rightMouseDown { return }
+                if event.type == .leftMouseDown && !event.modifierFlags.contains(.command) && !hit.disclosure {
+                    return
+                }
+            }
+        }
+        tree.clearRange()
+    }
     var selectedFolder: String {
         if tree.numberOfSelectedRows == 1, let item = (tree.item(atRow: tree.selectedRow) as? TreeNode)?.entry {
             return item.directory ? item.path : item.path.parentPath
@@ -793,6 +822,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         if let node = notification.userInfo?["NSObject"] as? TreeNode { expand.remove(node.entry.path) }
     }
     func beginSearch(_ query: String? = nil) {
+        tree.clearRange()
         window?.makeFirstResponder(search)
         if let query {
             search.stringValue = query

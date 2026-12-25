@@ -170,9 +170,11 @@ import simd
 
     private static func testTreeHitAreas(_ nav: Navigator) {
         let tree = nav.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSOutlineView }.first!
-        func event(_ point: NSPoint, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        func event(
+            _ point: NSPoint, _ flags: NSEvent.ModifierFlags = [], type: NSEvent.EventType = .leftMouseDown
+        ) -> NSEvent {
             NSEvent.mouseEvent(
-                with: .leftMouseDown, location: tree.convert(point, to: nil), modifierFlags: flags, timestamp: 0,
+                with: type, location: tree.convert(point, to: nil), modifierFlags: flags, timestamp: 0,
                 windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
         }
         var targets = [String]()
@@ -211,6 +213,47 @@ import simd
             }
         }
         precondition(opened == ["Light.md", "One/Two/Deep.md"])
+
+        let last = tree.frameOfCell(atColumn: 0, row: nav.row(for: "Light.md")!)
+        let inside = NSPoint(x: last.midX, y: last.midY)
+        let pair = ["Color.md", "Light.md"]
+        func selectPair() {
+            tree.selectRowIndexes([nav.row(for: "Color.md")!], byExtendingSelection: false)
+            let shift = event(inside, .shift)
+            nav.prepareForClick(shift)
+            tree.mouseDown(with: shift)
+            precondition(nav.selectedEntries.map(\.path) == pair)
+        }
+        selectPair()
+        nav.prepareForClick(event(inside))  // A potential group drag.
+        let context = event(inside, type: .rightMouseDown)
+        nav.prepareForClick(context)
+        _ = tree.menu(for: context)
+        precondition(targets == pair)
+        let escape = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+        tree.keyDown(with: escape)
+        precondition(nav.selectedEntries.isEmpty)
+
+        let other = tree.frameOfCell(atColumn: 0, row: nav.row(for: "One/Two/Deep.md")!)
+        let anotherNode = NSPoint(x: other.midX, y: other.midY)
+        for point in [
+            NSPoint(x: last.minX - 1, y: last.midY), NSPoint(x: last.maxX + 1, y: last.midY),
+            NSPoint(x: last.midX, y: last.maxY + 10), NSPoint(x: tree.bounds.maxX + 120, y: last.midY),
+            NSPoint(x: last.midX, y: -40), anotherNode,
+        ] {
+            selectPair()
+            nav.prepareForClick(event(point))
+            precondition(nav.selectedEntries.isEmpty)
+        }
+        selectPair()
+        let extend = event(anotherNode, .shift)
+        nav.prepareForClick(extend)
+        tree.mouseDown(with: extend)
+        precondition(nav.selectedEntries.map(\.path) == ["One/Two/Deep.md", "Color.md"])
+        tree.cancelOperation(nil)
+        precondition(nav.selectedEntries.isEmpty)
     }
 
     private static func testInlineLinks(_ vault: Vault) throws {
