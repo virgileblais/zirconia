@@ -71,6 +71,8 @@ final class Verification {
             guard let self else { return }
             self.app.didLoad = nil
             self.after(0.9) {
+                // The palette needs a formatting strip attached to a document window.
+                self.testToolbarCustomization(self.app.view.toolbar)
                 #if WINDOW_CAPTURES
                     if CommandLine.arguments.contains("--glass") {
                         self.captureWindows()
