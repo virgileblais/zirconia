@@ -14,7 +14,9 @@ Drag a file or directory onto a folder to move it. Drop it on the background of 
 
 Click **Collapse all folders** above the tree to close every expanded folder. Click the same button again to restore the previous set, including nested folders. Opening a folder manually starts a new set.
 
-Click a row in **Files**, then hold Shift and click a row above or below it. Zirconia selects both endpoints and every visible row between them. Shift-click again to adjust the range. A selected folder includes its contents, even when it’s collapsed. Press Delete to move the selection to the Trash.
+Click a file or folder in **Files**, then hold Shift and click another one above or below it. Zirconia selects both endpoints and every visible row between them. Shift-click again to adjust the range. Press Escape or click outside the selection to clear it. Clicking in the margins beside a row won’t open the file.
+
+A selected folder includes its contents, even when it’s collapsed. Press Delete to move the selection to the Trash.
 
 Drag the selection to a folder, or use **Copy** (⌘C) or **Cut** (⌘X), select the destination folder and press **Paste** (⌘V). You can also right-click the background of the tree and choose **Paste** to use the root. A copy gets a numbered name if necessary. Cut leaves the originals in place until you paste within the same open folder. Moves stop if a destination name is already taken. You can paste copied items into Finder, too.
 

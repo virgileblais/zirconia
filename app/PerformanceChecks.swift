@@ -126,7 +126,7 @@ final class PerformanceChecks {
         trace("Text input (30 edits): median \(ms(input[15])), maximum \(ms(input.last!))")
         let sorted = ticks.sorted()
         trace("16 ms main-loop timer: p95 \(ms(sorted[Int(Double(sorted.count)*0.95)])), worst \(ms(sorted.last!))")
-        vault.searching.async {
+        vault.searching.addOperation {
             let begin = self.now
             let found = try? vault.search("zircon99999")
             let elapsed = self.now - begin
@@ -195,7 +195,7 @@ final class PerformanceChecks {
         }
     }
     private func checkFolderPreview(in vault: Vault) {
-        vault.searching.async {
+        vault.searching.addOperation {
             let query = FolderQuery(
                 search: TextQuery(pattern: #"\bzircon(99999)\b"#, mode: .regex),
                 replacement: "sample$1", include: "**/*.md", exclude: "")

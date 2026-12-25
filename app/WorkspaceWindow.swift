@@ -30,6 +30,9 @@ final class WorkspaceWindow: NSWindow {
     // Handle these before hit testing so the sidebar, editor and native previews
     // all navigate the window that received the event.
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
+            workspace?.nav.prepareForClick(event)
+        }
         switch event.type {
         case .keyDown
         where event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "+"

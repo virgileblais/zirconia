@@ -1,8 +1,48 @@
 //! Folder search operators. SQL and FTS syntax are generated here, never
 //! taken from a note. Every user value crosses SQLite as a bound parameter.
 use crate::vault::{Entry, Result};
+use regex::RegexBuilder;
 use rusqlite::{Connection, functions::FunctionFlags, params_from_iter};
 use std::collections::VecDeque;
+
+// FTS5's snippet() scores windows around every match. A one-letter prefix in
+// a large file can spend seconds on just one preview. Keep FTS matching and
+// ranking, but take one short excerpt around the first hit in large bodies.
+pub(super) fn preview<'a>(
+    c: &Connection,
+    terms: impl Iterator<Item = &'a str>,
+) -> Result<&'static str> {
+    let pattern = terms.map(regex::escape).collect::<Vec<_>>().join("|");
+    let matcher = RegexBuilder::new(&pattern).case_insensitive(true).build()?;
+    c.create_scalar_function(
+        "z_excerpt",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        move |ctx| {
+            let text = ctx.get_raw(0).as_str()?;
+            let hit = matcher.find(text).map_or(0, |m| m.start());
+            let start = text[..hit]
+                .char_indices()
+                .rev()
+                .nth(47)
+                .map_or(0, |(i, _)| i);
+            let mut excerpt = String::new();
+            if start > 0 {
+                excerpt.push_str("… ");
+            }
+            let mut chars = text[start..].chars();
+            excerpt.extend(chars.by_ref().take(192));
+            if chars.next().is_some() {
+                excerpt.push_str(" …");
+            }
+            Ok(excerpt)
+        },
+    )?;
+    Ok(
+        "CASE WHEN f.size <= 32768 THEN snippet(search,1,char(1),char(2),' … ',18)
+        ELSE z_excerpt(search.body) END",
+    )
+}
 
 pub fn has_operators(q: &str) -> bool {
     q.contains(['"', '“', '”'])
@@ -320,6 +360,7 @@ pub fn search(c: &Connection, input: &str, limit: usize) -> Result<Vec<Entry>> {
         return Err("Unexpected closing parenthesis.".into());
     }
     let sql = if let Some(pattern) = filter.pattern() {
+        let preview = preview(c, query.highlights.iter().map(String::as_str))?;
         let argument = query.bind(pattern);
         let mut checks = filter.checks.concat();
         for item in filter.filters {
@@ -329,7 +370,7 @@ pub fn search(c: &Connection, input: &str, limit: usize) -> Result<Vec<Entry>> {
         // CROSS JOIN fixes the loop order. Read hits from one FTS cursor,
         // testing each hit's metadata until the requested page is full.
         format!(
-            "SELECT f.path,snippet(search,1,char(1),char(2),' … ',18)
+            "SELECT f.path,{preview}
             FROM search CROSS JOIN files f ON f.id=search.rowid
             WHERE search MATCH {argument}{checks} LIMIT {limit}"
         )
