@@ -6,7 +6,10 @@ import ZirconiaShared
 import ZirconiaStorage
 
 enum Panel: Identifiable {
-    case tabs, search, settings, info
+    case tabs, search, settings, info, font
+    case color(Bool)
+    case link(Bool)
+    case callout, customize
     var id: String { String(describing: self) }
 }
 
@@ -20,7 +23,13 @@ enum Panel: Identifiable {
     var panel: Panel?
     var importTypes: [UTType] = [.folder]
     var importing = false
-    var pendingOpen: Location?
+    var pickingAttachments = false
+    var editingBlock: Block?
+    func pickAttachments() {
+        pickingAttachments = true
+        importTypes = [.data]
+        importing = true
+    }
     var expanded = Set<String>()
     var collapsed = Set<String>()
     private var started = false
@@ -141,6 +150,7 @@ enum Panel: Identifiable {
     }
 
     func choose(folder: Bool) {
+        pickingAttachments = false
         importTypes = folder ? [.folder] : [.data]
         importing = true
     }

@@ -39,16 +39,35 @@ struct WindowView: View {
         .onOpenURL { space.openURL($0) }
         .onChange(of: phase) { _, phase in if phase != .active { space.flush() } }
         .fileImporter(
-            isPresented: $space.importing, allowedContentTypes: space.importTypes, allowsMultipleSelection: false
+            isPresented: $space.importing, allowedContentTypes: space.importTypes,
+            allowsMultipleSelection: space.pickingAttachments
         ) { outcome in
-            do { if let url = try outcome.get().first { space.openURL(url) } } catch {
+            do {
+                let list = try outcome.get()
+                if space.pickingAttachments {
+                    space.active?.attach(list.map(IncomingAttachment.file))
+                } else if let url = list.first {
+                    space.openURL(url)
+                }
+            } catch {
                 space.error = error.localizedDescription
             }
         }
-        .sheet(item: $space.panel) { panel in
+        .sheet(item: $space.panel, onDismiss: { space.editingBlock = nil }) { panel in
             NavigationStack {
                 Group {
                     switch panel {
+                    case .customize: CustomizeBar()
+                    case .link(let embed):
+                        if let tab = space.active { LinkPicker(space: space, tab: tab, embed: embed) }
+                    case .color(let highlight):
+                        if let b = space.active?.buffer { InkPicker(space: space, buffer: b, highlight: highlight) }
+                    case .font:
+                        if let b = space.active?.buffer { FontList(space: space, buffer: b) }
+                    case .callout:
+                        if let b = space.active?.buffer {
+                            CalloutPicker(space: space, buffer: b, block: space.editingBlock)
+                        }
                     case .tabs: TabList(space: space)
                     case .settings: Preferences()
                     case .search: QuickOpen(space: space)
@@ -122,6 +141,11 @@ struct DocumentView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if tab.editing, let buffer = tab.buffer, buffer.markdown {
+                FormattingBar(space: space, tab: tab, buffer: buffer)
+            }
+        }
         .navigationTitle(tab.title)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -168,6 +192,19 @@ struct DocumentView: View {
                                 !tab.canUndo)
                             Button("Redo", systemImage: "arrow.uturn.forward") { tab.buffer?.redo() }.disabled(
                                 !tab.canRedo)
+                        }
+                        if let buffer = tab.buffer, buffer.markdown {
+                            Menu("Format", systemImage: "textformat") { FormatMenu(space: space, buffer: buffer) }
+                            Menu("Links", systemImage: "link") {
+                                Button("Follow Link", systemImage: "arrow.up.right") { space.followAtCursor() }
+                                Button("Copy Link to Selection", systemImage: "link") { tab.copyLink() }
+                                Button("Copy Block Link", systemImage: "link.badge.plus") { tab.copyLink(block: true) }
+                            }
+                            Menu("Sections", systemImage: "list.bullet.indent") {
+                                Button("Toggle Section") { tab.fold() }
+                                Button("Fold All") { tab.fold(true) }
+                                Button("Unfold All") { tab.fold(false) }
+                            }
                         }
                         if size == .regular {
                             Toggle("Full Width", systemImage: "arrow.left.and.right", isOn: $tab.wide)

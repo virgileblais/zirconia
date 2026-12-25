@@ -261,6 +261,21 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     }
 
     override var undoManager: UndoManager? { nil }
+    override func paste(_ sender: Any?) {
+        let pasteboard = UIPasteboard.general
+        if buffer.markdown && pasteboard.hasImages && !pasteboard.hasStrings,
+            let image = pasteboard.image, let data = image.pngData()
+        {
+            tab?.attach([.image(data)])
+            return
+        }
+        if let text = pasteboard.string {
+            buffer.replace(projection.editingRange(selectedRange), with: text)
+            return
+        }
+        super.paste(sender)
+    }
+
     override func copy(_ sender: Any?) {
         guard let buffer, selectedRange.length > 0 else { return }
         let range = copyRange()
@@ -283,6 +298,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     }
     func textViewDidEndEditing(_ textView: UITextView) {
         tab?.editing = false
+        tab?.suggestions.clear()
         queueLine()
         if let tab { Task { await tab.save() } }
     }
@@ -293,6 +309,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         pendingEdit = nil
         guard markedTextRange == nil else { return true }
         if range == selectedRange {
+            if text == "\n" || text == "\t", tab?.suggestions.accept(buffer) == true { return false }
             if text == "\n", buffer.continueLine() { return false }
             if text == "\t", buffer.acceptAnswer() || buffer.indentList(outdent: false) { return false }
             if range.length > 0, buffer.surroundSelection(with: text) { return false }
@@ -360,7 +377,15 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         activityChanged()
     }
 
-    private func activityChanged() { tab?.activity?() }
+    private func activityChanged() {
+        guard let tab else { return }
+        tab.activity?()
+        if tab.editing && markedTextRange == nil { tab.suggestions.update(tab) }
+    }
+    override func unmarkText() {
+        super.unmarkText()
+        queueLine()
+    }
     private func queueLine() {
         guard !pending else { return }
         pending = true

@@ -96,7 +96,8 @@ private struct InlineCard: View {
             switch block.kind {
             case "callout":
                 Button {
-                    edit()
+                    space.editingBlock = block
+                    space.panel = .callout
                 } label: {
                     callout
                 }.buttonStyle(.plain)

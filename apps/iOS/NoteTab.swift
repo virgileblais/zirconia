@@ -35,6 +35,7 @@ private struct Opened {
 
 @MainActor @Observable final class NoteTab: Identifiable {
     let id = UUID()
+    let suggestions = Suggestions()
     let book: Notebook
     var path = ""
     var file: OpenFile?
@@ -132,6 +133,7 @@ private struct Opened {
     func clear() {
         autoSave?.cancel()
         parseJob?.cancel()
+        suggestions.clear()
         buffer?.changed = nil
         buffer = nil
         file = nil

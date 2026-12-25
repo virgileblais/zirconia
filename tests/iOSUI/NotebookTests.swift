@@ -57,4 +57,23 @@ final class NotebookTests: XCTestCase {
         waitForText("Summer light")
         waitForText("Green")
     }
+
+    func testFormattingCalculationsAndCompletion() {
+        button("new.note").tap()
+        waitForText("# ")
+        editor.typeText("Calculations\n\n12*8=")
+        button("answer").tap()
+        waitForText("12*8=96")
+        editor.typeText("\n\n[[Refr")
+        button("suggest.Research/Refraction.md").tap()
+        waitForText("Refraction.md")
+        editor.typeText("\n\n")
+        button("format.bold").tap()
+        waitForText("**text**")
+        editor.typeText("Reflection")
+        waitForText("**Reflection**")
+        screenshot("Formatting")
+        button("writing.undo").tap()
+        waitForText("**text**")
+    }
 }
