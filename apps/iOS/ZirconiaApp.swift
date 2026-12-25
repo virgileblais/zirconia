@@ -171,7 +171,7 @@ struct DocumentView: View {
             if tab.isEditor, let buffer = tab.buffer {
                 NoteEditor(space: space, tab: tab, buffer: buffer).id(ObjectIdentifier(buffer))
             } else if let url = tab.url {
-                FilePreview(url: url)
+                if tab.kind == .model { ModelPreview(url: url).id(url) } else { FilePreview(url: url) }
             } else {
                 Welcome(space: space)
             }

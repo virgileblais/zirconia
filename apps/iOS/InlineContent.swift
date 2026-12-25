@@ -203,28 +203,34 @@ struct EmbeddedFile: View {
     @State private var resolved: URL?
     @State private var loaded = false
     var body: some View {
-        Button {
-            if block.kind == "embed" {
-                space.follow(block.target)
+        Group {
+            if let resolved, FileKind(resolved.path) == .model {
+                ModelPreview(url: resolved, embedded: true).id(resolved).clipShape(RoundedRectangle(cornerRadius: 16))
             } else {
-                tab.select(NSRange(location: block.start, length: 0), edit: true)
-            }
-        } label: {
-            Group {
-                if let resolved, FileKind(resolved.path) == .image {
-                    LocalPicture(url: resolved)
-                } else if !loaded {
-                    ProgressView()
-                } else {
-                    let kind = FileKind(block.target)
-                    Label(block.target, systemImage: kind.symbol)
-                        .font(.callout).lineLimit(3).padding()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color(uiColor: .subtle), in: RoundedRectangle(cornerRadius: 16))
+                Button {
+                    if block.kind == "embed" {
+                        space.follow(block.target)
+                    } else {
+                        tab.select(NSRange(location: block.start, length: 0), edit: true)
+                    }
+                } label: {
+                    Group {
+                        if let resolved, FileKind(resolved.path) == .image {
+                            LocalPicture(url: resolved)
+                        } else if !loaded {
+                            ProgressView()
+                        } else {
+                            let kind = FileKind(block.target)
+                            Label(block.target, systemImage: kind.symbol)
+                                .font(.callout).lineLimit(3).padding()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(Color(uiColor: .subtle), in: RoundedRectangle(cornerRadius: 16))
+                        }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
                 }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                .buttonStyle(.plain)
+            }
         }
-        .buttonStyle(.plain)
         .task(id: block.target) {
             defer { loaded = true }
             let from = tab.path

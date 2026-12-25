@@ -174,4 +174,19 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(source.waitForExistence(timeout: 6))
         XCTAssertTrue((source.value as? String)?.contains("Prism") == true)
     }
+
+    func testModelCamera() {
+        openNote("Field notes.md")
+        waitForText("Glass prism")
+        button("model.align").tap()
+        button("Front").tap()
+        button("model.fit").tap()
+        button("model.home").tap()
+        screenshot("Model in note")
+        openNote("Attachments/Prism.obj")
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 7))
+        button("model.cube").swipeLeft()
+        button("model.fit").tap()
+        screenshot("Standalone model")
+    }
 }
