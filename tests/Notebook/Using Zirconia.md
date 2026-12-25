@@ -14,7 +14,7 @@ Type `12*8=` and press Tab to accept **96**. Define `speed = 12` on its own line
 
 ## Navigation
 
-- **⌘P** finds a file by name.
+- **⌘P** finds a file by name, path or text in the file.
 - **⌘⇧F** searches the open folder. Try `#optics` or `property:status=In progress`. **⌘F** searches this file.
 - **⌘K** inserts a link. Type `[[` to see suggestions at the caret and press Tab to accept the highlighted file. Hold Option while clicking a link to edit it.
 - **⌘⌥←** toggles the current section. **⌘⌥⇧←** folds all headings and **⌘⌥⇧→** unfolds them.

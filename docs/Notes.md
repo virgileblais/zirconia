@@ -96,7 +96,9 @@ Raw shows an accepted result as `12*8=96<!--calc-->`. Remove just the comment in
 
 ## Searching a folder
 
-**⌘P** searches names and paths. **⇧⌘F** searches the index of names and content. Use uppercase operators. `NOT` binds first, then `AND`, then `OR`. A space between terms implies `AND`. Add parentheses to group alternatives. Quoted phrases keep punctuation and accents and ignore case.
+**⌘P** opens Quick Open. Filename and path matches appear first, followed by files with matching text and a short excerpt. Each file appears once. Choose a content match to jump to the matching text. Leave the field empty to see recently modified files.
+
+**⇧⌘F** focuses **Search** in the sidebar. Both searches use the folder index. Use uppercase operators. `NOT` binds first, then `AND`, then `OR`. A space between terms implies `AND`. Add parentheses to group alternatives. Quoted phrases keep punctuation and accents and ignore case.
 
 | Query | Finds |
 | --- | --- |

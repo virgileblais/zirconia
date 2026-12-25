@@ -178,7 +178,7 @@ import simd
             }
             if !ready() { throw AppError("Timed out waiting for " + description) }
         }
-        let body = String(repeating: "alpha ", count: 80_000) + "nightfall"
+        let body = String(repeating: "alpha ", count: 80_000) + "nightfall · blue light"
         try Data(body.utf8).write(to: vault.url("Large.txt"))
         try vault.refresh(["Large.txt"])
         // Hold all content readers. Exercise Quick Open's actual result list
@@ -191,23 +191,38 @@ import simd
         quick.layoutSubtreeIfNeeded()
         var opened = [String]()
         quick.activated = { opened.append($0.path) }
-        quick.request.search("", vault: vault, names: true)
-        try wait("Quick Open's initial list") { !quick.request.isPending }
+        quick.searchFiles("", vault: vault, includeContents: true)
+        try wait("Quick Open's initial list") { !quick.isPending }
         precondition(quick.matches.count == 5)
-        quick.request.search("nightfall", vault: vault, names: true)
-        try wait("a filename-only lookup") { !quick.request.isPending }
+        quick.searchFiles("nightfall", vault: vault, includeContents: false)
+        try wait("a filename-only lookup") { !quick.isPending }
         precondition(quick.matches.isEmpty && quick.request.message == "No matches")
-        quick.request.search("col", vault: vault, names: true)
+        quick.searchFiles("col", vault: vault, includeContents: true)
         quick.openSelected()
-        quick.request.search("One/Two/de", vault: vault, names: true)
+        quick.searchFiles("One/Two/de", vault: vault, includeContents: true)
         quick.openSelected()
         try wait("Quick Open's newest query") { !quick.request.isPending }
-        precondition(opened == ["One/Two/Deep.md"] && sidebar.request.isPending)
+        precondition(opened == ["One/Two/Deep.md"] && quick.isPending && sidebar.request.isPending)
+        quick.searchFiles("nightfall", vault: vault, includeContents: true)
+        quick.openSelected()
+        try wait("the name lookup ahead of the content lookup") { !quick.request.isPending }
+        precondition(quick.isPending && opened.count == 1)
         nav.beginSearch("nightfall")
         vault.searching.isSuspended = false
-        try wait("the updated sidebar query") { !sidebar.request.isPending }
+        try wait("the content results") { !sidebar.request.isPending && !quick.isPending }
+        precondition(opened == ["One/Two/Deep.md", "Large.txt"])
+        precondition(quick.matches.first?.target == "nightfall")
         precondition(sidebar.matches.map(\.path) == ["Large.txt"])
         precondition(sidebar.matches[0].snippet.contains("nightfall"))
+        quick.searchFiles("light", vault: vault, includeContents: true)
+        try wait("filename and body matches") { !quick.isPending }
+        precondition(quick.matches.map(\.path) == ["Light.md", "Large.txt"])
+        precondition(quick.matches[0].target.isEmpty && quick.matches[1].snippet.contains("blue light"))
+        quick.searchFiles("\"blue light\"", vault: vault, includeContents: true)
+        try wait("the quoted match") { !quick.isPending }
+        precondition(quick.matches.first?.target == "blue light")
+        quick.discard()
+        precondition(quick.matches.isEmpty && !quick.isPending)
     }
 
     private static func testTreeHitAreas(_ nav: Navigator) {
