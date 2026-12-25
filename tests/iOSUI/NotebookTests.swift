@@ -425,6 +425,43 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(app.textFields["quick.input"].firstMatch.waitForExistence(timeout: 7))
     }
 
+    func testReaderZoomAfterQuickOpen() {
+        let picture = element("picture")
+        XCTAssertTrue(picture.waitForExistence(timeout: 12))
+        button("quick.open").tap()
+        let search = app.textFields["quick.input"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        button("Close").tap()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 8))
+        _ = visibleButton("new.note")
+
+        // The embedded picture moves down when the preceding text grows.
+        // Its own magnification must stay unchanged while the reader zooms.
+        let start = picture.frame.minY
+        func waitForLayout(enlarged: Bool) {
+            let changed = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in
+                    MainActor.assumeIsolated {
+                        let delta = picture.frame.minY - start
+                        return enlarged ? delta > 1 : abs(delta) <= 1
+                    }
+                }, object: picture)
+            XCTAssertEqual(XCTWaiter().wait(for: [changed], timeout: 8), .completed)
+            waitForValue("100%", of: picture)
+        }
+        shortcut("=")
+        waitForLayout(enlarged: true)
+        shortcut("0")
+        waitForLayout(enlarged: false)
+        picture.doubleTap()
+        waitForValue("200%", of: picture)
+        shortcut("-")
+        waitForValue("160%", of: picture)
+        shortcut("0")
+        waitForValue("100%", of: picture)
+    }
+
     func testRangeSelectionInFiles() {
         button("document.menu").tap()
         button("Show in Files").tap()

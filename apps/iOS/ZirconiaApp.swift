@@ -26,11 +26,13 @@ struct WindowView: View {
     @Environment(\.supportsMultipleWindows) private var multipleWindows
     @State private var space = Workspace()
     @AppStorage("appearance") private var appearance = 0
+    @AppStorage("pointSize") private var pointSize = 17.0
+    @State private var zoomedSize: Double?
     @Environment(\.horizontalSizeClass) private var size
 
     @ViewBuilder private var detail: some View {
         if let tab = space.active {
-            DocumentView(space: space, tab: tab).id(tab.id)
+            DocumentView(space: space, tab: tab, points: zoomedSize ?? pointSize).id(tab.id)
         } else if space.booting {
             ProgressView("Opening notebook…")
         } else {
@@ -58,7 +60,11 @@ struct WindowView: View {
                 }
             }
         }
-        .background(NotebookCommands(space: space).frame(width: 0, height: 0))
+        .background(
+            NotebookCommands(space: space, pointSize: pointSize, zoomedSize: $zoomedSize)
+                .frame(width: 0, height: 0)
+        )
+        .onChange(of: pointSize) { zoomedSize = nil }
         .onChange(of: size, initial: true) { _, value in space.narrow = value == .compact }
         .tint(.accentColor)
         .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
@@ -190,13 +196,14 @@ struct Welcome: View {
 struct DocumentView: View {
     let space: Workspace
     @Bindable var tab: NoteTab
+    let points: Double
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiple
     @Environment(\.horizontalSizeClass) private var size
     var body: some View {
         Group {
             if tab.isEditor, let buffer = tab.buffer {
-                NoteEditor(space: space, tab: tab, buffer: buffer).id(ObjectIdentifier(buffer))
+                NoteEditor(space: space, tab: tab, buffer: buffer, points: points).id(ObjectIdentifier(buffer))
             } else if let url = tab.url {
                 MediaPreview(url: url, path: tab.path, target: tab.target, focus: tab.previewFocus).id(url)
             } else {

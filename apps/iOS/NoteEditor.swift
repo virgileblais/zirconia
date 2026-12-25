@@ -8,7 +8,7 @@ struct NoteEditor: UIViewRepresentable {
     let space: Workspace
     let tab: NoteTab
     let buffer: NoteBuffer
-    @AppStorage("pointSize") private var points = 17.0
+    let points: Double
     @Environment(\.dynamicTypeSize) private var typeSize
 
     func makeUIView(context: Context) -> WritingView {
@@ -364,6 +364,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
 
     func textViewDidBeginEditing(_ textView: UITextView) {
         if let tab, tab.find.visible { tab.find.close(tab) }
+        tab?.previewFocus.selected = nil
         tab?.editing = true
         queueLine()
     }
@@ -412,6 +413,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         let changes = TextPatch.reconcile(patches, result: textStorage.string, requested: requested, in: &projection)
         patches.removeAll(keepingCapacity: true)
         let selection = projection.rawRange(selectedRange)
+        tab?.previewFocus.selected = nil
         buffer.type(changes, selection: selection)
         revision = buffer.revision
         styledRegion = nil
