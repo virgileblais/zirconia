@@ -112,6 +112,7 @@ import simd
 
     private static func testSearch(sidebarOnly: Bool = false) throws {
         let nav = Navigator(frame: NSRect(x: 0, y: 0, width: 230, height: 640))
+        precondition(nav.search.placeholderString == "Search" && nav.search.accessibilityLabel() == "Search")
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("ViewChecks-\(UUID().uuidString)")
         let folder = path.appendingPathComponent("Notes")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
