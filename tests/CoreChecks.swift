@@ -296,6 +296,14 @@ import Foundation
             fatalError("Accepted non-image clipboard bytes")
         } catch is AppError {}
         precondition(!FileManager.default.fileExists(atPath: v.url("Attachments").path))
+        let external = path.appendingPathComponent("Image.bin")
+        let imported = Data([0, 1, 2, 3])
+        try imported.write(to: external)
+        for expected in ["Attachments/Image.bin", "Attachments/Image 2.bin"] {
+            let stored = try AttachmentStore.store(.file(external), into: v)
+            precondition(stored == expected && (try? Data(contentsOf: v.url(stored))) == imported)
+        }
+        try FileManager.default.removeItem(at: v.url("Attachments"))
         let scan = try v.scan()
         precondition(scan.total == 1)
         let found = try v.search("waves")
