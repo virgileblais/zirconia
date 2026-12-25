@@ -59,12 +59,12 @@ extension Workspace {
         }
         menu.entry("Change Icon…", "paintpalette") { [weak self] in self?.customIcon(item) }
         menu.entry("Rename", "pencil") { [weak self] in self?.beginRename(item) }
-        menu.entry("Move…", "folder") { [weak self] in self?.move(item) }
         addSelectionCommands(items, to: menu)
         return menu
     }
 
     private func addSelectionCommands(_ items: [Entry], to menu: NSMenu) {
+        menu.entry("Move…", "folder") { [weak self] in self?.move(items) }
         menu.entry("Show in Finder", "arrow.up.right.square") { [weak self] in
             guard let vault = self?.vault else { return }
             NSWorkspace.shared.activateFileViewerSelecting(items.map { vault.url($0.path) })
@@ -185,7 +185,7 @@ extension Workspace {
         relocate(item, to: path)
     }
 
-    private func move(_ item: Entry) {
+    private func move(_ items: [Entry]) {
         guard let vault else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -195,11 +195,13 @@ extension Workspace {
         panel.message = "Choose a destination inside this folder. Existing links keep their original targets."
         panel.prompt = "Move Here"
         guard panel.runModal() == .OK, let dir = panel.url else { return }
-        guard let path = vault.relative(dir.appendingPathComponent(item.name)) else {
+        let folder =
+            dir.standardizedFileURL.resolvingSymlinksInPath().path == vault.root.path ? "" : vault.relative(dir)
+        guard let folder, let moves = FileSelection(items).moves(into: folder) else {
             view.notice("Choose a destination inside the open folder.")
             return
         }
-        relocate(item, to: path)
+        relocate(moves)
     }
     private func saveAffectedEditors(_ selection: FileSelection) -> Bool {
         guard let session else { return false }
@@ -222,27 +224,67 @@ extension Workspace {
     }
 
     @discardableResult func relocate(_ item: Entry, to path: String, matching expected: OpenFile? = nil) -> Bool {
-        guard let vault, !item.path.isEmpty, path != item.path else { return false }
-        guard !item.contains(path.parentPath), vault.relative(vault.url(item.path)) == item.path,
-            vault.validDestination(path, from: item.path)
-        else {
-            view.notice("Invalid destination")
-            return false
-        }
-        guard saveAffectedEditors(FileSelection([item])) else { return false }
-        do {
-            try coordinatedMove(from: vault.url(item.path), to: vault.url(path), matching: expected)
-            updatePaths { value in
-                item.contains(value) ? path + value.dropFirst(item.path.count) : value
+        guard path != item.path else { return false }
+        return relocate([FileMove(item: item, destination: path)], matching: expected)
+    }
+
+    @discardableResult func relocate(_ moves: [FileMove], matching expected: OpenFile? = nil) -> Bool {
+        guard let vault, !moves.isEmpty else { return false }
+        let selection = FileSelection(moves.map(\.item))
+        guard saveAffectedEditors(selection) else { return false }
+        // Check the complete batch before moving anything. A collapsed
+        // destination may contain names that the outline hasn't loaded.
+        var targets = [FileTarget]()
+        var names = Set<String>()
+        let caseSensitive =
+            moves.count > 1
+            && (try? vault.root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
+                .volumeSupportsCaseSensitiveNames == true
+        for move in moves {
+            let item = move.item
+            let path = move.destination
+            guard let target = FileTarget(item, in: vault), !item.contains(path.parentPath),
+                vault.validDestination(path, from: item.path)
+            else {
+                view.notice("An item has moved or the destination is invalid.")
+                return false
             }
-            session?.events([item.path, path])
+            if moves.count > 1 {
+                var info = stat()
+                guard names.insert(caseSensitive ? path : path.lowercased()).inserted,
+                    lstat(vault.url(path).path, &info) != 0 && errno == ENOENT
+                else {
+                    view.notice("“\(item.name)” already exists in that folder.")
+                    return false
+                }
+            }
+            targets.append(target)
+        }
+        var moved = [String: String]()
+        defer {
+            if !moved.isEmpty {
+                updatePaths { value in
+                    guard let root = selection.root(of: value), let path = moved[root] else { return value }
+                    return path + value.dropFirst(root.count)
+                }
+                session?.events(Array(moved.keys) + moved.values)
+            }
+        }
+        var name = ""
+        do {
+            for (move, target) in zip(moves, targets) {
+                name = Entry(path: move.destination).name
+                guard FileTarget(move.item, in: vault) == target else { throw StorageIssue.conflict }
+                try coordinatedMove(from: target.url, to: vault.url(move.destination), matching: expected)
+                moved[move.item.path] = move.destination
+            }
             return true
         } catch StorageIssue.conflict {
-            view.notice("The note changed on disk. Its name was left unchanged.")
+            view.notice("An item changed on disk. Its name was left unchanged.")
             checkExternalChange()
             return false
         } catch CocoaError.fileWriteFileExists {
-            view.notice("“\(Entry(path: path).name)” already exists in that folder.")
+            view.notice("“\(name)” already exists in that folder.")
             return false
         } catch {
             show(error)
@@ -281,7 +323,7 @@ extension Workspace {
         // Finish our own atomic writes before capturing the file identity.
         // A pending autosave can legitimately replace the inode.
         guard saveAffectedEditors(selection) else { return }
-        let targets = selection.items.compactMap { TrashTarget($0, in: vault) }
+        let targets = selection.items.compactMap { FileTarget($0, in: vault) }
         guard targets.count == selection.items.count else {
             view.notice("An item has moved or is no longer available.")
             return
@@ -290,7 +332,7 @@ extension Workspace {
         Self.trashConfirmation(for: selection.items).beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn, let self, self.vault === vault else { return }
             guard self.saveAffectedEditors(selection) else { return }
-            guard selection.items.compactMap({ TrashTarget($0, in: vault) }) == targets else {
+            guard selection.items.compactMap({ FileTarget($0, in: vault) }) == targets else {
                 self.view.notice("An item changed while the dialog was open. Nothing was deleted.")
                 return
             }
@@ -298,13 +340,13 @@ extension Workspace {
         }
     }
 
-    private func moveToTrash(_ selection: FileSelection, targets: [TrashTarget]) {
+    private func moveToTrash(_ selection: FileSelection, targets: [FileTarget]) {
         guard let vault else { return }
         var removed = [Entry]()
         var failure: Error?
         for (item, target) in zip(selection.items, targets) {
             do {
-                guard TrashTarget(item, in: vault) == target else { throw StorageIssue.conflict }
+                guard FileTarget(item, in: vault) == target else { throw StorageIssue.conflict }
                 try manager.moveToTrash(target.url)
                 removed.append(item)
             } catch {

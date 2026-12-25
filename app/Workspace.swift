@@ -148,7 +148,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
         nav.onRename = { [weak self] item, name in self?.rename(item, to: name) }
         nav.onTrash = { [weak self] items in self?.trash(items) }
-        nav.onMove = { [weak self] item, path in self?.relocate(item, to: path) ?? false }
+        nav.onMove = { [weak self] moves in self?.relocate(moves) ?? false }
         nav.onSort = { [weak self] order in
             guard let self else { return }
             self.prefs.set(try? JSONEncoder().encode(order), forKey: self.key + "fileOrder")

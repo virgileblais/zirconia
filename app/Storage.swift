@@ -23,7 +23,7 @@ func isLocalFile(_ url: URL) -> Bool {
 
 // A sheet can stay open while a sync provider moves or replaces its target.
 // Identify the entry without opening the file or hydrating its contents.
-struct TrashTarget: Equatable {
+struct FileTarget: Equatable {
     let url: URL
     private let device: dev_t
     private let inode: ino_t

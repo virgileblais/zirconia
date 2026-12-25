@@ -36,6 +36,7 @@ import AppKit
         app.nav.expandFolders(["A"])
         try wait(for: "the expanded folder") { self.tree.numberOfRows == 6 }
         try testRangeSelection()
+        try testMoves()
         print("File tree checks passed")
     }
 
@@ -92,5 +93,44 @@ import AppKit
         tree.keyDown(with: key)
         precondition(!exists("A") && !exists("B") && !exists("Added.md") && !exists("C.md"))
         precondition(exists("D.md") && exists("E.md") && app.current.isEmpty)
+    }
+
+    private func testMoves() throws {
+        let nav = app.nav
+        for path in ["Source/Sub", "Destination"] {
+            try files.createDirectory(at: url(path), withIntermediateDirectories: true)
+        }
+        try Data("child".utf8).write(to: url("Source/Sub/Note.md"))
+        try Data("existing".utf8).write(to: url("Destination/D.md"))
+        nav.refreshRoot()
+        try wait(for: "the move destinations") { nav.row(for: "Source") != nil }
+        nav.expandFolders(["Source", "Source/Sub"])
+        try wait(for: "the nested file") { nav.row(for: "Source/Sub/Note.md") != nil }
+        let paths = ["Source", "Source/Sub", "Source/Sub/Note.md", "D.md"]
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let writers = paths.compactMap { path in
+            nav.outlineView(tree, pasteboardWriterForItem: tree.item(atRow: nav.row(for: path)!)!)
+        }
+        precondition(board.writeObjects(writers) && nav.dragSources(from: board) == paths)
+        precondition(nav.dropMoves(paths, in: "Source/Sub") == nil)
+        precondition(!nav.drop(paths, in: "Destination"))
+        precondition(exists("Source/Sub/Note.md") && exists("D.md") && !exists("Destination/Source"))
+        precondition((try? Data(contentsOf: url("Destination/D.md"))) == Data("existing".utf8))
+        try files.removeItem(at: url("Destination/D.md"))
+        let other = manager.makeWorkspace()
+        precondition(other.use(directory, path: "Source/Sub/Note.md"))
+        app.open("D.md")
+        try wait(for: "both editors") { self.app.loaded && other.loaded }
+        nav.icons["D.md"] = FileIcon(symbol: "bookmark", color: "yellow")
+        app.favorite("Source/Sub/Note.md")
+        other.editor.replace(NSRange(location: 0, length: 5), with: "edited")
+        precondition(nav.drop(paths, in: "Destination"))
+        precondition(app.current == "Destination/D.md" && other.current == "Destination/Source/Sub/Note.md")
+        precondition(!exists("Source") && !exists("D.md") && exists("Destination/D.md"))
+        precondition((try? Data(contentsOf: url(other.current))) == Data("edited".utf8))
+        precondition(other.nav.icons[app.current]?.symbol == "bookmark" && nav.favorites.contains(other.current))
+        try wait(for: "the moved files") { self.app.loaded && other.loaded && nav.row(for: other.current) != nil }
+        other.window.close()
     }
 }

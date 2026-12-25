@@ -104,7 +104,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     var isRenaming: Bool { renameTarget != nil }
     var onRename: ((Entry, String) -> Void)?
     var onTrash: (([Entry]) -> Void)?
-    var onMove: ((Entry, String) -> Bool)?
+    var onMove: (([FileMove]) -> Bool)?
     private let dragType = NSPasteboard.PasteboardType("com.virgileblais.Zirconia.tree-node")
     var openItem: ((String) -> Void)?
     var openTab: ((String) -> Void)?
@@ -665,27 +665,33 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         pasteboardItem.setString(node.entry.path, forType: dragType)
         return pasteboardItem
     }
-    private func dragSource(_ info: NSDraggingInfo) -> String? {
+    private func dragSources(_ info: NSDraggingInfo) -> [String]? {
         guard info.draggingSource as? NSOutlineView === tree else { return nil }
-        return info.draggingPasteboard.string(forType: dragType)
+        return dragSources(from: info.draggingPasteboard)
+    }
+    func dragSources(from board: NSPasteboard) -> [String]? {
+        guard let items = board.pasteboardItems else { return nil }
+        let paths = items.compactMap { $0.string(forType: dragType) }
+        return paths.count == items.count ? paths : nil
     }
     private func dropFolder(_ proposed: Any?) -> TreeNode? {
         guard let node = proposed as? TreeNode else { return root }
         return node.entry.directory ? node : find(node.entry.path.parentPath)
     }
-    func dropDestination(_ source: String, in folder: String) -> String? {
-        guard !source.isEmpty, let item = find(source)?.entry, let target = find(folder),
-            target.entry.directory, folder != source.parentPath, !item.contains(folder)
+    func dropMoves(_ sources: [String], in folder: String) -> [FileMove]? {
+        let entries = sources.compactMap { find($0)?.entry }
+        guard entries.count == sources.count, let target = find(folder), target.entry.directory,
+            let moves = FileSelection(entries).moves(into: folder),
+            moves.allSatisfy({ target.lookup[$0.destination] == nil })
         else { return nil }
-        let destination = folder.ns.appendingPathComponent(item.name)
-        return target.lookup[destination] == nil ? destination : nil
+        return moves
     }
     func outlineView(
         _ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
         proposedChildIndex index: Int
     ) -> NSDragOperation {
-        guard let source = dragSource(info), let folder = dropFolder(item),
-            dropDestination(source, in: folder.entry.path) != nil
+        guard let sources = dragSources(info), let folder = dropFolder(item),
+            dropMoves(sources, in: folder.entry.path) != nil
         else { return [] }
         outlineView.setDropItem(folder === root ? nil : folder, dropChildIndex: NSOutlineViewDropOnItemIndex)
         return .move
@@ -693,13 +699,11 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int)
         -> Bool
     {
-        guard let source = dragSource(info), let folder = dropFolder(item) else { return false }
-        return drop(source, in: folder.entry.path)
+        guard let sources = dragSources(info), let folder = dropFolder(item) else { return false }
+        return drop(sources, in: folder.entry.path)
     }
-    func drop(_ source: String, in folder: String) -> Bool {
-        guard let path = dropDestination(source, in: folder), let entry = find(source)?.entry,
-            onMove?(entry, path) == true
-        else { return false }
+    func drop(_ sources: [String], in folder: String) -> Bool {
+        guard let moves = dropMoves(sources, in: folder), onMove?(moves) == true else { return false }
         if !folder.isEmpty { expandFolders([folder]) }
         return true
     }
