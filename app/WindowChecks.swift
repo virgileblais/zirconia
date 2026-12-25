@@ -174,7 +174,30 @@ extension Verification {
             opened.count == 2 && Set(opened.map(\.current)) == Set(paths) && opened.allSatisfy { $0.vault === vault }
                 && app.current == original, "Finder opens every distinct file in its enclosing vault")
         for workspace in opened { workspace.window.performClose(nil) }
+        testDockMenu()
         testImportQuit()
+    }
+
+    private func testDockMenu() {
+        guard let delegate = NSApp.delegate as? AppDelegate, let menu = delegate.applicationDockMenu(NSApp),
+            let window = menu.item(withTitle: "New Window"), let note = menu.item(withTitle: "New Note")
+        else {
+            check(false, "Offer New Window and New Note in the Dock")
+            return
+        }
+        let original = app.current
+        menu.performActionForItem(at: menu.index(of: window))
+        guard let other = app.manager.workspaces.last, other !== app else {
+            check(false, "Open a separate window from the Dock")
+            return
+        }
+        defer { other.window.performClose(nil) }
+        check(other.current == original && other.session === app.session, "Duplicate the front workspace from the Dock")
+        menu.performActionForItem(at: menu.index(of: note))
+        check(
+            app.current == original && other.current != original && other.current.parentPath == original.parentPath
+                && other.fileURL(other.current, notify: false) != nil,
+            "Create a note from the Dock in the most recent window without a key window")
     }
 
     private func testImportQuit() {

@@ -16,6 +16,8 @@ Click a folder in the top-left breadcrumb trail to reveal it in the sidebar. The
 
 Command-click or middle-click a file in the tree to open it in a new tab. **⌘T** creates a blank tab in the same folder. Use **Window → Move Tab to New Window** to split a tab out. **⌥⌘N** duplicates the current view in a second window. Each tab keeps its own selection, navigation and undo history. Use **⌘O** to change folders in the active tab.
 
+Right-click Zirconia’s Dock icon and choose **New Window** or **New Note**. Both commands use the most recently active window. If you’re on the welcome screen, **New Note** asks you to choose a folder first.
+
 Right-click a file or folder and choose **Move to Trash…** or press Delete on a selected file-tree row. The sheet names the item and defaults to **Cancel**. When the active file is removed, its tab stays open. Use **Back**, **⌘[**, or the mouse’s Back button to return to the previous available document.
 
 When two tabs show the same note, changes automatically appear in a clean tab. If there are competing changes, choose **Keep Editing**, **Reload from Disk** or **Replace on Disk**. Keep Editing preserves the version in your editor while you review it. Copy any material you want to keep before choosing which version to use.
