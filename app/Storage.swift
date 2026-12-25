@@ -48,6 +48,10 @@ struct FileTarget: Equatable {
         url.standardizedFileURL.resolvingSymlinksInPath().path == url.path
             && Self(url: url, directory: directory) == self
     }
+
+    func identifies(_ other: FileTarget) -> Bool {
+        device == other.device && inode == other.inode && directory == other.directory
+    }
 }
 
 struct FileText {

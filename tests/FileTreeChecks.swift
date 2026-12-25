@@ -38,6 +38,8 @@ import AppKit
         try testRangeSelection()
         try testMoves()
         try testClipboard()
+        try testCreationHistory()
+        try testCreationSafety()
         print("File tree checks passed")
     }
 
@@ -182,5 +184,70 @@ import AppKit
         perform(#selector(NSText.paste(_:)))
         precondition(exists("Source/D.md") && exists("Source/D 2.md") && !exists("D.md") && !exists("D 2.md"))
         precondition(!app.canPasteFiles && !tree.validateUserInterfaceItem(paste))
+    }
+
+    private func testCreationHistory() throws {
+        precondition(app.use(directory, blank: true) && !app.canUndo(redo: false))
+        app.create(in: "")
+        let note = app.current
+        precondition(exists(note) && app.canUndo(redo: false))
+        app.undo(redo: false)
+        precondition(!exists(note) && app.current.isEmpty && app.canUndo(redo: true))
+        app.undo(redo: true)
+        try wait(for: "the recreated note") { self.app.loaded && self.app.current == note }
+        let editor = app.editor
+        editor.replace(NSRange(location: 2, length: 0), with: "My Title")
+        precondition(app.flush() && exists("my-title.md"))
+        app.undo(redo: false)
+        precondition(editor.source == "# " && exists("my-title.md"))
+        app.undo(redo: false)
+        precondition(!exists("my-title.md") && !exists(note) && app.current.isEmpty)
+        app.undo(redo: true)
+        try wait(for: "the renamed note") { self.app.loaded && self.app.current == "my-title.md" }
+        editor.replace(NSRange(location: 2, length: 0), with: "\nBefore")
+        app.create(folder: true, in: "")
+        try wait(for: "the inline name") { self.app.nav.nameField?.currentEditor() != nil }
+        precondition(app.canUndo(redo: false))
+        app.undo(redo: false)
+        precondition(!exists("untitled-1") && !app.nav.isRenaming && editor.source.hasSuffix("Before"))
+        app.undo(redo: true)
+        precondition(exists("untitled-1"))
+        app.rename(Entry(path: "untitled-1", directory: true), to: "Moved")
+        editor.replace(NSRange(location: editor.source.units, length: 0), with: "After")
+        app.undo(redo: false)
+        precondition(editor.source.hasSuffix("Before") && exists("Moved"))
+        app.undo(redo: false)
+        precondition(!exists("Moved") && editor.source.hasSuffix("Before"))
+        app.undo(redo: false)
+        precondition(editor.source == "# ")
+        app.undo(redo: true)
+        precondition(editor.source.hasSuffix("Before") && !exists("Moved"))
+        app.undo(redo: true)
+        precondition(editor.source.hasSuffix("Before") && exists("Moved"))
+        app.undo(redo: true)
+        precondition(editor.source.hasSuffix("After"))
+    }
+
+    private func testCreationSafety() throws {
+        precondition(app.use(directory, blank: true) && !app.canUndo(redo: false))
+        app.create(folder: true, in: "", proposed: "Protected")
+        try Data().write(to: url("Protected/Child"))
+        app.undo(redo: false)
+        precondition(exists("Protected/Child") && !app.canUndo(redo: true))
+        try files.removeItem(at: url("Protected/Child"))
+        app.undo(redo: false)
+        precondition(!exists("Protected") && app.canUndo(redo: true))
+        try Data("new owner".utf8).write(to: url("Protected"))
+        app.undo(redo: true)
+        precondition((try? Data(contentsOf: url("Protected"))) == Data("new owner".utf8))
+        app.create(in: "", proposed: "New")
+        try wait(for: "the new file") { self.app.loaded && self.app.current == "New.md" }
+        try files.moveItem(at: url("New.md"), to: url("Original.md"))
+        try files.copyItem(at: url("Original.md"), to: url("New.md"))
+        app.undo(redo: false)
+        precondition(exists("Original.md") && exists("New.md") && !app.canUndo(redo: true))
+        let other = manager.makeWorkspace()
+        precondition(other.use(directory, blank: true) && !other.canUndo(redo: false))
+        other.window.close()
     }
 }

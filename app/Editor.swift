@@ -168,6 +168,10 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
     private var typingPatch: TextPatch?
     private var latestPatch: TextPatch?
+    // A folder can be created between two text edits without changing notes.
+    // Keep an undo boundary there, even for consecutive typed characters.
+    private(set) var undoDepth = 0
+    func endTypingGroup() { typingPatch = nil }
     private var pendingCalculation = false
     private var attachmentPositions = [UUID: NSRange]()
     private(set) var source = ""
@@ -310,6 +314,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         folds.removeAll()
         typingPatch = nil
         latestPatch = nil
+        undoDepth = 0
         pendingCalculation = false
         undo.removeAllActions()
         attachmentPositions.removeAll()
@@ -816,6 +821,7 @@ final class SourceEditor: Panel, NSTextViewDelegate {
             return
         }
         let original = source.slice(range)
+        undoDepth += undo.isUndoing ? -1 : 1
         let patch = TextPatch(NSRange(location: range.location, length: inserted.units))
         if !undo.isUndoing { patch.previous = latestPatch }
         latestPatch = patch

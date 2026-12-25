@@ -150,20 +150,12 @@ extension Workspace {
             let url = parentURL.appendingPathComponent(name)
             guard let path = vault.relative(url), path.parentPath == directory else { return }
             do {
-                if folder {
-                    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
-                } else {
-                    let content =
-                        FileKind(name) == .markdown
-                        ? (title == nil ? "# " : "# \(name.ns.deletingPathExtension)\n\n") : ""
-                    try Data(content.utf8).write(to: url, options: .withoutOverwriting)
-                }
-                session?.events([path])
-                if !folder {
-                    open(path, placeCaretAtEnd: true)
-                } else if title == nil {
-                    beginRename(Entry(path: path, directory: true))
-                }
+                let item = Entry(path: path, directory: folder)
+                let content =
+                    FileKind(name) == .markdown
+                    ? (title == nil ? "# " : "# \(name.ns.deletingPathExtension)\n\n") : ""
+                try writeCreation(item, contents: folder ? nil : Data(content.utf8), redo: false)
+                if folder && title == nil { beginRename(item) }
                 return
             } catch CocoaError.fileWriteFileExists where title == nil {
                 number += 1
@@ -223,6 +215,7 @@ extension Workspace {
         saveFileSettings()
         for workspace in session?.workspaces ?? [] {
             workspace.nav.updateExpandedPaths(transform)
+            workspace.creations.updatePaths(transform)
             workspace.updateHistoryPaths(transform)
         }
         if let last = prefs.string(forKey: key + "file") { prefs.set(transform(last), forKey: key + "file") }
@@ -322,18 +315,21 @@ extension Workspace {
         return sheet
     }
 
-    func trash(_ entries: [Entry]) {
+    func trash(_ entries: [Entry], undoingCreation: Bool = false) {
         let selection = FileSelection(entries)
         guard let vault, window.attachedSheet == nil, !selection.items.isEmpty else { return }
         // Finish our own atomic writes before capturing the file identity.
         // A pending autosave can legitimately replace the inode.
         guard saveAffectedEditors(selection) else { return }
+        // Flushing the last text undo may have just replaced the note.
+        let creation = undoingCreation ? creations.next(redo: false) : nil
+        if undoingCreation && creation?.item.path != selection.items.first?.path { return }
         let targets = selection.items.compactMap { FileTarget($0, in: vault) }
         guard targets.count == selection.items.count else {
             view.notice("An item has moved or is no longer available.")
             return
         }
-        guard prefs.confirmTrash else { return moveToTrash(selection, targets: targets) }
+        guard prefs.confirmTrash else { return moveToTrash(selection, targets: targets, undoing: creation) }
         Self.trashConfirmation(for: selection.items).beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn, let self, self.vault === vault else { return }
             guard self.saveAffectedEditors(selection) else { return }
@@ -341,12 +337,18 @@ extension Workspace {
                 self.view.notice("An item changed while the dialog was open. Nothing was deleted.")
                 return
             }
-            self.moveToTrash(selection, targets: targets)
+            self.moveToTrash(selection, targets: targets, undoing: creation)
         }
     }
 
-    private func moveToTrash(_ selection: FileSelection, targets: [FileTarget]) {
+    private func moveToTrash(
+        _ selection: FileSelection, targets: [FileTarget], undoing creation: CreationHistory.Creation?
+    ) {
         guard let vault else { return }
+        if let creation, targets.count != 1 || !creation.canRemove(targets[0]) {
+            view.notice("This item changed after creation. It was left in place.")
+            return
+        }
         var removed = [Entry]()
         var failure: Error?
         for (item, target) in zip(selection.items, targets) {
@@ -362,6 +364,7 @@ extension Workspace {
         if !removed.isEmpty {
             let deleted = FileSelection(removed)
             updatePaths { deleted.root(of: $0) == nil ? $0 : nil }
+            if let creation { creations.removed(creation) }
             session?.events(removed.map(\.path))
         }
         if let failure { show(failure) }

@@ -45,6 +45,38 @@ extension Verification {
                     self.app.window.attachedSheet == nil && !files.fileExists(atPath: url.path)
                         && !files.fileExists(atPath: replaced.path),
                     "Move the group to the Trash immediately with confirmation disabled")
+                self.testCreationUndo(done)
+            }
+        }
+    }
+
+    private func testCreationUndo(_ done: @escaping () -> Void) {
+        let folder = "Undo creation"
+        let path = app.fixture.appendingPathComponent(folder).path
+        let files = FileManager.default
+        app.window.makeFirstResponder(app.editor.text)
+        app.create(folder: true, in: "", proposed: folder)
+        app.prefs.confirmTrash = true
+        guard performCommand("Edit", "Undo"), let sheet = app.window.attachedSheet else {
+            check(false, "Undo creation uses the deletion preference")
+            return finish()
+        }
+        app.window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        after(0.4) {
+            guard files.fileExists(atPath: path), self.performCommand("Edit", "Undo"),
+                let retry = self.app.window.attachedSheet
+            else {
+                self.check(false, "Cancelling Undo keeps both the folder and the undo action")
+                return self.finish()
+            }
+            self.app.window.endSheet(retry, returnCode: .alertFirstButtonReturn)
+            self.after(0.4) {
+                self.app.prefs.confirmTrash = false
+                self.check(
+                    !files.fileExists(atPath: path) && self.performCommand("Edit", "Redo")
+                        && files.fileExists(atPath: path) && self.performCommand("Edit", "Undo")
+                        && !files.fileExists(atPath: path),
+                    "Undo, redo and undo folder creation through the Edit menu after cancelling once")
                 self.testInlineNames(done)
             }
         }

@@ -113,11 +113,11 @@ extension Workspace {
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
         let edit = root.branch("Edit")
-        let canUndo = { (w: Workspace) in w.activeUndoManager?.canUndo == true }
-        let canRedo = { (w: Workspace) in w.activeUndoManager?.canRedo == true }
-        edit.command("Undo", key: "z", when: canUndo) { $0.activeUndoManager?.undo() }
+        let canUndo = { (w: Workspace) in w.canUndo(redo: false) }
+        let canRedo = { (w: Workspace) in w.canUndo(redo: true) }
+        edit.command("Undo", key: "z", when: canUndo) { $0.undo(redo: false) }
         edit.command("Redo", key: "z", flags: [.command, .shift], when: canRedo) {
-            $0.activeUndoManager?.redo()
+            $0.undo(redo: true)
         }
         edit.separator()
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
@@ -248,9 +248,5 @@ extension Workspace {
             withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = windows
         NSApp.mainMenu = root
-    }
-    private var activeUndoManager: UndoManager? {
-        if let field = window.firstResponder as? NSTextView, field.isFieldEditor { return field.undoManager }
-        return file == nil ? nil : editor.undo
     }
 }

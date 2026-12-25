@@ -115,6 +115,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private var deferredReloads = Set<String>()
     private var cancelled = false
     var isRenaming: Bool { renameTarget != nil }
+    var renamingPath: String? { renameTarget?.path }
     var onRename: ((Entry, String) -> Void)?
     var onTrash: (([Entry]) -> Void)?
     var onMove: (([FileMove]) -> Bool)?

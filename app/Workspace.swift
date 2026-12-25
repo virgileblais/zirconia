@@ -33,6 +33,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         Visit(path: current, selection: file == nil ? pendingSelection : editor.sourceSelection)
     }
     private var history = NavigationHistory()
+    var creations = CreationHistory()
     private var savedOffsets = [String: Int]()
     let attachments = DispatchQueue(label: "Zirconia.attachments", qos: .userInitiated)
     var pendingFileOperations = 0
@@ -262,6 +263,7 @@ final class Workspace: NSObject, NSWindowDelegate {
             session?.detach(self)
             session = nextSession
             history = NavigationHistory()
+            creations = CreationHistory()
             updateHistoryButtons()
             savedOffsets = [:]
             pendingSelection = nil
@@ -583,6 +585,7 @@ final class Workspace: NSObject, NSWindowDelegate {
     }
     private func didEdit(_ next: String) {
         guard let file else { return }
+        if !editor.undo.isUndoing && !editor.undo.isRedoing { creations.discardRedo() }
         headingWork?.cancel()
         headingChanged = editor.markdown
         edited = true
