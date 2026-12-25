@@ -1,10 +1,11 @@
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import ZirconiaCore
 
-enum StorageIssue: LocalizedError {
+package enum StorageIssue: LocalizedError {
     case conflict, missing, invalidEncoding
-    var errorDescription: String? {
+    package var errorDescription: String? {
         switch self {
         case .conflict: return "Another window, app or sync provider changed this file."
         case .missing: return "The file was moved or deleted outside Zirconia."
@@ -14,7 +15,7 @@ enum StorageIssue: LocalizedError {
 }
 
 // Do not hydrate a cloud placeholder just to choose a default note.
-func isLocalFile(_ url: URL) -> Bool {
+package func isLocalFile(_ url: URL) -> Bool {
     var info = stat()
     return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
         && (info.st_flags & UInt32(SF_DATALESS)) == 0
@@ -22,19 +23,19 @@ func isLocalFile(_ url: URL) -> Bool {
 
 // Detect replacements during a sheet, drag or clipboard operation without
 // opening a file or hydrating a cloud placeholder.
-struct FileTarget: Equatable {
-    let url: URL
-    let directory: Bool
+package struct FileTarget: Equatable {
+    package let url: URL
+    package let directory: Bool
     private let device: dev_t
     private let inode: ino_t
 
-    init?(_ item: Entry, in vault: Vault) {
+    package init?(_ item: Entry, in vault: Vault) {
         let url = vault.url(item.path)
         guard !item.path.isEmpty, vault.relative(url) == item.path else { return nil }
         self.init(url: url, directory: item.directory)
     }
 
-    init?(url: URL, directory: Bool) {
+    package init?(url: URL, directory: Bool) {
         var info = stat()
         guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG) else { return nil }
         self.url = url
@@ -43,26 +44,26 @@ struct FileTarget: Equatable {
         inode = info.st_ino
     }
 
-    var isCurrent: Bool {
+    package var isCurrent: Bool {
         url.standardizedFileURL.resolvingSymlinksInPath().path == url.path
             && Self(url: url, directory: directory) == self
     }
 
-    func identifies(_ other: FileTarget) -> Bool {
+    package func identifies(_ other: FileTarget) -> Bool {
         device == other.device && inode == other.inode && directory == other.directory
     }
 }
 
-struct FileText {
-    let content: String
-    let encoding: String.Encoding
-    let prefix: Data
-    let lineBreak: String
+package struct FileText {
+    package let content: String
+    package let encoding: String.Encoding
+    package let prefix: Data
+    package let lineBreak: String
 
-    static func hasUnicodeBOM(_ data: Data) -> Bool {
+    package static func hasUnicodeBOM(_ data: Data) -> Bool {
         data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff]) || data.starts(with: [0, 0, 0xfe, 0xff])
     }
-    init(data: Data) throws {
+    package init(data: Data) throws {
         if data.starts(with: [0xff, 0xfe, 0, 0]) {
             prefix = Data([0xff, 0xfe, 0, 0])
             encoding = .utf32LittleEndian
@@ -86,16 +87,16 @@ struct FileText {
         content = string.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     }
 
-    func data(_ source: String) throws -> Data {
+    package func data(_ source: String) throws -> Data {
         let text = lineBreak == "\n" ? source : source.replacingOccurrences(of: "\n", with: lineBreak)
         guard let body = text.data(using: encoding) else { throw StorageIssue.invalidEncoding }
         return prefix + body
     }
 }
 
-final class OpenFile: @unchecked Sendable {
-    private(set) var url: URL
-    let decoded: FileText
+package final class OpenFile: @unchecked Sendable {
+    package private(set) var url: URL
+    package let decoded: FileText
     private let io = DispatchQueue(label: "Zirconia.write", qos: .userInitiated)
     private let revisionLock = NSLock()
     private var requestedRevision: UInt64 = 0
@@ -111,11 +112,11 @@ final class OpenFile: @unchecked Sendable {
             isLocalFile(file), lstat(file.path, &metadata) == 0, metadata.st_size <= 16 * 1024 * 1024
         else { throw AppError("This path no longer identifies an eligible local file.") }
     }
-    var canRoundTrip: Bool {
+    package var canRoundTrip: Bool {
         io.sync { (try? decoded.data(decoded.content)) == lastWritten }
     }
 
-    init(url: URL, localOnly: Bool = false) throws {
+    package init(url: URL, localOnly: Bool = false) throws {
         self.url = url
         self.localOnly = localOnly
         if localOnly { try Self.requireLocal(url, expected: url) }
@@ -164,12 +165,12 @@ final class OpenFile: @unchecked Sendable {
         }
         if let writeError { throw writeError }
     }
-    func save(_ content: String, overwrite: Bool = false) throws {
+    package func save(_ content: String, overwrite: Bool = false) throws {
         try io.sync { try write(content, overwrite: overwrite) }
     }
-    func retarget(_ url: URL) { io.sync { self.url = url } }
-    func matchesDisk(at path: URL) -> Bool { io.sync { (try? Data(contentsOf: path)) == lastWritten } }
-    func scheduleSave(_ content: String, completion: @escaping (Error?) -> Void) {
+    package func retarget(_ url: URL) { io.sync { self.url = url } }
+    package func matchesDisk(at path: URL) -> Bool { io.sync { (try? Data(contentsOf: path)) == lastWritten } }
+    package func scheduleSave(_ content: String, completion: @escaping (Error?) -> Void) {
         // A slow provider must not force a write of every intermediate
         // keystroke. Only the newest pending revision needs to reach disk.
         let revision = revisionLock.withLock {
@@ -184,7 +185,7 @@ final class OpenFile: @unchecked Sendable {
             } catch { DispatchQueue.main.async { completion(error) } }
         }
     }
-    func checkExternalChange(_ completion: @escaping (Bool) -> Void) {
+    package func checkExternalChange(_ completion: @escaping (Bool) -> Void) {
         io.async {
             let changed = (try? Data(contentsOf: self.url)) != self.lastWritten
             DispatchQueue.main.async { completion(changed) }
@@ -194,7 +195,7 @@ final class OpenFile: @unchecked Sendable {
 
 /// Give sync providers a single move notification. Never replace an existing
 /// destination or automatically rename a version changed by another writer.
-func coordinatedMove(from: URL, to: URL, matching expected: OpenFile? = nil) throws {
+package func coordinatedMove(from: URL, to: URL, matching expected: OpenFile? = nil) throws {
     let coordinator = NSFileCoordinator()
     var error: NSError?
     var result: Result<Void, Error>?
@@ -211,13 +212,13 @@ func coordinatedMove(from: URL, to: URL, matching expected: OpenFile? = nil) thr
     try result.get()
 }
 
-enum IncomingAttachment {
+package enum IncomingAttachment {
     case file(URL)
     case image(Data)
 }
 
-enum AttachmentStore {
-    static func store(_ item: IncomingAttachment, into vault: Vault) throws -> String {
+package enum AttachmentStore {
+    package static func store(_ item: IncomingAttachment, into vault: Vault) throws -> String {
         switch item {
         case .image(let data):
             // Clipboard images often have several advertised types. Check the
@@ -254,7 +255,7 @@ enum AttachmentStore {
     }
 }
 
-func coordinatedCopy(from source: URL, to staged: URL, matching target: FileTarget? = nil) throws {
+package func coordinatedCopy(from source: URL, to staged: URL, matching target: FileTarget? = nil) throws {
     var readError: NSError?
     var result: Result<Void, Error>?
     NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &readError) { url in
@@ -272,7 +273,9 @@ func coordinatedCopy(from source: URL, to staged: URL, matching target: FileTarg
 
 // Stage on the destination volume so a provider only sees complete items.
 // moveItem refuses to replace a name that arrived during the copy.
-func publishItem(_ original: String, in folder: FileTarget, isDirectory: Bool = false, write: (URL) throws -> Void)
+package func publishItem(
+    _ original: String, in folder: FileTarget, isDirectory: Bool = false, write: (URL) throws -> Void
+)
     throws -> String
 {
     let files = FileManager.default

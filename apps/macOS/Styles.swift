@@ -1,4 +1,7 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
 
 enum CodeInk {
     // Regex passes are confined to visible plain-text ranges or a single fence.

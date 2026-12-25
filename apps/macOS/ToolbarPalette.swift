@@ -1,4 +1,5 @@
 import AppKit
+import ZirconiaEditor
 
 /// A sheet disables its parent, including the toolbar we need to accept
 /// drops. Keep a child panel directly below the active document's toolbar.

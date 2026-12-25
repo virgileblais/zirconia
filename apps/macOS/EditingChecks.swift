@@ -1,4 +1,7 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
 
 extension Verification {
     func testToolbarCustomization(_ toolbar: FormattingBar) {

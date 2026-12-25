@@ -12,9 +12,11 @@ DMG := $(OUTPUT)/$(APP_NAME)-$(VERSION).dmg
 EXE := $(APP)/Contents/MacOS/$(APP_NAME)
 LIB := target/$(CONFIG)/libzirconia.a
 SHARED := $(wildcard packages/*/*.swift)
-SWIFT := $(wildcard apps/macOS/*.swift) $(SHARED)
-SWIFT_FLAGS := -target $(TARGET) -sdk $(SDK) -swift-version 5 -module-cache-path build/ModuleCache -import-objc-header crates/zirconia-engine/include/Bridge.h
-LINK_FLAGS := -lsqlite3 -framework AppKit -framework MetalKit -framework Metal -framework CoreServices -framework WebKit -framework AVKit -framework AVFoundation -framework Quartz -framework PDFKit
+SWIFT := $(wildcard apps/macOS/*.swift)
+SWIFT_FLAGS := -target $(TARGET) -sdk $(SDK) -swift-version 5 -module-cache-path build/ModuleCache -package-name Zirconia -I crates/zirconia-engine/include -I $(OUTPUT)/modules
+MODULES := $(OUTPUT)/modules
+SWIFT_LIBS := $(addprefix $(MODULES)/libZirconia,Editor.a Storage.a Core.a Shared.a)
+LINK_FLAGS := $(SWIFT_LIBS) -lsqlite3 -framework AppKit -framework MetalKit -framework Metal -framework CoreServices -framework WebKit -framework AVKit -framework AVFoundation -framework Quartz -framework PDFKit
 export MACOSX_DEPLOYMENT_TARGET = 26.0
 ifeq ($(CONFIG),release)
     SWIFT_FLAGS += -O -whole-module-optimization -num-threads 6
@@ -34,12 +36,22 @@ debug:
 $(LIB): $(wildcard crates/zirconia-engine/src/*.rs) Cargo.lock Cargo.toml crates/zirconia-engine/Cargo.toml
 	cargo build --locked --lib $(CARGO_FLAGS)
 
+# Use the same module boundaries in headless checks and Xcode.
+$(MODULES)/libZirconiaShared.a: $(wildcard packages/ZirconiaShared/*.swift)
+$(MODULES)/libZirconiaCore.a: $(wildcard packages/ZirconiaCore/*.swift crates/zirconia-engine/include/*) $(MODULES)/libZirconiaShared.a
+$(MODULES)/libZirconiaEditor.a: $(wildcard packages/ZirconiaEditor/*.swift) $(MODULES)/libZirconiaCore.a
+$(MODULES)/libZirconiaStorage.a: $(wildcard packages/ZirconiaStorage/*.swift) $(MODULES)/libZirconiaCore.a
+
+$(SWIFT_LIBS): $(MODULES)/lib%.a: Makefile
+	mkdir -p $(MODULES)
+	swiftc $(SWIFT_FLAGS) -parse-as-library -emit-module -emit-module-path $(MODULES)/$*.swiftmodule -module-name $* -emit-library -static packages/$*/*.swift -o $@
+
 build/Zirconia.icns: scripts/Icon.swift Artwork/Zirconia.svg Artwork/Zirconia-Small.svg
 	mkdir -p build/Zirconia.iconset
 	swift -sdk "$(SDK)" -module-cache-path build/ModuleCache scripts/Icon.swift
 	iconutil -c icns build/Zirconia.iconset -o $@
 
-$(EXE): $(LIB) $(SWIFT) apps/macOS/Info.plist crates/zirconia-engine/include/Bridge.h Makefile build/Zirconia.icns Vendor/Mermaid/mermaid.min.js.gz $(shell find Resources -type f | sed 's/ /\\ /g')
+$(EXE): $(LIB) $(SWIFT_LIBS) $(SWIFT) apps/macOS/Info.plist crates/zirconia-engine/include/Bridge.h Makefile build/Zirconia.icns Vendor/Mermaid/mermaid.min.js.gz $(shell find Resources -type f | sed 's/ /\\ /g')
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	cp apps/macOS/Info.plist "$(APP)/Contents/"
 	rsync -a --delete --delete-excluded --exclude=.DS_Store Resources/ "$(APP)/Contents/Resources/"
@@ -48,7 +60,7 @@ $(EXE): $(LIB) $(SWIFT) apps/macOS/Info.plist crates/zirconia-engine/include/Bri
 	swiftc $(SWIFT_FLAGS) $(SWIFT) $(LIB) $(LINK_FLAGS) -o "$@"
 	codesign --force --sign - "$(APP)"
 
-check:
+check: $(SWIFT_LIBS)
 	cargo fmt --check
 	xcrun swift-format lint --strict --configuration .swift-format apps/macOS/*.swift $(SHARED) tests/*.swift
 	cargo clippy --locked --all-targets -- -D warnings
@@ -81,7 +93,7 @@ test-previews:
 	$(MAKE) preview-test CONFIG=debug
 
 # Exercise the real renderers in a background process with no window.
-preview-test: $(LIB)
+preview-test: $(LIB) $(SWIFT_LIBS)
 	mkdir -p $(OUTPUT)/preview-checks
 	cp Resources/Model.metal Resources/Diagram.js $(OUTPUT)/preview-checks/
 	gzip -dc Vendor/Mermaid/mermaid.min.js.gz > $(OUTPUT)/preview-checks/mermaid.min.js
@@ -114,15 +126,15 @@ bench:
 	cargo run --release --locked --example benchmark -- 100000
 
 .PHONY: core-test
-core-test: $(LIB)
+core-test: $(LIB) $(SWIFT_LIBS)
 	mkdir -p $(OUTPUT)
-	swiftc $(SWIFT_FLAGS) $(SHARED) apps/macOS/VaultWatcher.swift apps/macOS/Theme.swift apps/macOS/Styles.swift apps/macOS/TaskCheckbox.swift tests/TextKitChecks.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
+	swiftc $(SWIFT_FLAGS) apps/macOS/VaultWatcher.swift apps/macOS/Theme.swift apps/macOS/Styles.swift apps/macOS/TaskCheckbox.swift tests/TextKitChecks.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
 	$(OUTPUT)/CoreChecks
 
 # Instantiate real AppKit controls in memory. Do not link the entry point
 # that starts the application or gives it input focus.
 .PHONY: view-test
-view-test: $(LIB)
+view-test: $(LIB) $(SWIFT_LIBS)
 	mkdir -p $(OUTPUT)
 	swiftc $(SWIFT_FLAGS) $(filter-out apps/macOS/main.swift,$(SWIFT)) tests/ViewChecks.swift tests/FileTreeChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/ViewChecks
 	$(OUTPUT)/ViewChecks $(VIEW_CHECK_FLAGS)

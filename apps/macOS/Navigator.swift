@@ -1,4 +1,7 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaShared
+import ZirconiaStorage
 
 private final class TreeNode: NSObject {
     let entry: Entry

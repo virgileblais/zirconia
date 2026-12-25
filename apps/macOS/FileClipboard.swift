@@ -1,4 +1,7 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaShared
+import ZirconiaStorage
 
 /// Publish standard file URLs for Finder. A move can only originate from
 /// our own Cut command, while that exact clipboard is still current.

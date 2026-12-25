@@ -1,4 +1,6 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaShared
 
 extension Verification {
     func testReplacement(_ done: @escaping () -> Void) {

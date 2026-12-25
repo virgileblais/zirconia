@@ -1,6 +1,8 @@
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers
+import ZirconiaCore
+import ZirconiaShared
 
 extension FileIcon {
     // Store a bounded, self-contained thumbnail. Scrolling never opens the

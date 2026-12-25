@@ -1,17 +1,24 @@
 import Foundation
+import ZirconiaCore
+import ZirconiaShared
 
-struct FileMove {
-    let item: Entry
-    let destination: String
+package struct FileMove {
+    package init(item: Entry, destination: String) {
+        self.item = item
+        self.destination = destination
+    }
+
+    package let item: Entry
+    package let destination: String
 }
 
 /// A visible range may include a folder and some of its children. Perform
 /// file operations only on the outermost entries, in their displayed order.
-struct FileSelection {
-    let items: [Entry]
+package struct FileSelection {
+    package let items: [Entry]
     private let roots: Set<String>
 
-    init(_ entries: [Entry]) {
+    package init(_ entries: [Entry]) {
         let paths = Set(entries.map(\.path))
         var seen = Set<String>()
         items = entries.filter {
@@ -20,9 +27,9 @@ struct FileSelection {
         roots = seen
     }
 
-    func root(of path: String) -> String? { Self.root(of: path, in: roots) }
+    package func root(of path: String) -> String? { Self.root(of: path, in: roots) }
 
-    func moves(into folder: String) -> [FileMove]? {
+    package func moves(into folder: String) -> [FileMove]? {
         guard root(of: folder) == nil else { return nil }
         var destinations = Set<String>()
         var moves = [FileMove]()

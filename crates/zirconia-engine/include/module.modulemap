@@ -1,0 +1,4 @@
+module ZirconiaEngine {
+    header "Bridge.h"
+    export *
+}

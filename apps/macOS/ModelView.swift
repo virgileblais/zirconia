@@ -1,5 +1,6 @@
 import AppKit
 import MetalKit
+import ZirconiaCore
 import simd
 
 private struct ModelUniforms {
@@ -61,17 +62,20 @@ final class ModelCanvas: MTKView, MTKViewDelegate {
             "Middle drag to pan, Shift-middle drag to orbit. Scroll, pinch or use Command plus or minus to zoom. Press F6 to fit."
         )
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var error: UnsafeMutablePointer<CChar>?
-            let model = z_model(url.path, &error)
-            defer { z_model_free(model) }
-            guard let pointer = model.vertices else {
-                let issue = coreError(error)
-                DispatchQueue.main.async { self?.loaded?(.failure(issue)) }
+            let count: Int
+            let buffer: MTLBuffer?
+            do {
+                (count, buffer) = try withModelVertices(at: url) { vertices, count in
+                    (
+                        count,
+                        gpu.makeBuffer(
+                            bytes: vertices.baseAddress!, length: vertices.count, options: .storageModeShared)
+                    )
+                }
+            } catch {
+                DispatchQueue.main.async { self?.loaded?(.failure(error)) }
                 return
             }
-            let count = model.count
-            let buffer = gpu.makeBuffer(
-                bytes: pointer, length: count * 6 * MemoryLayout<Float>.stride, options: .storageModeShared)
             DispatchQueue.main.async {
                 guard let self else { return }
                 guard let buffer else {

@@ -1,4 +1,6 @@
 import AppKit
+import ZirconiaShared
+import ZirconiaStorage
 
 private final class FolderMatchRow: NSTableCellView {
     let toggle = NSButton(checkboxWithTitle: "", target: nil, action: nil)

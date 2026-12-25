@@ -1,5 +1,6 @@
 import AppKit
 import ScreenCaptureKit
+import ZirconiaCore
 
 // Only built into the debug test runner. Capture just our own synthetic window,
 // so WindowServer draws the backdrop, glass, title bar and controls together.

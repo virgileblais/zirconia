@@ -1,21 +1,22 @@
+import CoreGraphics
 import Foundation
 
-enum FormattingTool: String, CaseIterable {
+package enum FormattingTool: String, CaseIterable {
     case text, font, bold, italic, textColor, highlight, strike, code, superscript, subscriptText
     case link, quote, list, table, mermaid, attachment, width
     case callout, codeBlock, divider
     case separator, spacer
 
-    var isLayoutItem: Bool { self == .separator || self == .spacer }
+    package var isLayoutItem: Bool { self == .separator || self == .spacer }
 
-    static let standard: [Self] = [
+    package static let standard: [Self] = [
         .text, .separator, .font, .bold, .italic, .textColor, .highlight, .strike, .code, .superscript, .subscriptText,
         .separator, .link, .quote, .list, .table, .mermaid, .attachment, .separator, .width,
     ]
 
-    static let layoutVersion = 2
+    package static let layoutVersion = 2
 
-    static func restore(_ saved: [String]?, version: Int = layoutVersion) -> [Self] {
+    package static func restore(_ saved: [String]?, version: Int = layoutVersion) -> [Self] {
         guard let saved else { return standard }
         var seen = Set<Self>()
         var order = saved.compactMap(Self.init(rawValue:)).filter { $0.isLayoutItem || seen.insert($0).inserted }
@@ -45,7 +46,7 @@ enum FormattingTool: String, CaseIterable {
         return order
     }
 
-    var title: String {
+    package var title: String {
         switch self {
         case .text: return "Paragraph Style"
         case .font: return "Font"
@@ -72,7 +73,7 @@ enum FormattingTool: String, CaseIterable {
         }
     }
 
-    var symbol: String {
+    package var symbol: String {
         switch self {
         case .text: return "textformat"
         case .font: return "textformat.alt"
@@ -100,25 +101,25 @@ enum FormattingTool: String, CaseIterable {
     }
 }
 
-struct FormattingLayout {
-    static let height: CGFloat = 36
-    typealias Tool = FormattingTool
-    struct Slot {
-        let index: Int
-        let tool: Tool
-        let frame: CGRect
+package struct FormattingLayout {
+    package static let height: CGFloat = 36
+    package typealias Tool = FormattingTool
+    package struct Slot {
+        package let index: Int
+        package let tool: Tool
+        package let frame: CGRect
     }
-    enum Destination: Equatable {
+    package enum Destination: Equatable {
         case insert(Int)
         case remove
     }
-    let tools: [Tool]
-    let slots: [Slot]
-    let more: CGRect
-    let overflow: [Tool]
-    var width: CGFloat { more.maxX + 8 }
+    package let tools: [Tool]
+    package let slots: [Slot]
+    package let more: CGRect
+    package let overflow: [Tool]
+    package var width: CGFloat { more.maxX + 8 }
 
-    init(tools: [Tool], available: CGFloat = .greatestFiniteMagnitude) {
+    package init(tools: [Tool], available: CGFloat = .greatestFiniteMagnitude) {
         self.tools = tools
         let compact = available < 320
         let step: CGFloat = compact ? 29 : 32
@@ -184,13 +185,13 @@ struct FormattingLayout {
             + Tool.allCases.filter { !$0.isLayoutItem && !Tool.standard.contains($0) && !tools.contains($0) }
     }
 
-    func destination(at point: CGPoint) -> Destination {
+    package func destination(at point: CGPoint) -> Destination {
         let bounds = CGRect(x: 0, y: 0, width: width, height: Self.height)
         guard bounds.insetBy(dx: -6, dy: -6).contains(point) else { return .remove }
         return .insert(slots.firstIndex(where: { point.x < $0.frame.midX }) ?? slots.count)
     }
 
-    func placing(_ tool: Tool, moving source: Int? = nil, at destination: Destination) -> [Tool] {
+    package func placing(_ tool: Tool, moving source: Int? = nil, at destination: Destination) -> [Tool] {
         let original = source ?? (tool.isLayoutItem ? nil : tools.firstIndex(of: tool))
         if let original, !tools.indices.contains(original) || tools[original] != tool { return tools }
         var result = tools

@@ -1,5 +1,7 @@
 import AppKit
 import WebKit
+import ZirconiaCore
+import ZirconiaEditor
 
 /// One offscreen, offline WebKit process performs layout and rasterization on
 /// demand. The editor only hosts NSImageViews, including during scrolling.

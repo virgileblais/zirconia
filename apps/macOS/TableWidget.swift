@@ -1,4 +1,7 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
 
 private final class GridHeader: NSTableHeaderCell {
     var dataIndex = -1

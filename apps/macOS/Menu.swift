@@ -1,4 +1,6 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaShared
 
 /// Leave the target nil so AppKit sends the command to the key workspace window.
 final class WorkspaceCommand: NSMenuItem {

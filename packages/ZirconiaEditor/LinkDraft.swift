@@ -1,14 +1,16 @@
 import Foundation
+import ZirconiaCore
+import ZirconiaShared
 
 /// A completion replaces the unfinished target, preserving an existing label,
 /// heading fragment, embed marker and closing brackets.
-struct LinkDraft {
-    let query: String
-    let range: NSRange
+package struct LinkDraft {
+    package let query: String
+    package let range: NSRange
     private let suffix: String
     private let embed: Bool
 
-    init?(_ source: String, caret: Int) {
+    package init?(_ source: String, caret: Int) {
         guard caret >= 2, caret <= source.units else { return nil }
         let text = source.ns
         let start = max(0, caret - 1024)
@@ -34,7 +36,7 @@ struct LinkDraft {
         range = NSRange(location: opener.location, length: end - opener.location)
     }
 
-    func link(to entry: Entry) -> String {
+    package func link(to entry: Entry) -> String {
         let label = entry.title
         let useAlias =
             !embed && suffix.isEmpty && !label.isEmpty

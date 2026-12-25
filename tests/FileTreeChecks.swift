@@ -1,4 +1,7 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaShared
+import ZirconiaStorage
 
 /// Real outline events and file operations in a hidden window. All files,
 /// preferences and Trash destinations are private to this test run.

@@ -1,4 +1,7 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
 import simd
 
 /// Exercise AppKit without an application event loop or onscreen windows.

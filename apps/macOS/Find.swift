@@ -1,4 +1,6 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaShared
 
 extension NSTextField {
     func placeCount(_ x: CGFloat, centerY: CGFloat, width: CGFloat) {

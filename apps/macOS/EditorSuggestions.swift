@@ -1,4 +1,7 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
 
 private final class MathHint: NSTextField {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }

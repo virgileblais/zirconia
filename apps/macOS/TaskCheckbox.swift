@@ -1,4 +1,5 @@
 import AppKit
+import ZirconiaCore
 
 /// TextKit draws a single attachment per Markdown task. Cache the native
 /// switch artwork so a long checklist never needs a view for every item.

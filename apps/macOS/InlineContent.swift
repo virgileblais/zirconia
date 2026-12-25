@@ -1,4 +1,7 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
 
 final class CalloutWidget: InlineContent, NSTextViewDelegate {
     private let mark = NSImageView()

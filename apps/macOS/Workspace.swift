@@ -1,4 +1,8 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
+import ZirconiaStorage
 
 final class Workspace: NSObject, NSWindowDelegate {
     let window: NSWindow

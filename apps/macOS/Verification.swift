@@ -4,6 +4,9 @@ import MetalKit
 import PDFKit
 import QuickLookUI
 import WebKit
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
 
 /// Integration checks run in a fresh temporary workspace. Only snapshots and
 /// the check log are written to the caller's output directory.

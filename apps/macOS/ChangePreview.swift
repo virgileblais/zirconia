@@ -1,4 +1,7 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaShared
+import ZirconiaStorage
 
 /// A short, selectable sample keeps even a very long single line inexpensive.
 /// The original UTF-16 range is also kept for jumping to the match.

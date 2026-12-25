@@ -2,30 +2,30 @@ import Foundation
 
 /// The sidebar, Quick Open and inline links each own a search. Only the current request
 /// may replace its rows, display an error, or act on a pending Return.
-final class FileSearch {
+package final class FileSearch {
     private let limit: Int
     private let delay: TimeInterval
-    private(set) var query: String?
-    private(set) var matches = [Entry]()
-    private(set) var message = ""
+    package private(set) var query: String?
+    package private(set) var matches = [Entry]()
+    package private(set) var message = ""
     private var vault: Vault?
     private var names = false
     private var pending: BlockOperation?
     private var generation = 0
     private var returnWhenReady = false
     private var needsRefresh = false
-    var onChange: (() -> Void)?
-    var onReturn: (() -> Void)?
-    var isPending: Bool { pending != nil }
+    package var onChange: (() -> Void)?
+    package var onReturn: (() -> Void)?
+    package var isPending: Bool { pending != nil }
 
-    init(limit: Int = 150, delay: TimeInterval = 0.055) {
+    package init(limit: Int = 150, delay: TimeInterval = 0.055) {
         self.limit = limit
         self.delay = delay
     }
 
     deinit { pending?.cancel() }
 
-    func discard() {
+    package func discard() {
         guard query != nil else { return }
         cancel()
         vault = nil
@@ -47,7 +47,7 @@ final class FileSearch {
         onChange?()
     }
 
-    func search(_ text: String, vault: Vault, names: Bool) {
+    package func search(_ text: String, vault: Vault, names: Bool) {
         guard text != query || self.vault !== vault || self.names != names else { return }
         cancel()
         self.vault = vault
@@ -57,13 +57,13 @@ final class FileSearch {
         clearRows()
     }
 
-    func refresh() {
+    package func refresh() {
         // Coalesce index updates without continually resetting the debounce
         // interval when a large folder is changing under a live search.
         if isPending { needsRefresh = true } else { schedule() }
     }
 
-    func accept() {
+    package func accept() {
         if isPending {
             returnWhenReady = true
         } else if query != nil {

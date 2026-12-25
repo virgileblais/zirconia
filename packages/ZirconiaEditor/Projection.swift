@@ -1,4 +1,6 @@
 import Foundation
+import ZirconiaCore
+import ZirconiaShared
 
 extension Markdown {
     private static let linePrefix = try! NSRegularExpression(
@@ -7,7 +9,7 @@ extension Markdown {
 
     /// Match the complete marker, so choosing Bullets on a checkbox
     /// converts its type instead of toggling the shared dash off.
-    static func applyingPrefix(_ marker: String, to source: String) -> String {
+    package static func applyingPrefix(_ marker: String, to source: String) -> String {
         var lines = source.components(separatedBy: "\n")
         let count = lines.count - (source.hasSuffix("\n") ? 1 : 0)
         let parts = lines.prefix(count).map { line -> (indent: String, kind: String, content: String, checked: Bool) in
@@ -41,7 +43,7 @@ extension Markdown {
     // Copy an entire Markdown construct with its delimiters when all of its
     // content is selected. Process inner spans first so **_words_** keeps
     // both wrappers. A partial word or a selection of just a marker is exact.
-    func includingFormatting(_ selection: NSRange) -> NSRange {
+    package func includingFormatting(_ selection: NSRange) -> NSRange {
         guard selection.length > 0 else { return selection }
         var starts = [Int: Int]()
         var ends = [Int: Int]()
@@ -73,14 +75,14 @@ extension Markdown {
 
 // Display substitutions never enter the file or its undo history. Both sets
 // of positions are in TextKit's UTF-16 coordinates.
-struct Projection {
-    struct Change {
-        var raw: NSRange
-        var visible: NSRange
-        var kind: String
-        var block: Block?
-        var text: String
-        init(_ raw: NSRange, _ text: String, _ kind: String, block: Block? = nil) {
+package struct Projection {
+    package struct Change {
+        package var raw: NSRange
+        package var visible: NSRange
+        package var kind: String
+        package var block: Block?
+        package var text: String
+        package init(_ raw: NSRange, _ text: String, _ kind: String, block: Block? = nil) {
             self.raw = raw
             self.visible = NSRange(location: 0, length: text.units)
             self.kind = kind
@@ -88,10 +90,10 @@ struct Projection {
             self.text = text
         }
     }
-    private(set) var changes = [Change]()
-    private(set) var display: String
+    package private(set) var changes = [Change]()
+    package private(set) var display: String
 
-    init(source: String, model: Markdown, live: Bool, active: NSRange?, folded: Set<Int>) {
+    package init(source: String, model: Markdown, live: Bool, active: NSRange?, folded: Set<Int>) {
         if !live && folded.isEmpty {
             display = source
             return
@@ -151,14 +153,14 @@ struct Projection {
         return lo
     }
 
-    func visibleOffset(_ raw: Int) -> Int {
+    package func visibleOffset(_ raw: Int) -> Int {
         let i = boundary { $0.raw.location <= raw }
         if i == 0 { return raw }
         let c = changes[i - 1]
         if raw < c.raw.end { return c.visible.location }
         return c.visible.end + raw - c.raw.end
     }
-    func rawOffset(_ shown: Int, downstream: Bool = true) -> Int {
+    package func rawOffset(_ shown: Int, downstream: Bool = true) -> Int {
         let i = boundary { downstream ? $0.visible.end <= shown : $0.visible.location < shown }
         if i < changes.count && changes[i].visible.includes(shown) { return changes[i].raw.location }
         if i == 0 { return shown }
@@ -166,14 +168,14 @@ struct Projection {
         if shown < c.visible.end { return c.raw.end }
         return c.raw.end + shown - c.visible.end
     }
-    func rawRange(_ shown: NSRange) -> NSRange {
+    package func rawRange(_ shown: NSRange) -> NSRange {
         let start = rawOffset(shown.location)
         let end = shown.length > 0 ? rawOffset(shown.end, downstream: false) : start
         return NSRange(location: start, length: max(0, end - start))
     }
     // A whole-document edit must include front matter and both ends of any
     // formatting. A normal selection keeps the surrounding Markdown intact.
-    func editingRange(_ shown: NSRange) -> NSRange {
+    package func editingRange(_ shown: NSRange) -> NSRange {
         if shown.location == 0 && shown.length > 0 && shown.length == display.units {
             return NSRange(location: 0, length: rawOffset(shown.end))
         }
@@ -188,18 +190,18 @@ struct Projection {
         }
         return raw
     }
-    func visibleRange(_ raw: NSRange) -> NSRange {
+    package func visibleRange(_ raw: NSRange) -> NSRange {
         let start = visibleOffset(raw.location)
         return NSRange(location: start, length: max(0, visibleOffset(raw.end) - start))
     }
-    func at(_ shown: Int) -> Change? {
+    package func at(_ shown: Int) -> Change? {
         let i = boundary { $0.visible.end <= shown }
         return i < changes.count && changes[i].visible.includes(shown) ? changes[i] : nil
     }
 
     // Keep offsets coherent during a burst of keystrokes while a fresh parse
     // is pending, without reparsing or rebuilding attachments on each key.
-    mutating func apply(raw: NSRange, shown: NSRange, text: String) {
+    package mutating func apply(raw: NSRange, shown: NSRange, text: String) {
         display = display.replacing(shown, with: text)
         guard !changes.isEmpty else { return }
         let from = boundary { $0.raw.end <= raw.location }
@@ -216,7 +218,7 @@ struct Projection {
     }
 }
 
-enum NoteAnchor {
+package enum NoteAnchor {
     case line(Int)
     case block(String)
     case namedBlock(String, Int)
@@ -224,7 +226,7 @@ enum NoteAnchor {
     case heading(String)
     case grid(table: Int, row: Int?, col: Int?)
 
-    init(_ fragment: String) {
+    package init(_ fragment: String) {
         let lower = fragment.lowercased()
         if lower.hasPrefix("heading=") {
             self = .heading(String(fragment.dropFirst(8)))
@@ -273,7 +275,7 @@ enum NoteAnchor {
             self = .heading(fragment)
         }
     }
-    static func colNumber(_ name: String) -> Int? {
+    package static func colNumber(_ name: String) -> Int? {
         guard !name.isEmpty && name.utf8.count < 7 else { return nil }
         var n = 0
         for c in name.uppercased().utf8 {
@@ -282,7 +284,7 @@ enum NoteAnchor {
         }
         return n - 1
     }
-    static func column(_ i: Int) -> String {
+    package static func column(_ i: Int) -> String {
         var value = i + 1
         var label = ""
         while value > 0 {
@@ -313,7 +315,7 @@ enum NoteAnchor {
 
     // A block link should be copyable without modifying its source file.
     // Preserve explicit IDs when present, otherwise use a readable anchor.
-    static func blockLink(path: String, source: String, at offset: Int, model: Markdown) -> String {
+    package static func blockLink(path: String, source: String, at offset: Int, model: Markdown) -> String {
         let line = source.line(at: offset)
         let explicit = model.spans.first { $0.kind == "blockID" && line.includes($0.start) }
         let labels = BlockLabels(source, model)
@@ -338,7 +340,7 @@ enum NoteAnchor {
         return "[[/\(path.wikiComponent)#\(fragment)|\(label.isEmpty ? "Block" : label)]]"
     }
 
-    func locate(in source: String, model: Markdown) -> NSRange? {
+    package func locate(in source: String, model: Markdown) -> NSRange? {
         switch self {
         case .line(let n):
             var offset = 0
@@ -385,9 +387,9 @@ enum NoteAnchor {
 
 // A sorted index avoids a walk from the beginning of the document every time
 // TextKit reports a caret move. Edits only splice the affected line starts.
-struct LineIndex {
+package struct LineIndex {
     private var starts: [Int]
-    init(_ text: String = "") {
+    package init(_ text: String = "") {
         starts = [0]
         starts.append(contentsOf: Self.newlines(text, offset: 0))
     }
@@ -405,11 +407,11 @@ struct LineIndex {
         }
         return max(0, a - 1)
     }
-    func position(_ offset: Int) -> (line: Int, column: Int) {
+    package func position(_ offset: Int) -> (line: Int, column: Int) {
         let i = index(offset)
         return (i + 1, offset - starts[i] + 1)
     }
-    mutating func replace(_ range: NSRange, with text: String) {
+    package mutating func replace(_ range: NSRange, with text: String) {
         let a = index(range.location) + 1
         let b = index(range.end) + 1
         let inserted = Self.newlines(text, offset: range.location)

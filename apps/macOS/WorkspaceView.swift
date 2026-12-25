@@ -1,4 +1,6 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaShared
 
 final class ModePicker: NSSegmentedControl {
     var onChange: ((Bool) -> Void)?

@@ -1,4 +1,5 @@
 import AppKit
+import ZirconiaShared
 
 final class ToolbarCommand: NSToolbarItem {
     var run: (() -> Void)?

@@ -1,15 +1,16 @@
 import Foundation
+import ZirconiaShared
 
-struct MediaTarget: Equatable {
-    var file: String
-    var fragment: String
-    var start: Double?
-    var stop: Double?
-    var isRemote: Bool { file.lowercased().hasPrefix("https://") || file.lowercased().hasPrefix("http://") }
+package struct MediaTarget: Equatable {
+    package var file: String
+    package var fragment: String
+    package var start: Double?
+    package var stop: Double?
+    package var isRemote: Bool { file.lowercased().hasPrefix("https://") || file.lowercased().hasPrefix("http://") }
 
     // Try this only after resolving local paths. A file named example.com
     // in the current folder must still win over the website.
-    static func externalURL(_ input: String) -> URL? {
+    package static func externalURL(_ input: String) -> URL? {
         let value = input.trimmed
         let lower = value.lowercased()
         if lower.hasPrefix("mailto:") { return URL(string: value) }
@@ -30,7 +31,7 @@ struct MediaTarget: Equatable {
         return url
     }
 
-    init(_ raw: String) {
+    package init(_ raw: String) {
         let parts = raw.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
         file = parts.first.map(String.init) ?? ""
         let anchor = parts.count > 1 ? String(parts[1]) : ""
@@ -42,7 +43,7 @@ struct MediaTarget: Equatable {
         }
     }
 
-    static func seconds(_ s: String) -> Double? {
+    package static func seconds(_ s: String) -> Double? {
         let digits = s.trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "s")).split(
             separator: ":", omittingEmptySubsequences: false)
         guard (1...3).contains(digits.count) else { return nil }

@@ -1,4 +1,5 @@
 import AppKit
+import ZirconiaCore
 
 /// Owns the open windows, in most-recently-focused order (last is frontmost).
 final class WorkspaceManager {

@@ -1,4 +1,5 @@
 import AppKit
+import ZirconiaShared
 
 extension Verification {
     func eventually(

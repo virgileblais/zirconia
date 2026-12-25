@@ -1,4 +1,6 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaStorage
 
 /// The text editor clears its undo manager on every load. Keep creations in
 /// the workspace instead, and remember where they fell between text edits.

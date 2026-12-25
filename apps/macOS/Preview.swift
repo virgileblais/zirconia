@@ -3,6 +3,9 @@ import ImageIO
 import PDFKit
 import QuickLookUI
 import WebKit
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaStorage
 
 final class EmptyPreview: Panel {
     private let icon: NSImageView

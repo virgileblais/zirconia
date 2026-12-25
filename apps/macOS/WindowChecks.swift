@@ -1,4 +1,7 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaShared
+import ZirconiaStorage
 
 extension Verification {
     func testWindows() {

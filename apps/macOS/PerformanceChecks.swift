@@ -1,4 +1,6 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaStorage
 
 final class PerformanceTrace {
     static let enabled = CommandLine.arguments.contains("--stress-test")

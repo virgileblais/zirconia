@@ -1,9 +1,17 @@
 import Foundation
+import ZirconiaShared
 
-struct TextQuery: Equatable {
-    enum Mode: String, CaseIterable {
+package struct TextQuery: Equatable {
+    package init(pattern: String, mode: Mode = .text, caseSensitive: Bool = false, wholeWord: Bool = false) {
+        self.pattern = pattern
+        self.mode = mode
+        self.caseSensitive = caseSensitive
+        self.wholeWord = wholeWord
+    }
+
+    package enum Mode: String, CaseIterable {
         case text, regex, glob
-        var hint: String {
+        package var hint: String {
             switch self {
             case .text: return "Find in file"
             case .regex: return "Regex, e.g. (item)-(\\d+)"
@@ -11,15 +19,15 @@ struct TextQuery: Equatable {
             }
         }
     }
-    var pattern: String
-    var mode: Mode = .text
-    var caseSensitive = false
-    var wholeWord = false
+    package var pattern: String
+    package var mode: Mode = .text
+    package var caseSensitive = false
+    package var wholeWord = false
 
-    var options: [String: Any] {
+    package var options: [String: Any] {
         ["pattern": pattern, "mode": mode.rawValue, "caseSensitive": caseSensitive, "wholeWord": wholeWord]
     }
-    func match(
+    package func match(
         in text: String, cursor: Int = 0, index: Int? = nil,
         replacing value: String? = nil, all: Bool = false
     ) throws -> TextMatch {
@@ -32,11 +40,11 @@ struct TextQuery: Equatable {
     }
 }
 
-struct TextMatch: Decodable {
-    let count, index, start, end: Int
-    let replacement: String?
-    var range: NSRange { NSRange(location: start, length: end - start) }
-    func applying(to text: String) -> String {
+package struct TextMatch: Decodable {
+    package let count, index, start, end: Int
+    package let replacement: String?
+    package var range: NSRange { NSRange(location: start, length: end - start) }
+    package func applying(to text: String) -> String {
         guard count > 0, let replacement else { return text }
         return text.replacing(range, with: replacement)
     }

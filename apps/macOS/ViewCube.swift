@@ -1,4 +1,5 @@
 import AppKit
+import ZirconiaCore
 import simd
 
 final class ViewCube: Panel {

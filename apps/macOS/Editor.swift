@@ -1,5 +1,9 @@
 import AppKit
 import UniformTypeIdentifiers
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
+import ZirconiaStorage
 
 // Reserve typeset space for a native AppKit child (a live player, grid, etc.).
 private final class SpacerCell: NSTextAttachmentCell {

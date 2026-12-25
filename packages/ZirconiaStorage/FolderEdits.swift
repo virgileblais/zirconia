@@ -1,18 +1,26 @@
 import Foundation
+import ZirconiaCore
 
-struct FolderQuery: Equatable {
-    let search: TextQuery
-    let replacement, include, exclude: String
+package struct FolderQuery: Equatable {
+    package init(search: TextQuery, replacement: String, include: String, exclude: String) {
+        self.search = search
+        self.replacement = replacement
+        self.include = include
+        self.exclude = exclude
+    }
+
+    package let search: TextQuery
+    package let replacement, include, exclude: String
 
     /// A path filter entered from a folder's context menu must be literal,
     /// even for directory names containing commas or wildcard characters.
-    static func mask(for folder: String) -> String {
+    package static func mask(for folder: String) -> String {
         "/" + folder.map { "\\*?[],".contains($0) ? "\\" + String($0) : String($0) }.joined() + "/"
     }
 
     /// Scan and stage on a worker. The index can rule files out. Only a
     /// coordinated read of an actual file can produce a writable preview.
-    func preview(in vault: Vault, after: String = "", progress: Progress) throws -> FolderPreview {
+    package func preview(in vault: Vault, after: String = "", progress: Progress) throws -> FolderPreview {
         var options = search.options
         options["include"] = include
         options["exclude"] = exclude
@@ -77,23 +85,25 @@ struct FolderQuery: Equatable {
     }
 }
 
-struct FolderChange {
-    let path: String
-    let file: OpenFile
-    let revised: String
-    let count: Int
-    let eligible: Bool
-    var original: String { file.decoded.content }
+package struct FolderChange {
+    package let path: String
+    package let file: OpenFile
+    package let revised: String
+    package let count: Int
+    package let eligible: Bool
+    package var original: String { file.decoded.content }
 }
 
-struct FolderPreview {
-    var files = [FolderChange]()
-    var issues = [String]()
-    var next: String?
+package struct FolderPreview {
+    package var files = [FolderChange]()
+    package var issues = [String]()
+    package var next: String?
 
     /// Return only files actually written. Undo is confined to this list,
     /// and checks the post-edit bytes exactly as the forward edit did.
-    static func write(_ selected: [FolderChange], in vault: Vault, undo: Bool, busy: Set<String>, progress: Progress)
+    package static func write(
+        _ selected: [FolderChange], in vault: Vault, undo: Bool, busy: Set<String>, progress: Progress
+    )
         -> FolderPreview
     {
         progress.totalUnitCount = Int64(selected.count)

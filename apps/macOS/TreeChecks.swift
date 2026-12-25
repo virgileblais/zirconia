@@ -1,4 +1,6 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaShared
 
 extension Verification {
     func testTreeEdits(_ done: @escaping () -> Void) {

@@ -1,4 +1,6 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaShared
 
 struct FileIcon: Codable, Equatable {
     let symbol: String

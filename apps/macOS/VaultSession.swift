@@ -1,4 +1,5 @@
 import AppKit
+import ZirconiaCore
 
 /// Windows viewing the same folder share a single index writer and event stream.
 /// Only attached workspaces own the session. Background jobs retain the Rust

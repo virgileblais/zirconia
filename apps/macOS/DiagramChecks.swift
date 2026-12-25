@@ -1,4 +1,6 @@
 import AppKit
+import ZirconiaCore
+import ZirconiaShared
 
 extension Verification {
     func testDiagrams(_ done: @escaping () -> Void) {

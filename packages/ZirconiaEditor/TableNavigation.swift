@@ -1,27 +1,28 @@
 import Foundation
+import ZirconiaCore
 
-enum TableAdvance {
+package enum TableAdvance {
     case enter, tab, backtab
 }
 
-struct GridArea: Equatable {
-    let top: Int
-    let left: Int
-    let bottom: Int
-    let right: Int
+package struct GridArea: Equatable {
+    package let top: Int
+    package let left: Int
+    package let bottom: Int
+    package let right: Int
 
-    init(_ row: Int, _ col: Int, to endRow: Int, _ endCol: Int) {
+    package init(_ row: Int, _ col: Int, to endRow: Int, _ endCol: Int) {
         top = min(row, endRow)
         bottom = max(row, endRow)
         left = min(col, endCol)
         right = max(col, endCol)
     }
-    var indices: [Int] { [top, left, bottom, right] }
-    var multiple: Bool { top != bottom || left != right }
-    func contains(_ row: Int, _ col: Int) -> Bool {
+    package var indices: [Int] { [top, left, bottom, right] }
+    package var multiple: Bool { top != bottom || left != right }
+    package func contains(_ row: Int, _ col: Int) -> Bool {
         (top...bottom).contains(row) && (left...right).contains(col)
     }
-    func shifted(rows: Int, columns: Int) -> GridArea {
+    package func shifted(rows: Int, columns: Int) -> GridArea {
         GridArea(top + rows, left + columns, to: bottom + rows, right + columns)
     }
 }
@@ -29,20 +30,20 @@ struct GridArea: Equatable {
 extension Sheet {
     // AppKit asks about -1 before it starts a drag. The first real column
     // is 1 because column 0 is the fixed row-number gutter.
-    func allowsColumnDrag(from source: Int, to destination: Int) -> Bool {
+    package func allowsColumnDrag(from source: Int, to destination: Int) -> Bool {
         let dataColumns = 1..<(headers.count + 1)
         return dataColumns.contains(source) && (destination == -1 || dataColumns.contains(destination))
     }
 
     // NSTableView proposes a gap before removal. The sheet expects the
     // moved row's index in the final Markdown order.
-    func rowDestination(from source: Int, above gap: Int) -> Int? {
+    package func rowDestination(from source: Int, above gap: Int) -> Int? {
         guard rows.indices.contains(source), (0...rows.count).contains(gap) else { return nil }
         let destination = gap > source ? gap - 1 : gap
         return destination == source ? nil : destination
     }
 
-    func edit(
+    package func edit(
         _ action: String, row: Int, col: Int, value: String = "", op: String = "", color: String = "",
         target: Int? = nil, area: GridArea? = nil
     ) throws -> Sheet {
@@ -56,7 +57,7 @@ extension Sheet {
 
     // Compute the final Markdown first so committing a cell and inserting
     // a row are a single source edit, even if either operation fails.
-    func advance(_ step: TableAdvance, row: Int, col: Int, value: String? = nil) throws
+    package func advance(_ step: TableAdvance, row: Int, col: Int, value: String? = nil) throws
         -> (sheet: Sheet, row: Int, col: Int)
     {
         guard headers.indices.contains(col), rows.indices.contains(row) || (rows.isEmpty && row == 0) else {

@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import AppKit
+import ZirconiaCore
 
 private func clockText(_ value: Double) -> String {
     guard value.isFinite && value >= 0 && value < 1e9 else { return "–:––" }
