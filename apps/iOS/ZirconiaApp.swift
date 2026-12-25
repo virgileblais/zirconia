@@ -1,0 +1,302 @@
+import SwiftUI
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
+import ZirconiaStorage
+
+@main
+struct ZirconiaApp: App {
+    var body: some Scene {
+        WindowGroup(for: Location.self) { location in
+            WindowView(origin: location.wrappedValue)
+        }
+    }
+}
+
+struct WindowView: View {
+    let origin: Location?
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var multipleWindows
+    @State private var space = Workspace()
+    @AppStorage("appearance") private var appearance = 0
+    var body: some View {
+        NavigationSplitView(columnVisibility: $space.visibility, preferredCompactColumn: $space.compact) {
+            Sidebar(space: space)
+                .navigationSplitViewColumnWidth(min: 258, ideal: 302, max: 440)
+        } detail: {
+            if let tab = space.active {
+                DocumentView(space: space, tab: tab).id(tab.id)
+            } else if space.booting {
+                ProgressView("Opening notebook…")
+            } else {
+                Welcome(space: space)
+            }
+        }
+        .tint(.accentColor)
+        .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
+        .task { await space.start(origin) }
+        .onOpenURL { space.openURL($0) }
+        .onChange(of: phase) { _, phase in if phase != .active { space.flush() } }
+        .fileImporter(
+            isPresented: $space.importing, allowedContentTypes: space.importTypes, allowsMultipleSelection: false
+        ) { outcome in
+            do { if let url = try outcome.get().first { space.openURL(url) } } catch {
+                space.error = error.localizedDescription
+            }
+        }
+        .sheet(item: $space.panel) { panel in
+            NavigationStack {
+                Group {
+                    switch panel {
+                    case .tabs: TabList(space: space)
+                    case .settings: Preferences()
+                    case .search: QuickOpen(space: space)
+                    case .info:
+                        if let tab = space.active { FileInfo(space: space, tab: tab) }
+                    }
+                }
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close", systemImage: "xmark") { space.panel = nil }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .alert(
+            "Zirconia",
+            isPresented: Binding(
+                get: { space.error != nil || space.active?.error != nil },
+                set: {
+                    if !$0 {
+                        space.error = nil
+                        space.active?.error = nil
+                    }
+                })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(space.error ?? space.active?.error ?? "")
+        }
+    }
+}
+
+struct Welcome: View {
+    let space: Workspace
+    var body: some View {
+        ContentUnavailableView {
+            Image("Gem").resizable().frame(width: 82, height: 82)
+            Text("Zirconia").font(.title.bold())
+        } description: {
+            Text(
+                space.book?.vault != nil
+                    ? "Choose a file or start a new note." : "Open a folder to browse and link notes.")
+        } actions: {
+            if space.book?.vault != nil {
+                Button("New Note", systemImage: "square.and.pencil") { Task { await space.createNote() } }
+                    .buttonStyle(.glassProminent).controlSize(.large)
+            }
+            Button("Open Folder", systemImage: "folder") { space.choose(folder: true) }.buttonStyle(.glass)
+            Button("Open File", systemImage: "doc") { space.choose(folder: false) }.buttonStyle(.glass)
+        }
+    }
+}
+
+struct DocumentView: View {
+    let space: Workspace
+    @Bindable var tab: NoteTab
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var multiple
+    @Environment(\.horizontalSizeClass) private var size
+    var body: some View {
+        Group {
+            if tab.isEditor, let buffer = tab.buffer {
+                NoteEditor(space: space, tab: tab, buffer: buffer).id(ObjectIdentifier(buffer))
+            } else if let url = tab.url {
+                FilePreview(url: url)
+            } else {
+                Welcome(space: space)
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(tab.title)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Menu {
+                    if !tab.path.isEmpty {
+                        Button("File Details", systemImage: "info.circle") { space.panel = .info }
+                        if tab.book.vault != nil {
+                            Button("Show in Files", systemImage: "folder") { space.showFiles() }
+                            let pinned = tab.book.favorites.contains(tab.path)
+                            Button(
+                                pinned ? "Remove from Favorites" : "Add to Favorites",
+                                systemImage: pinned ? "star.slash" : "star"
+                            ) {
+                                tab.book.toggleFavorite(tab.path)
+                            }
+                        }
+                        if let url = tab.url { ShareLink(item: url) }
+                    }
+                    OpenMenu(space: space)
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(tab.title).font(.headline).lineLimit(1).foregroundStyle(.primary)
+                        Image(systemName: "chevron.down.circle.fill").font(.caption).symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(.secondary)
+                    }.frame(maxWidth: 340).foregroundStyle(Color(uiColor: .ink))
+                }
+                .tint(Color(uiColor: .ink)).accessibilityLabel(tab.title).accessibilityIdentifier("document.menu")
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if tab.editing {
+                    Button("Done", systemImage: "checkmark") { tab.focus?(false) }
+                        .accessibilityIdentifier("writing.done")
+                }
+                Menu {
+                    if tab.buffer != nil && (tab.kind == .markdown || tab.path.supportsSourcePreview) {
+                        Picker("View", selection: $tab.raw) {
+                            Label("Live", systemImage: "text.page").tag(false)
+                            Label("Raw", systemImage: "chevron.left.forwardslash.chevron.right").tag(true)
+                        }.disabled(tab.buffer?.large == true && tab.kind.editable)
+                    }
+                    if tab.isEditor {
+                        ControlGroup {
+                            Button("Undo", systemImage: "arrow.uturn.backward") { tab.buffer?.undo() }.disabled(
+                                !tab.canUndo)
+                            Button("Redo", systemImage: "arrow.uturn.forward") { tab.buffer?.redo() }.disabled(
+                                !tab.canRedo)
+                        }
+                        if size == .regular {
+                            Toggle("Full Width", systemImage: "arrow.left.and.right", isOn: $tab.wide)
+                        }
+                    }
+                    if !tab.path.isEmpty {
+                        Button("File Details", systemImage: "info.circle") { space.panel = .info }
+                        if let url = tab.url { ShareLink(item: url) }
+                    }
+                    Section {
+                        Button("New Tab", systemImage: "plus.square.on.square") { space.newTab() }
+                        if multiple {
+                            Button("New Window", systemImage: "macwindow.badge.plus") {
+                                openWindow(value: tab.location)
+                            }
+                        }
+                        OpenMenu(space: space)
+                        Button("Settings", systemImage: "gearshape") { space.panel = .settings }
+                    }
+                } label: {
+                    Label("More", systemImage: "ellipsis")
+                }
+                .accessibilityIdentifier("document.more")
+            }
+            if !tab.editing {
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button("Back", systemImage: "chevron.backward") { Task { await tab.navigate(back: true) } }
+                        .disabled(!tab.history.canNavigate(back: true))
+                    Button("Forward", systemImage: "chevron.forward") { Task { await tab.navigate(back: false) } }
+                        .disabled(!tab.history.canNavigate(back: false))
+                }
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) {
+                    Button("Quick Open", systemImage: "magnifyingglass") { space.panel = .search }
+                        .disabled(tab.book.vault == nil).accessibilityIdentifier("quick.open")
+                }
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button("Tabs", systemImage: "square.on.square") { space.panel = .tabs }.accessibilityIdentifier(
+                        "tabs")
+                    Button("New Note", systemImage: "square.and.pencil") { Task { await space.createNote() } }
+                        .accessibilityIdentifier("new.note")
+                }
+            }
+        }
+        .overlay(alignment: .top) { if tab.busy { ProgressView().padding(10).glassEffect() } }
+        .safeAreaInset(edge: .top) {
+            if tab.conflict && tab.kept {
+                Button("Unsaved changes · Review", systemImage: "exclamationmark.triangle") { tab.kept = false }
+                    .buttonStyle(.glass)
+            }
+        }
+        .alert("File changed on disk", isPresented: Binding(get: { tab.conflict && !tab.kept }, set: { _ in })) {
+            Button("Keep Editing", role: .cancel) { tab.kept = true }
+            Button("Reload from Disk") { Task { await tab.open(tab.path, reload: true) } }
+            Button("Replace on Disk", role: .destructive) { Task { await tab.save(overwrite: true) } }
+        } message: {
+            Text(
+                "Keep editing to review your work. Reload discards your edits. Replace writes your version over the file."
+            )
+        }
+    }
+}
+
+struct OpenMenu: View {
+    let space: Workspace
+    var body: some View {
+        Button("Open Folder", systemImage: "folder") { space.choose(folder: true) }
+        Button("Open File", systemImage: "doc") { space.choose(folder: false) }
+        if space.book?.local != true {
+            Button("On My Device", systemImage: "internaldrive") { Task { await space.restore(Location()) } }
+        }
+    }
+}
+
+struct TabList: View {
+    let space: Workspace
+    var body: some View {
+        List {
+            ForEach(space.tabs) { tab in
+                HStack {
+                    Button {
+                        space.activate(tab)
+                        space.panel = nil
+                    } label: {
+                        HStack {
+                            Image(systemName: tab === space.active ? "checkmark.circle.fill" : tab.kind.symbol)
+                                .foregroundStyle(Color.accentColor)
+                            VStack(alignment: .leading) {
+                                Text(tab.title).lineLimit(1)
+                                Text(tab.book.title).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if tab.dirty { Circle().fill(.orange).frame(width: 8, height: 8) }
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Button("Close Tab", systemImage: "xmark") { Task { await space.close(tab) } }
+                        .labelStyle(.iconOnly).buttonStyle(.borderless)
+                }
+            }
+        }
+        .navigationTitle("Tabs")
+        .toolbar {
+            Button("New Tab", systemImage: "plus") {
+                space.panel = nil
+                space.newTab()
+            }
+        }
+    }
+}
+
+struct Preferences: View {
+    @AppStorage("appearance") var appearance = 0
+    @AppStorage("pointSize") var pointSize = 17.0
+    @AppStorage("confirmTrash") var confirmTrash = false
+    var body: some View {
+        Form {
+            Section("Reading") {
+                Picker("Appearance", selection: $appearance) {
+                    Text("System").tag(0)
+                    Text("Light").tag(1)
+                    Text("Dark").tag(2)
+                }
+                Stepper("Text Size · \(Int(pointSize))", value: $pointSize, in: 13...28)
+                Text("The quick brown fox jumps over the lazy dog.").font(.system(size: pointSize))
+            }
+            Section("Files") {
+                Toggle("Ask Before Moving to Trash", isOn: $confirmTrash)
+            }
+        }.navigationTitle("Settings")
+    }
+}

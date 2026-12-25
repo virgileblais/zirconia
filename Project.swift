@@ -63,6 +63,71 @@ let mac = Target.target(
     settings: .settings(base: ["CODE_SIGN_IDENTITY": "-", "ONLY_ACTIVE_ARCH": "YES"])
 )
 
+let mobile = Target.target(
+    name: "ZirconiaIOS", destinations: [.iPhone, .iPad], product: .app, productName: "Zirconia",
+    bundleId: "com.virgileblais.Zirconia.ios", deploymentTargets: .iOS("26.0"),
+    infoPlist: .extendingDefault(with: [
+        "CFBundleDisplayName": "Zirconia",
+        "CFBundleShortVersionString": "4.2.1", "CFBundleVersion": "40201",
+        "UILaunchScreen": [:],
+        "UIApplicationSceneManifest": ["UIApplicationSupportsMultipleScenes": true],
+        "UIFileSharingEnabled": true, "LSSupportsOpeningDocumentsInPlace": true,
+        "UISupportsDocumentBrowser": false,
+        "UISupportedInterfaceOrientations": [
+            "UIInterfaceOrientationPortrait",
+            "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight",
+        ],
+        "UISupportedInterfaceOrientations~ipad": [
+            "UIInterfaceOrientationPortrait",
+            "UIInterfaceOrientationPortraitUpsideDown", "UIInterfaceOrientationLandscapeLeft",
+            "UIInterfaceOrientationLandscapeRight",
+        ],
+        "CFBundleDocumentTypes": [
+            [
+                "CFBundleTypeName": "Markdown and text", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate",
+                "LSItemContentTypes": ["net.daringfireball.markdown", "public.text", "public.source-code"],
+            ],
+            [
+                "CFBundleTypeName": "Notebook", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
+                "LSItemContentTypes": ["public.folder"],
+            ],
+            [
+                "CFBundleTypeName": "Attachment", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
+                "LSItemContentTypes": [
+                    "com.adobe.pdf", "public.image", "public.movie", "public.audio", "public.3d-content",
+                ],
+            ],
+        ],
+        "UTImportedTypeDeclarations": [
+            [
+                "UTTypeIdentifier": "net.daringfireball.markdown", "UTTypeDescription": "Markdown document",
+                "UTTypeConformsTo": ["public.plain-text"],
+                "UTTypeTagSpecification": [
+                    "public.filename-extension": ["md", "markdown", "mdown", "mdx"],
+                    "public.mime-type": "text/markdown",
+                ],
+            ]
+        ],
+    ]),
+    sources: ["apps/iOS/**/*.swift", "apps/Shared/*.swift"],
+    resources: ["apps/iOS/Assets.xcassets", .folderReference(path: "apps/iOS/Starter")],
+    scripts: [
+        .post(
+            script: """
+                set -eu
+                destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+                ditto Resources "$destination"
+                gzip -dc Vendor/Mermaid/mermaid.min.js.gz > "$destination/mermaid.min.js"
+                """, name: "Bundle offline preview resources", basedOnDependencyAnalysis: false)
+    ],
+    dependencies: appDependencies,
+    settings: .settings(base: [
+        "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+        "PRODUCT_MODULE_NAME": "ZirconiaIOS",
+        "TARGETED_DEVICE_FAMILY": "1,2",
+    ])
+)
+
 let project = Project(
     name: "Zirconia",
     settings: .settings(base: [
@@ -70,7 +135,7 @@ let project = Project(
         "OTHER_SWIFT_FLAGS": "$(inherited) -package-name Zirconia",
         "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
     ]),
-    targets: [engine, shared, core, editor, storage, sharedTests, mac],
+    targets: [engine, shared, core, editor, storage, sharedTests, mac, mobile],
     schemes: [
         .scheme(
             name: "SharedTests", buildAction: .buildAction(targets: ["ZirconiaSharedTests"]),

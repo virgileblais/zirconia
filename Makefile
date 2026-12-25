@@ -186,3 +186,12 @@ IOS_DESTINATION ?= platform=iOS Simulator,name=iPhone 17
 test-shared-ios: workspace
 	xcodebuild -workspace Zirconia.xcworkspace -scheme SharedTests -configuration Debug \
 		-destination '$(IOS_DESTINATION)' -derivedDataPath build/DerivedData test
+
+IOS_XCODE := xcodebuild -workspace Zirconia.xcworkspace -scheme ZirconiaIOS -derivedDataPath build/DerivedData
+.PHONY: ios ios-device
+ios: workspace
+	$(IOS_XCODE) -configuration Debug -destination '$(IOS_DESTINATION)' build
+
+# Compile the device slice without requiring a local signing identity.
+ios-device: workspace
+	$(IOS_XCODE) -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build

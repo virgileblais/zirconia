@@ -1,0 +1,416 @@
+import SwiftUI
+import UIKit
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
+
+struct NoteEditor: UIViewRepresentable {
+    let space: Workspace
+    let tab: NoteTab
+    let buffer: NoteBuffer
+    @AppStorage("pointSize") private var points = 17.0
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func makeUIView(context: Context) -> WritingView {
+        // Build the TextKit 1 stack explicitly. UITextView's factory initializer
+        // can bypass a Swift subclass's stored property initializers.
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        let view = WritingView(frame: .zero, textContainer: container)
+        view.configure(space: space, tab: tab, buffer: buffer)
+        return view
+    }
+    func updateUIView(_ view: WritingView, context: Context) {
+        _ = typeSize
+        let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: points)
+        view.update(size: scaled, live: tab.live, wide: tab.wide)
+    }
+    static func dismantleUIView(_ view: WritingView, coordinator: ()) {
+        view.detach()
+    }
+}
+
+final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDelegate, NSTextStorageDelegate {
+    private(set) weak var space: Workspace?
+    private(set) weak var tab: NoteTab?
+    private(set) var buffer: NoteBuffer!
+    private var projection = Projection(source: "", model: Markdown(), live: false, active: nil, folded: [])
+    private var style = EditorStyle(size: 17, live: false)
+    private var wide = false
+    private var rendering = false
+    private var renderedWidth: CGFloat = 0
+    private var line: NSRange?
+    private var pending = false
+    private var needsFocus = false
+    private var singleTap: UITapGestureRecognizer!
+    private var action: (() -> Void)?
+    private var styledRegion: NSRange?
+    private static let clearPixel = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
+    private var blocks = [Int: InlineHost]()
+    private var blockPositions = [(Int, Block)]()
+    private var pendingEdit: (range: NSRange, text: String)?
+    private var revision = -1
+    private var pendingScroll = false
+    private var usesSource: Bool { buffer.large || !buffer.markdown }
+
+    func configure(space: Workspace, tab: NoteTab, buffer: NoteBuffer) {
+        self.space = space
+        self.tab = tab
+        self.buffer = buffer
+        backgroundColor = .page
+        tintColor = .azure
+        textContainer.lineFragmentPadding = 0
+        textContainer.widthTracksTextView = true
+        layoutManager.allowsNonContiguousLayout = true
+        keyboardDismissMode = .interactive
+        alwaysBounceVertical = true
+        smartDashesType = .no
+        smartQuotesType = .no
+        smartInsertDeleteType = .no
+        adjustsFontForContentSizeCategory = true
+        accessibilityLabel = "Note"
+        accessibilityIdentifier = "editor"
+        autocorrectionType = buffer.markdown ? .default : .no
+        autocapitalizationType = buffer.markdown ? .sentences : .none
+        delegate = self
+        textStorage.delegate = self
+        singleTap = UITapGestureRecognizer(target: self, action: #selector(activate))
+        singleTap.delegate = self
+        addGestureRecognizer(singleTap)
+        for existing in gestureRecognizers ?? [] {
+            if let other = existing as? UITapGestureRecognizer, other !== singleTap, other.numberOfTapsRequired == 1 {
+                other.require(toFail: singleTap)
+            }
+        }
+        tab.paint = { [weak self] scroll in self?.render(scroll: scroll) }
+        tab.focus = { [weak self] edit in
+            if edit { self?.becomeFirstResponder() } else { self?.resignFirstResponder() }
+        }
+        needsFocus = tab.editOnOpen
+        pendingScroll = buffer.sourceSelection.location > 0
+    }
+
+    func detach() {
+        if tab?.buffer === buffer {
+            tab?.paint = nil
+            tab?.focus = nil
+            tab?.editing = false
+        }
+        delegate = nil
+        textStorage.delegate = nil
+        blocks.removeAll()
+    }
+
+    func update(size: CGFloat, live: Bool, wide: Bool) {
+        let newLive = live && !buffer.large
+        if size != style.size || newLive != style.live || wide != self.wide || revision == -1 {
+            self.wide = wide
+            style = EditorStyle(size: size, live: newLive)
+            renderedWidth = 0
+            setNeedsLayout()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 40, let buffer, !rendering else { return }
+        if renderedWidth != bounds.width {
+            renderedWidth = bounds.width
+            let padding: CGFloat = bounds.width < 600 ? 22 : 40
+            let side = wide ? padding : max(padding, floor((bounds.width - 700) / 2))
+            textContainerInset = UIEdgeInsets(top: 17, left: side, bottom: 84, right: side)
+            render(scroll: isFirstResponder || pendingScroll)
+        }
+        if needsFocus && window != nil {
+            needsFocus = false
+            tab?.editOnOpen = false
+            DispatchQueue.main.async { [weak self] in self?.becomeFirstResponder() }
+        }
+        if buffer.large || !buffer.markdown { colorViewport() }
+        placeBlocks()
+    }
+
+    private func render(scroll: Bool) {
+        guard let buffer, let tab, !rendering else { return }
+        guard markedTextRange == nil, bounds.width > 40 else {
+            pendingScroll = pendingScroll || scroll
+            return
+        }
+        guard buffer.parsed == buffer.revision else {
+            pendingScroll = pendingScroll || scroll
+            return
+        }
+        rendering = true
+        defer { rendering = false }
+        let selection = buffer.sourceSelection.clamped(to: buffer.source.units)
+        let active = isFirstResponder && style.live ? buffer.source.line(at: selection.location) : nil
+        line = active
+        let document = buffer.model
+        projection = Projection(
+            source: buffer.source, model: document, live: style.live, active: active, folded: buffer.folded)
+        let sourceOnly = usesSource
+        let next =
+            sourceOnly
+            ? NSMutableAttributedString(string: buffer.source, attributes: style.typing)
+            : style.styled(projection: projection, model: document, active: active, markdown: true, ext: tab.path.ext)
+        let width = max(20, bounds.width - textContainerInset.left - textContainerInset.right - 1)
+        blockPositions.removeAll(keepingCapacity: true)
+        for change in projection.changes {
+            guard let block = change.block, change.visible.length == 1 else { continue }
+            let marker = NSTextAttachment()
+            let size = InlineHost.dimensions(block, buffer: buffer, width: width, fontSize: style.size)
+            marker.image = Self.clearPixel
+            marker.bounds = CGRect(origin: .zero, size: size)
+            marker.accessibilityLabel = block.label.isEmpty ? block.kind : block.label
+            next.addAttribute(.attachment, value: marker, range: change.visible)
+            blockPositions.append((change.visible.location, block))
+        }
+        let previousOffset = contentOffset
+        textStorage.setAttributedString(next)
+        selectedRange = projection.visibleRange(selection).clamped(to: textStorage.length)
+        if selectedRange.length == 0 { typingAttributes = attributesForInsertion() }
+        revision = buffer.revision
+        styledRegion = nil
+        if previousOffset.y > -adjustedContentInset.top { contentOffset = previousOffset }
+        if scroll || pendingScroll {
+            pendingScroll = false
+            let range = selectedRange
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.selectedRange == range else { return }
+                self.scrollRangeToVisible(NSRange(location: range.location, length: 0))
+            }
+        }
+        setNeedsLayout()
+        activityChanged()
+    }
+
+    private func attributesForInsertion() -> [NSAttributedString.Key: Any] {
+        var attributes = style.typing
+        if style.live, let line, let level = EditorStyle.headingLevel(in: buffer.source, line: line) {
+            attributes.merge(style.heading(level, first: line.location == 0)) { _, value in value }
+        }
+        return attributes
+    }
+
+    private func colorViewport() {
+        guard !rendering, markedTextRange == nil, textStorage.length > 0, let path = tab?.path,
+            !["txt", "log"].contains(path.ext)
+        else { return }
+        rendering = true
+        defer { rendering = false }
+        let glyphs = layoutManager.glyphRange(
+            forBoundingRect: bounds.offsetBy(dx: -textContainerInset.left, dy: -textContainerInset.top),
+            in: textContainer)
+        let visible = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        if let region = styledRegion, region.location <= visible.location && region.end >= visible.end { return }
+        let low = max(0, visible.location - 2000)
+        let range = NSRange(location: low, length: min(visible.end + 2400, textStorage.length) - low)
+        styledRegion = range
+        guard range.length > 0 else { return }
+        let excerpt = buffer.source.slice(range)
+        let styled = NSMutableAttributedString(string: excerpt, attributes: style.typing)
+        if buffer.markdown, let model = try? Markdown.parse(excerpt) {
+            let raw = Projection(source: excerpt, model: model, live: false, active: nil, folded: [])
+            styled.setAttributedString(
+                style.styled(projection: raw, model: model, active: nil, markdown: true, ext: path.ext))
+        } else {
+            CodeInk.color(styled, range: NSRange(location: 0, length: styled.length), language: path.ext)
+        }
+        textStorage.beginEditing()
+        styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { attributes, piece, _ in
+            textStorage.setAttributes(attributes, range: NSRange(location: low + piece.location, length: piece.length))
+        }
+        textStorage.endEditing()
+    }
+
+    private func placeBlocks() {
+        guard !rendering, let tab, let space else { return }
+        var used = Set<Int>()
+        let viewport = bounds.insetBy(dx: 0, dy: -260).offsetBy(
+            dx: -textContainerInset.left, dy: -textContainerInset.top)
+        if !blockPositions.isEmpty {
+            let glyphs = layoutManager.glyphRange(forBoundingRect: viewport, in: textContainer)
+            let shown = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            for (index, block) in blockPositions where shown.includes(index) && index < textStorage.length {
+                guard
+                    let attachment = textStorage.attribute(.attachment, at: index, effectiveRange: nil)
+                        as? NSTextAttachment
+                else { continue }
+                let glyph = layoutManager.glyphIndexForCharacter(at: index)
+                let rect = layoutManager.boundingRect(
+                    forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
+                let frame = CGRect(
+                    origin: CGPoint(x: rect.minX + textContainerInset.left, y: rect.minY + textContainerInset.top),
+                    size: attachment.bounds.size)
+                if blocks[index]?.matches(block, buffer: buffer) != true {
+                    blocks[index]?.removeFromSuperview()
+                    let view = InlineHost(block, buffer: buffer, tab: tab, space: space, size: style.size)
+                    blocks[index] = view
+                    addSubview(view)
+                }
+                blocks[index]?.frame = frame
+                used.insert(index)
+            }
+        }
+        for index in blocks.keys.filter({ !used.contains($0) }) {
+            blocks.removeValue(forKey: index)?.removeFromSuperview()
+        }
+    }
+
+    override var undoManager: UndoManager? { nil }
+    override func copy(_ sender: Any?) {
+        guard let buffer, selectedRange.length > 0 else { return }
+        let range = copyRange()
+        UIPasteboard.general.string = buffer.source.slice(range)
+    }
+    private func copyRange() -> NSRange {
+        let exact = projection.editingRange(selectedRange)
+        return style.live ? buffer.commandModel.includingFormatting(exact) : exact
+    }
+    override func cut(_ sender: Any?) {
+        guard selectedRange.length > 0 else { return }
+        let range = copyRange()
+        copy(sender)
+        buffer.replace(range, with: "")
+    }
+
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        tab?.editing = true
+        queueLine()
+    }
+    func textViewDidEndEditing(_ textView: UITextView) {
+        tab?.editing = false
+        queueLine()
+        if let tab { Task { await tab.save() } }
+    }
+
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        guard let buffer, !rendering else { return true }
+        guard !text.utf8.contains(0) else { return false }
+        pendingEdit = nil
+        guard markedTextRange == nil else { return true }
+        if range == selectedRange {
+            if text == "\n", buffer.continueLine() { return false }
+            if text == "\t", buffer.acceptAnswer() || buffer.indentList(outdent: false) { return false }
+            if range.length > 0, buffer.surroundSelection(with: text) { return false }
+        }
+        return true
+    }
+
+    func textStorage(
+        _ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorage.EditActions,
+        range editedRange: NSRange, changeInLength delta: Int
+    ) {
+        guard !rendering, editedMask.contains(.editedCharacters), editedRange.location != NSNotFound else { return }
+        let previous = NSRange(location: editedRange.location, length: editedRange.length - delta)
+        if previous.length >= 0 && previous.end <= projection.display.units && editedRange.end <= textStorage.length {
+            pendingEdit = (previous, textStorage.mutableString.substring(with: editedRange))
+        }
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+        guard !rendering, let buffer else { return }
+        let shown = textStorage.string
+        var change = pendingEdit
+        pendingEdit = nil
+        // Dictation, marked text and writing tools can perform several edits
+        // before one delegate notification. Coalesce those edits as one patch.
+        if change == nil || projection.display.units + change!.text.units - change!.range.length != shown.units {
+            let before = projection.display.ns
+            let after = shown.ns
+            var start = 0
+            while start < min(before.length, after.length) && before.character(at: start) == after.character(at: start)
+            { start += 1 }
+            var tail = 0
+            while tail < min(before.length, after.length) - start
+                && before.character(at: before.length - tail - 1) == after.character(at: after.length - tail - 1)
+            { tail += 1 }
+            if start > 0 && start < before.length && CFStringIsSurrogateLowCharacter(before.character(at: start)) {
+                start -= 1
+            }
+            if tail > 0 && CFStringIsSurrogateLowCharacter(before.character(at: before.length - tail)) { tail -= 1 }
+            change = (
+                NSRange(location: start, length: before.length - start - tail),
+                after.substring(with: NSRange(location: start, length: after.length - start - tail))
+            )
+        }
+        guard let change else { return }
+        let raw = projection.editingRange(change.range)
+        projection.apply(raw: raw, shown: change.range, text: change.text)
+        let selection = projection.rawRange(selectedRange)
+        buffer.type(raw, text: change.text, selection: selection)
+        revision = buffer.revision
+        styledRegion = nil
+        blockPositions = projection.changes.compactMap { change in
+            guard let block = change.block, change.visible.length == 1 else { return nil }
+            return (change.visible.location, block)
+        }
+        if markedTextRange == nil && selectedRange.length == 0 { typingAttributes = attributesForInsertion() }
+        activityChanged()
+    }
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        guard !rendering, buffer != nil, projection.display.units == textStorage.length, pendingEdit == nil,
+            selectedRange.location != NSNotFound
+        else { return }
+        buffer.sourceSelection = projection.rawRange(selectedRange).clamped(to: buffer.source.units)
+        queueLine()
+        activityChanged()
+    }
+
+    private func activityChanged() { tab?.activity?() }
+    private func queueLine() {
+        guard !pending else { return }
+        pending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let buffer = self.buffer else { return }
+            self.pending = false
+            if self.style.live && self.markedTextRange == nil {
+                let active = self.isFirstResponder ? buffer.source.line(at: buffer.sourceSelection.location) : nil
+                if self.line != active { self.render(scroll: self.isFirstResponder) }
+            }
+        }
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === singleTap else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
+        action = nil
+        guard let buffer, style.live, buffer.parsed == buffer.revision else { return false }
+        let point = gestureRecognizer.location(in: self)
+        if blocks.values.contains(where: { $0.frame.contains(point) }) { return false }
+        let location = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
+        let glyph = layoutManager.glyphIndex(for: location, in: textContainer)
+        guard glyph < layoutManager.numberOfGlyphs else { return false }
+        let box = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
+        guard box.insetBy(dx: -7, dy: -6).contains(location) else { return false }
+        let index = layoutManager.characterIndexForGlyph(at: glyph)
+        if let change = projection.at(index) {
+            if change.kind == "task" {
+                action = { buffer.toggleTask(change.raw) }
+            } else if change.kind == "fold" {
+                action = { [weak self] in
+                    guard let heading = buffer.model.headings.first(where: { $0.body == change.raw.location }) else {
+                        return
+                    }
+                    buffer.folded.remove(heading.start)
+                    self?.render(scroll: false)
+                }
+            }
+        } else {
+            let raw = projection.rawOffset(index)
+            if let link = buffer.model.links.first(where: { $0.range.includes(raw) && !$0.embed }),
+                line?.includes(raw) != true
+            {
+                action = { [weak self] in self?.space?.follow(link.target) }
+            }
+        }
+        return action != nil
+    }
+
+    @objc private func activate() {
+        action?()
+        action = nil
+    }
+}
