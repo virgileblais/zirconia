@@ -139,6 +139,8 @@ let project = Project(
     name: "Zirconia",
     settings: .settings(base: [
         "SWIFT_VERSION": "5.0",
+        // scripts/engine.sh produces the simulator ABI for this host.
+        "ONLY_ACTIVE_ARCH[sdk=iphonesimulator*]": "YES",
         "OTHER_SWIFT_FLAGS": "$(inherited) -package-name Zirconia",
         "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
     ]),
