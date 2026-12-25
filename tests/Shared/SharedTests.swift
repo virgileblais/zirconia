@@ -93,4 +93,20 @@ struct SharedTests {
         #expect(undone.issues.isEmpty)
         #expect(try Data(contentsOf: vault.url("A.md")) == Data("Draft 12\r\n".utf8))
     }
+
+    @Test func embedMarkupPreservesCaptionsAndPlayback() throws {
+        func read(_ text: String) throws -> EmbedMarkup {
+            let block = try #require(Markdown.parse(text).blocks.first)
+            return EmbedMarkup(block: block, original: text)
+        }
+        let original = try read("![A sample|210](path/a%20b.jpg \"Title\")")
+        #expect(original.resized(width: 333, height: 216) == "![A sample|333x216](path/a%20b.jpg \"Title\")")
+        let movie = try read("![[/Video.m4v#t=1:02,90|480]]")
+        #expect(movie.resized(width: 0, height: 0) == "![[/Video.m4v#t=1:02,90]]")
+        let clip = try movie.clippedTarget(start: "0:30", end: "1:15")
+        #expect(movie.resized(width: 390, height: 260, destination: clip) == "![[/Video.m4v#t=30.0,75.0|390x260]]")
+        #expect(throws: AppError.self) { try movie.clippedTarget(start: "32", end: "24") }
+        #expect(throws: AppError.self) { try movie.clippedTarget(start: "x", end: "") }
+        #expect(try read("![[/Blue.png|Prism|540]]").resized(width: 330, height: 0) == "![[/Blue.png|Prism|330]]")
+    }
 }
