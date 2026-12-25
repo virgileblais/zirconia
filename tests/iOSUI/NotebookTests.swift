@@ -253,4 +253,62 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(picture.waitForExistence(timeout: 8))
         XCTAssertEqual(picture.frame.width, 220, accuracy: 2)
     }
+
+    private func element(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any)[id].firstMatch
+    }
+
+    private func openTable() {
+        let inline = element("inline.B1")
+        if !inline.exists || !inline.isHittable { editor.swipeUp() }
+        XCTAssertTrue(inline.waitForExistence(timeout: 12))
+        inline.tap()
+        XCTAssertTrue(element("grid.B1").waitForExistence(timeout: 7))
+    }
+
+    func testTableEditingAndHistory() {
+        openTable()
+        let cell = element("grid.B1")
+        waitForValue("650", of: cell)
+        cell.tap()
+        let field = app.textFields["grid.value"]
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        field.typeText("600")
+        button("grid.commit").tap()
+        waitForValue("600", of: cell)
+        let result = element("grid.C1")
+        waitForValue("499.7", of: result)
+        screenshot("Editing a table")
+        button("grid.undo").tap()
+        waitForValue("650", of: cell)
+        button("grid.redo").tap()
+        waitForValue("499.7", of: result)
+        button("grid.done").tap()
+        waitForValue("499.7", of: element("inline.C1"))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(editor.waitForExistence(timeout: 16))
+        openTable()
+        waitForValue("600", of: cell)
+    }
+
+    func testTableRangeAndClipboard() {
+        openTable()
+        button("grid.range").tap()
+        element("grid.B2").tap()
+        button("grid.clipboard").tap()
+        button("Copy").tap()
+        button("grid.range").tap()
+        element("grid.A2").tap()
+        button("grid.clipboard").tap()
+        button("Paste").tap()
+        waitForValue("650", of: element("grid.A2"))
+        waitForValue("530", of: element("grid.A3"))
+        button("grid.rows").tap()
+        button("Insert Row Below").tap()
+        waitForValue("530", of: element("grid.A4"))
+        button("grid.undo").tap()
+        waitForValue("530", of: element("grid.A3"))
+    }
+
 }

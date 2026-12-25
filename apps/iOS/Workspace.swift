@@ -7,13 +7,18 @@ import ZirconiaStorage
 
 enum Panel: Identifiable {
     case tabs, search, settings, info, font
+    case table(GridSession)
+    var handlesDismissal: Bool {
+        if case .table = self { return true }
+        return false
+    }
     case color(Bool)
     case link(Bool)
     case callout, diagram, embed, customize, replaceFolder, move, icon, trash
     var id: String { String(describing: self) }
     var isLarge: Bool {
         switch self {
-        case .replaceFolder, .customize, .font, .callout, .diagram, .icon: return true
+        case .table, .replaceFolder, .customize, .font, .callout, .diagram, .icon: return true
         default: return false
         }
     }

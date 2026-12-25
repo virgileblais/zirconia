@@ -13,6 +13,11 @@ struct ZirconiaApp: App {
     }
 }
 
+extension View {
+    @ViewBuilder fileprivate func panelSize(_ panel: Panel) -> some View {
+        if panel.handlesDismissal { self.presentationSizing(.page) } else { self }
+    }
+}
 struct WindowView: View {
     let origin: Location?
     @Environment(\.scenePhase) private var phase
@@ -96,6 +101,7 @@ struct WindowView: View {
                         if let b = space.active?.buffer { InkPicker(space: space, buffer: b, highlight: highlight) }
                     case .font:
                         if let b = space.active?.buffer { FontList(space: space, buffer: b) }
+                    case .table(let grid): TableEditor(space: space, grid: grid)
                     case .embed:
                         if let b = space.active?.buffer, let block = space.editingBlock {
                             EmbedEditor(space: space, buffer: b, block: block)
@@ -117,13 +123,16 @@ struct WindowView: View {
                 }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Close", systemImage: "xmark") { space.panel = nil }.disabled(space.sheetLocked)
+                    if !panel.handlesDismissal {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close", systemImage: "xmark") { space.panel = nil }.disabled(space.sheetLocked)
+                        }
                     }
                 }
             }
             .presentationDetents(panel.isLarge ? [.large] : [.medium, .large])
             .presentationDragIndicator(.visible)
+            .panelSize(panel)
         }
         .alert(
             "Zirconia",

@@ -148,7 +148,7 @@ private struct InlineCard: View {
                 .accessibilityLabel("Edit diagram")
                 .accessibilityIdentifier("diagram.open")
             case "table":
-                InlineTable(text: text).onTapGesture { edit() }
+                InlineTable(text: text, tab: tab, space: space, block: block)
             default:
                 EmbeddedFile(tab: tab, space: space, block: block)
                     .allowsHitTesting(!resizing)
@@ -198,46 +198,62 @@ private struct InlineCard: View {
     }
 }
 
-struct InlineTable: View {
+private struct InlineTable: View {
     let text: String
+    let tab: NoteTab
+    let space: Workspace
+    let block: Block
+    @State private var sheet: Sheet?
+    @State private var error: String?
+
     var body: some View {
-        if let sheet = try? Sheet.read(text) {
-            GeometryReader { geometry in
-                let width = max(106, (geometry.size.width - 2) / CGFloat(max(1, sheet.headers.count)))
-                ScrollView([.horizontal, .vertical]) {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        HStack(spacing: 0) {
-                            ForEach(sheet.headers.indices, id: \.self) { col in
-                                cell(sheet.headers[col], width: width, align: sheet.alignment[col]).fontWeight(
-                                    .semibold)
-                            }
-                        }.background(Color(uiColor: .subtle))
-                        ForEach(sheet.values.indices, id: \.self) { row in
-                            HStack(spacing: 0) {
-                                ForEach(sheet.values[row].indices, id: \.self) { col in
-                                    let value = sheet.values[row][col]
-                                    let color = sheet.colors[row][col]
-                                    cell(value, width: width, align: sheet.alignment[col])
-                                        .background(
-                                            color.isEmpty ? Color.clear : Color(uiColor: .named(color)).opacity(0.14))
-                                }
-                            }
-                        }
-                    }
+        ZStack {
+            if let sheet {
+                let selected = destination(sheet)
+                TableSurface(sheet: sheet, selection: selected, reveal: selected == nil ? 0 : 1) { row, col in
+                    guard let buffer = tab.buffer, buffer.source.slice(block.range) == sheet.source else { return }
+                    tab.focus?(false)
+                    space.panel = .table(
+                        GridSession(
+                            tab: tab, buffer: buffer, block: block, sheet: sheet,
+                            cell: (row < 0 ? nil : row, col < 0 ? nil : col)))
                 }
-            }.clipShape(RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).stroke(.quaternary) }
-        } else {
-            Label("Edit Table", systemImage: "tablecells")
+            } else if let error {
+                Button {
+                    tab.select(NSRange(location: block.start, length: 0), edit: true)
+                } label: {
+                    VStack(spacing: 6) {
+                        Label("Edit Markdown", systemImage: "tablecells").font(.callout)
+                        Text(error).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                    }
+                }.buttonStyle(.plain)
+            } else {
+                ProgressView()
+            }
+        }
+        .task(id: text) {
+            do {
+                let next = try await DispatchQueue.documents.perform { try Sheet.read(text) }
+                if !Task.isCancelled { sheet = next }
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
         }
     }
-    func cell(_ value: String, width: CGFloat, align: String) -> some View {
-        Text(value).font(.subheadline).monospacedDigit().lineLimit(1).padding(.horizontal, 10)
-            .frame(
-                width: width, height: 40,
-                alignment: align.hasSuffix(":") ? (align.hasPrefix(":") ? .center : .trailing) : .leading
-            )
-            .overlay { Rectangle().stroke(.quaternary, lineWidth: 0.5) }
+
+    private func destination(_ sheet: Sheet) -> GridSelection? {
+        guard !tab.target.fragment.isEmpty, case .grid(let index, let row, let col) = NoteAnchor(tab.target.fragment),
+            let buffer = tab.buffer,
+            buffer.model.blocks.lazy.filter({ $0.kind == "table" }).dropFirst(index - 1).first?.start == block.start,
+            row.map(sheet.rows.indices.contains) ?? true,
+            col.map(sheet.headers.indices.contains) ?? true
+        else { return nil }
+        if let row, let col { return .cells(GridArea(row, col, to: row, col)) }
+        if let row { return .row(row) }
+        if let col { return .column(col) }
+        return nil
     }
 }
 
