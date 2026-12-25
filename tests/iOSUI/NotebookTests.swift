@@ -338,6 +338,7 @@ final class NotebookTests: XCTestCase {
     func testPictureGestures() {
         let picture = app.descendants(matching: .any)["picture"].firstMatch
         XCTAssertTrue(picture.waitForExistence(timeout: 12))
+        XCTAssertEqual(picture.label, "A prism splits white light into a rainbow")
         picture.doubleTap()
         waitForValue("200%", of: picture)
         picture.doubleTap()
@@ -345,6 +346,7 @@ final class NotebookTests: XCTestCase {
         picture.tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
         XCTAssertTrue(picture.waitForExistence(timeout: 5))
+        XCTAssertEqual(picture.label, "Dispersion")
         picture.doubleTap()
         waitForValue("200%", of: picture)
         screenshot("SVG detail")
@@ -367,6 +369,7 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(width.waitForNonExistence(timeout: 6))
         XCTAssertTrue(picture.waitForExistence(timeout: 8))
         XCTAssertEqual(picture.frame.width, 220, accuracy: 2)
+        XCTAssertEqual(picture.label, "A prism splits white light into a rainbow")
     }
 
     private func element(_ id: String) -> XCUIElement {

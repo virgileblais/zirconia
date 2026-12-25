@@ -283,6 +283,7 @@ struct EmbeddedFile: View {
             } else if let resolved {
                 MediaPreview(
                     url: resolved.url, path: resolved.path, target: target, focus: tab.previewFocus, embedded: true,
+                    caption: block.embedCaption,
                     aspect: { ratio in
                         tab.reportAspect(ratio, for: block)
                     }
@@ -324,6 +325,7 @@ struct MediaPreview: View {
     let target: MediaTarget
     let focus: PreviewFocus
     var embedded = false
+    var caption: String?
     var aspect: ((CGFloat) -> Void)?
     var open: (() -> Void)?
     var body: some View {
@@ -336,7 +338,7 @@ struct MediaPreview: View {
         case .pdf:
             PagePreview(url: url, path: path, target: target)
         case .image:
-            PictureViewport(url: url, focus: focus, embedded: embedded, aspect: aspect, open: open)
+            PictureViewport(url: url, focus: focus, embedded: embedded, caption: caption, aspect: aspect, open: open)
         case .markdown, .text:
             if embedded { NoteExcerpt(url: url, target: target, open: open) } else { FilePreview(url: url) }
         default:

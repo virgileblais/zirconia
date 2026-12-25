@@ -2,6 +2,20 @@ import Foundation
 import ZirconiaCore
 import ZirconiaShared
 
+extension Block {
+    fileprivate var labelWithoutSize: String {
+        label.replacingOccurrences(of: #"(^|\|)\d+(x\d+)?$"#, with: "", options: .regularExpression)
+    }
+
+    /// Markdown alt text or a wiki alias. The parser uses the link target
+    /// as the label for a wiki embed without an explicit caption.
+    package var embedCaption: String? {
+        guard !label.isEmpty, label.trimmed != target else { return nil }
+        let caption = labelWithoutSize.trimmed
+        return caption.isEmpty ? nil : caption
+    }
+}
+
 /// Keep the original link spelling and caption when changing presentation.
 /// Sizes are stored in points. Width zero means to follow the note width.
 package struct EmbedMarkup {
@@ -29,8 +43,7 @@ package struct EmbedMarkup {
         let height = min(1600, max(0, height))
         let size = width > 0 || height > 0 ? "|\(width)" + (height > 0 ? "x\(height)" : "") : ""
         let destination = destination ?? block.target
-        let caption = block.label.replacingOccurrences(
-            of: #"(^|\|)\d+(x\d+)?$"#, with: "", options: .regularExpression)
+        let caption = block.labelWithoutSize
         if original.hasPrefix("![[") {
             let alias = original.contains("|") && !caption.isEmpty ? "|" + caption : ""
             return "![[\(destination)\(alias)\(size)]]"

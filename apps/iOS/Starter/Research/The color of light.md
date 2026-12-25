@@ -7,7 +7,7 @@ tags: [optics, light]
 
 A glass prism can separate a beam of white light into the colors of the [[Visible spectrum|visible spectrum]]. Each wavelength takes a slightly different path through the glass.
 
-![[/Attachments/Dispersion.svg]]
+![[/Attachments/Dispersion.svg|A prism splits white light into a rainbow]]
 
 ## Why the colors separate
 

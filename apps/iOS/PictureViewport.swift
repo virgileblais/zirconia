@@ -14,10 +14,13 @@ struct PictureViewport: UIViewRepresentable {
     let url: URL
     let focus: PreviewFocus
     let embedded: Bool
+    let caption: String?
     let aspect: ((CGFloat) -> Void)?
     let open: (() -> Void)?
     func makeUIView(context: Context) -> PictureScroll { PictureScroll(self) }
-    func updateUIView(_ view: PictureScroll, context: Context) {}
+    func updateUIView(_ view: PictureScroll, context: Context) {
+        view.accessibilityLabel = caption ?? url.deletingPathExtension().lastPathComponent
+    }
 }
 
 final class PictureScroll: UIScrollView, UIScrollViewDelegate, ZoomTarget {
@@ -46,7 +49,6 @@ final class PictureScroll: UIScrollView, UIScrollViewDelegate, ZoomTarget {
         if !setup.embedded { setup.focus.selected = self }
         isAccessibilityElement = true
         accessibilityIdentifier = "picture"
-        accessibilityLabel = setup.url.lastPathComponent
         accessibilityTraits = [.image, .adjustable]
         if setup.embedded { accessibilityTraits.insert(.button) }
         report()

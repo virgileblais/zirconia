@@ -35,7 +35,7 @@ Deleted items normally go to **Recently Deleted** in Files. When a provider has 
 | Content | Interaction |
 | --- | --- |
 | Tables | Tap a cell to open the grid. Edit in the formula bar or double-tap a cell. Select a range to copy, move, clear or fill it. Use the row and column controls for names, insertion, sorting and formatting. |
-| Images | Pinch to zoom and drag to pan. Double-tap to alternate between fit and 2×. Tap an image to open it. |
+| Images | Pinch to zoom and drag to pan. Double-tap to alternate between fit and 2×. Tap an image to open it. VoiceOver reads the Markdown image description or wiki alias. Without a description it uses the filename without the extension. |
 | Models | Drag to orbit, use two fingers to pan and pinch to zoom. A vertical swipe on an embedded model scrolls the note. Use the ViewCube to align the camera. **Home** resets the camera and **Fit** keeps the current angle. |
 | Drawings | Tap a Mermaid diagram to edit the fence and see an offline preview. |
 | Media and PDFs | Follow links to a time or page. Tap the audio track to jump within a clip, or drag the thumb to scrub. Touch and hold an embed for **Resize**, **Embed Settings**, or **Edit Markdown**. Clip times only affect that embed. |

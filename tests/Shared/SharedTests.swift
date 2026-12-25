@@ -100,6 +100,11 @@ struct SharedTests {
             return EmbedMarkup(block: block, original: text)
         }
         let original = try read("![A sample|210](path/a%20b.jpg \"Title\")")
+        #expect(original.block.embedCaption == "A sample")
+        #expect(try read("![[/Blue.png|Prism|540x200]]").block.embedCaption == "Prism")
+        #expect(try read("![[/Blue.png|540]]").block.embedCaption == nil)
+        #expect(try read("![[/Blue.png]]").block.embedCaption == nil)
+        #expect(try read("![](path/a.jpg)").block.embedCaption == nil)
         #expect(original.resized(width: 333, height: 216) == "![A sample|333x216](path/a%20b.jpg \"Title\")")
         let movie = try read("![[/Video.m4v#t=1:02,90|480]]")
         #expect(movie.resized(width: 0, height: 0) == "![[/Video.m4v#t=1:02,90]]")
