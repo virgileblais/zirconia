@@ -468,9 +468,11 @@ final class NotebookTests: XCTestCase {
     }
 
     func testSwitchTabsWhileTyping() {
-        _ = visibleButton("new.note")
-        shortcut("n")
+        // Start with touch to isolate tab switching from the launch-time
+        // New Note shortcut exercised by testKeyboardShortcuts.
+        visibleButton("new.note").tap()
         waitForText("# ")
+        XCTAssertTrue(app.buttons["writing.done"].waitForExistence(timeout: 6))
         editor.typeText("Blue\n\nLapis")
         waitForText("Lapis")
         XCTAssertTrue(app.buttons["writing.done"].exists)
