@@ -366,4 +366,26 @@ final class NotebookTests: XCTestCase {
         XCTAssertEqual(app.buttons.matching(identifier: "Close Tab").count, 2)
     }
 
+    func testHomeActions() throws {
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        func choose(_ name: String) throws {
+            XCUIDevice.shared.press(.home)
+            let icon = system.icons["Zirconia"].firstMatch
+            if !icon.waitForExistence(timeout: 4) {
+                system.swipeLeft()
+            }
+            try XCTSkipUnless(icon.waitForExistence(timeout: 6), "Zirconia isn't on this simulator's Home Screen.")
+            icon.press(forDuration: 1)
+            let action = system.descendants(matching: .any)[name].firstMatch
+            XCTAssertTrue(action.waitForExistence(timeout: 7))
+            action.tap()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+        }
+        try choose("Quick Open")
+        XCTAssertTrue(app.textFields["quick.input"].firstMatch.waitForExistence(timeout: 8))
+        button("Close").tap()
+        try choose("New Note")
+        waitForText("# ")
+        XCTAssertTrue(button("writing.done").exists)
+    }
 }
