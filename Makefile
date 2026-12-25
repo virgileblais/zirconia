@@ -187,6 +187,13 @@ test-shared-ios: workspace
 	xcodebuild -workspace Zirconia.xcworkspace -scheme SharedTests -configuration Debug \
 		-destination '$(IOS_DESTINATION)' -derivedDataPath build/DerivedData test
 
+.PHONY: bench-ios
+bench-ios: workspace
+	xcodebuild -workspace Zirconia.xcworkspace -scheme SharedTests -configuration Release \
+		-destination '$(IOS_DESTINATION)' -derivedDataPath build/DerivedData \
+		SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) ZIRCONIA_STRESS' \
+		-parallel-testing-enabled NO -only-testing:ZirconiaSharedTests/ScaleTests test
+
 IOS_XCODE := xcodebuild -workspace Zirconia.xcworkspace -scheme ZirconiaIOS -derivedDataPath build/DerivedData
 .PHONY: ios ios-device
 ios: workspace
