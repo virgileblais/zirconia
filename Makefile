@@ -62,7 +62,7 @@ $(EXE): $(LIB) $(SWIFT_LIBS) $(SWIFT) apps/macOS/Info.plist crates/zirconia-engi
 
 check: $(SWIFT_LIBS)
 	cargo fmt --check
-	xcrun swift-format lint --strict --configuration .swift-format apps/macOS/*.swift $(SHARED) tests/*.swift
+	xcrun swift-format lint --strict --configuration .swift-format apps/macOS/*.swift $(SHARED) tests/*.swift tests/Shared/*.swift Project.swift Tuist.swift Workspace.swift
 	cargo clippy --locked --all-targets -- -D warnings
 	swiftc $(SWIFT_FLAGS) -typecheck $(SWIFT)
 
@@ -174,3 +174,8 @@ workspace:
 xcode-mac: workspace
 	xcodebuild -workspace Zirconia.xcworkspace -scheme ZirconiaMac -configuration Debug \
 		-destination 'platform=macOS,arch=$(shell uname -m)' -derivedDataPath build/DerivedData build
+
+.PHONY: test-shared
+test-shared: workspace
+	xcodebuild -workspace Zirconia.xcworkspace -scheme SharedTests -configuration Debug \
+		-destination 'platform=macOS,arch=$(shell uname -m)' -derivedDataPath build/DerivedData test
