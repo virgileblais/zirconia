@@ -61,12 +61,12 @@ struct FormattingBar: View {
             } else if visible {
                 HStack(spacing: 5) {
                     Button {
-                        buffer.undo()
+                        space.undo()
                     } label: {
                         Image(systemName: "arrow.uturn.backward").frame(width: 44, height: 44)
                     }
                     .accessibilityLabel("Undo").accessibilityIdentifier("writing.undo")
-                    .disabled(!tab.canUndo).glassEffect(.regular.interactive())
+                    .disabled(!tab.hasUndo).glassEffect(.regular.interactive())
                     ScrollView(.horizontal) {
                         HStack(spacing: 0) {
                             ForEach(Array(FormattingTool.decode(order).enumerated()), id: \.offset) { _, item in

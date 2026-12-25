@@ -20,23 +20,43 @@ struct WindowView: View {
     @Environment(\.supportsMultipleWindows) private var multipleWindows
     @State private var space = Workspace()
     @AppStorage("appearance") private var appearance = 0
+    @Environment(\.horizontalSizeClass) private var size
+
+    @ViewBuilder private var detail: some View {
+        if let tab = space.active {
+            DocumentView(space: space, tab: tab).id(tab.id)
+        } else if space.booting {
+            ProgressView("Opening notebook…")
+        } else {
+            Welcome(space: space)
+        }
+    }
+
     var body: some View {
-        NavigationSplitView(columnVisibility: $space.visibility, preferredCompactColumn: $space.compact) {
-            Sidebar(space: space)
-                .navigationSplitViewColumnWidth(min: 258, ideal: 302, max: 440)
-        } detail: {
-            if let tab = space.active {
-                DocumentView(space: space, tab: tab).id(tab.id)
-            } else if space.booting {
-                ProgressView("Opening notebook…")
+        Group {
+            if size == .compact {
+                NavigationStack {
+                    Sidebar(space: space)
+                        .navigationDestination(
+                            isPresented: Binding(
+                                get: { space.compact == .detail },
+                                set: { space.compact = $0 ? .detail : .sidebar }
+                            )
+                        ) { detail }
+                }
             } else {
-                Welcome(space: space)
+                NavigationSplitView(columnVisibility: $space.visibility) {
+                    Sidebar(space: space).navigationSplitViewColumnWidth(min: 258, ideal: 302, max: 440)
+                } detail: {
+                    detail
+                }
             }
         }
         .tint(.accentColor)
         .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
         .task { await space.start(origin) }
         .onOpenURL { space.openURL($0) }
+        .modifier(ItemDialogs(space: space, files: space.files))
         .onChange(of: phase) { _, phase in if phase != .active { space.flush() } }
         .fileImporter(
             isPresented: $space.importing, allowedContentTypes: space.importTypes,
@@ -57,6 +77,14 @@ struct WindowView: View {
             NavigationStack {
                 Group {
                     switch panel {
+                    case .trash:
+                        if let book = space.book, let vault = book.vault { TrashList(book: book, vault: vault) }
+                    case .move:
+                        if let group = space.files.move { DestinationList(space: space, bundle: group) }
+                    case .icon:
+                        if let book = space.book, let item = space.files.icon {
+                            IconPicker(space: space, book: book, item: item)
+                        }
                     case .replaceFolder:
                         if let book = space.book, let vault = book.vault {
                             FolderReplace(space: space, book: book, vault: vault)
@@ -159,7 +187,10 @@ struct DocumentView: View {
                     if !tab.path.isEmpty {
                         Button("File Details", systemImage: "info.circle") { space.panel = .info }
                         if tab.book.vault != nil {
-                            Button("Show in Files", systemImage: "folder") { space.showFiles() }
+                            ItemMenu(space: space, entry: Entry(path: tab.path), tree: false)
+                            Button("Show in Files", systemImage: "folder") {
+                                space.showFiles()
+                            }
                             let pinned = tab.book.favorites.contains(tab.path)
                             Button(
                                 pinned ? "Remove from Favorites" : "Add to Favorites",
@@ -192,6 +223,10 @@ struct DocumentView: View {
                             Label("Raw", systemImage: "chevron.left.forwardslash.chevron.right").tag(true)
                         }.disabled(tab.buffer?.large == true && tab.kind.editable)
                     }
+                    if !tab.isEditor {
+                        if tab.hasUndo { Button("Undo", systemImage: "arrow.uturn.backward") { space.undo() } }
+                        if tab.hasRedo { Button("Redo", systemImage: "arrow.uturn.forward") { space.undo(redo: true) } }
+                    }
                     if tab.isEditor {
                         Menu("Find", systemImage: "magnifyingglass") {
                             Button("Find in Note", systemImage: "doc.text.magnifyingglass") {
@@ -206,10 +241,10 @@ struct DocumentView: View {
                             }
                         }.accessibilityIdentifier("find.menu")
                         ControlGroup {
-                            Button("Undo", systemImage: "arrow.uturn.backward") { tab.buffer?.undo() }.disabled(
-                                !tab.canUndo)
-                            Button("Redo", systemImage: "arrow.uturn.forward") { tab.buffer?.redo() }.disabled(
-                                !tab.canRedo)
+                            Button("Undo", systemImage: "arrow.uturn.backward") { space.undo() }.disabled(
+                                !tab.hasUndo)
+                            Button("Redo", systemImage: "arrow.uturn.forward") { space.undo(redo: true) }.disabled(
+                                !tab.hasRedo)
                         }
                         if let buffer = tab.buffer, buffer.markdown {
                             Menu("Format", systemImage: "textformat") { FormatMenu(space: space, buffer: buffer) }

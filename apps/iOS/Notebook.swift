@@ -43,7 +43,7 @@ struct Location: Codable, Hashable {
     static func local() throws -> FileScope {
         let manager = FileManager.default
         let home =
-            testing.map { manager.temporaryDirectory.appendingPathComponent($0, isDirectory: true) }
+            testing.map { URL.documentsDirectory.appendingPathComponent($0, isDirectory: true) }
             ?? URL.documentsDirectory
         try manager.createDirectory(at: home, withIntermediateDirectories: true)
         let url = home.appendingPathComponent("Notebook", isDirectory: true)
@@ -125,6 +125,11 @@ private final class WeakRef<T: AnyObject> {
             if let vault { UserDefaults.standard.set(try? JSONEncoder().encode(order), forKey: "order-" + vault.id) }
         }
     }
+    var marks: [String: ItemMark] {
+        didSet {
+            if let vault { UserDefaults.standard.set(try? JSONEncoder().encode(marks), forKey: "marks-" + vault.id) }
+        }
+    }
     var favorites: [String] {
         didSet {
             if let vault { UserDefaults.standard.set(favorites, forKey: "favorites-" + vault.id) }
@@ -148,6 +153,10 @@ private final class WeakRef<T: AnyObject> {
         order =
             defaults.data(forKey: "order-" + key).flatMap { try? JSONDecoder().decode(FileOrder.self, from: $0) }
             ?? FileOrder()
+        marks =
+            defaults.data(forKey: "marks-" + key).flatMap {
+                try? JSONDecoder().decode([String: ItemMark].self, from: $0)
+            } ?? [:]
         favorites = defaults.stringArray(forKey: "favorites-" + key) ?? []
         let center = NotificationCenter.default
         notifications.append(

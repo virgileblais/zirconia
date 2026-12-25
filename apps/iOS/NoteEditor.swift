@@ -77,6 +77,8 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         autocapitalizationType = buffer.markdown ? .sentences : .none
         delegate = self
         textStorage.delegate = self
+        textDropDelegate = self
+        addInteraction(UIDropInteraction(delegate: self))
         singleTap = UITapGestureRecognizer(target: self, action: #selector(activate))
         singleTap.delegate = self
         addGestureRecognizer(singleTap)

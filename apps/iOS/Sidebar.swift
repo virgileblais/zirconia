@@ -59,7 +59,8 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .navigationTitle("Files")
+        .modifier(FolderDrop(space: space, path: ""))
+        .navigationTitle(space.files.selecting ? "\(space.files.selected.count) Selected" : "Files")
         .searchable(text: $query, prompt: "Search folder")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -71,39 +72,27 @@ struct Sidebar: View {
                 }.accessibilityLabel("Open").accessibilityIdentifier("files.open")
             }
             ToolbarItem(placement: .topBarTrailing) {
-                if let book = space.book, book.vault != nil {
-                    Menu {
-                        Section("Sort by") {
-                            ForEach(FileOrder.Key.allCases, id: \.rawValue) { key in
-                                Button {
-                                    book.order = FileOrder(key: key, descending: key.isDate)
-                                } label: {
-                                    if key == book.order.key {
-                                        Label(key.title, systemImage: "checkmark")
-                                    } else {
-                                        Text(key.title)
-                                    }
-                                }
-                            }
-                            Toggle(
-                                "Descending", systemImage: "arrow.down",
-                                isOn: Binding(get: { book.order.descending }, set: { book.order.descending = $0 }))
-                        }
-                        Button("Find and Replace in Folder", systemImage: "text.magnifyingglass") {
-                            space.searchFolder()
-                        }
-                        Button("Refresh Index", systemImage: "arrow.clockwise") { book.refresh() }
-                    } label: {
-                        Label("File Options", systemImage: "arrow.up.arrow.down")
+                if let book = space.book, book.vault != nil { FolderControls(space: space, book: book) }
+            }
+            if space.files.selecting {
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button("Cut", systemImage: "scissors") { space.copyFiles(space.files.selection, cut: true) }
+                    Button("Copy", systemImage: "doc.on.doc") { space.copyFiles(space.files.selection, cut: false) }
+                    Button("Move", systemImage: "folder") { space.chooseMove(space.files.selection) }
+                    Button("Move to Trash", systemImage: "trash", role: .destructive) {
+                        space.requestTrash(space.files.selection)
                     }
                 }
-            }
-            ToolbarItem(placement: .bottomBar) {
-                Button("Tabs", systemImage: "square.on.square") { space.panel = .tabs }
-            }
-            ToolbarSpacer(.flexible, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) {
-                Button("New Note", systemImage: "square.and.pencil") { Task { await space.createNote() } }
+            } else {
+                ToolbarItem(placement: .bottomBar) {
+                    Button("Tabs", systemImage: "square.on.square") { space.panel = .tabs }
+                }
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button("New Folder", systemImage: "folder.badge.plus") { space.files.name(nil) }.disabled(
+                        space.book?.vault == nil)
+                    Button("New Note", systemImage: "square.and.pencil") { Task { await space.createNote() } }
+                }
             }
         }
     }
@@ -170,13 +159,17 @@ struct TreeRow: View {
     var highlighted: Bool { !entry.directory && space.active?.path == entry.path }
     var body: some View {
         Button {
-            space.open(entry)
+            if space.files.selecting { space.files.select(entry) } else { space.open(entry) }
         } label: {
             HStack(spacing: 9) {
+                if space.files.selecting {
+                    Image(systemName: space.files.selected[entry.path] == nil ? "circle" : "checkmark.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                }
                 Image(systemName: entry.directory ? "chevron.right" : "circle")
                     .font(.caption2.bold()).rotationEffect(.degrees(space.expanded.contains(entry.path) ? 90 : 0))
                     .foregroundStyle(.tertiary).opacity(entry.directory ? 1 : 0).frame(width: 8)
-                Image(systemName: entry.directory ? "folder" : FileKind(entry.path).symbol)
+                FileSymbol(entry: entry, mark: space.book?.marks[entry.path])
                     .foregroundStyle(entry.directory || highlighted ? Color.accentColor : Color.secondary)
                     .frame(width: 22)
                 Text(entry.title).foregroundStyle(highlighted ? Color.accentColor : Color.primary).lineLimit(1)
@@ -187,26 +180,20 @@ struct TreeRow: View {
         }
         .accessibilityIdentifier("row." + entry.path)
         .listRowBackground(highlighted ? Color.accentColor.opacity(0.11) : Color.clear)
-        .contextMenu {
-            if entry.directory {
-                Button("Find and Replace in Folder", systemImage: "text.magnifyingglass") {
-                    space.searchFolder(entry.path)
-                }
-                Button("New Note", systemImage: "square.and.pencil") { Task { await space.createNote(in: entry.path) } }
-            } else {
+        .contextMenu { ItemMenu(space: space, entry: entry) }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if !entry.directory {
                 Button("Open in New Tab", systemImage: "plus.square.on.square") { space.open(entry, newTab: true) }
-                if let book = space.book, let vault = book.vault {
-                    let pinned = book.favorites.contains(entry.path)
-                    Button(
-                        pinned ? "Remove from Favorites" : "Add to Favorites",
-                        systemImage: pinned ? "star.slash" : "star"
-                    ) {
-                        book.toggleFavorite(entry.path)
-                    }
-                    ShareLink(item: vault.url(entry.path))
-                }
+                    .tint(.accentColor)
             }
+            Button("Rename", systemImage: "pencil") { space.files.name(entry) }.tint(.indigo)
         }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("Move to Trash", systemImage: "trash", role: .destructive) { space.requestTrash([entry]) }
+            Button("Move", systemImage: "folder") { space.chooseMove([entry]) }
+        }
+        .onDrag { space.files.provider(entry, in: space.book?.vault) }
+        .modifier(FolderDrop(space: space, path: entry.directory ? entry.path : entry.path.parentPath))
     }
 }
 

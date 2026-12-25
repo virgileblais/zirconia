@@ -274,8 +274,10 @@ struct LocalPicture: View {
 // in the page's DOM, runs a script or requests an external resource.
 struct VectorPicture: UIViewRepresentable {
     let url: URL
+    var source: Data?
     final class Load {
         var url: URL?
+        var source: Data?
         var task: Task<Void, Never>?
         deinit { task?.cancel() }
     }
@@ -293,12 +295,13 @@ struct VectorPicture: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: WKWebView, context: Context) {
-        guard context.coordinator.url != url else { return }
+        guard context.coordinator.url != url || context.coordinator.source != source else { return }
+        context.coordinator.source = source
         context.coordinator.url = url
         context.coordinator.task?.cancel()
         context.coordinator.task = Task {
             let payload = try? await DispatchQueue.documents.perform {
-                try Data(contentsOf: url, options: .mappedIfSafe).base64EncodedString()
+                try (source ?? Data(contentsOf: url, options: .mappedIfSafe)).base64EncodedString()
             }
             guard let payload, !Task.isCancelled else { return }
             let html = """

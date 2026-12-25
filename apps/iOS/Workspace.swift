@@ -9,17 +9,18 @@ enum Panel: Identifiable {
     case tabs, search, settings, info, font
     case color(Bool)
     case link(Bool)
-    case callout, customize, replaceFolder
+    case callout, customize, replaceFolder, move, icon, trash
     var id: String { String(describing: self) }
     var isLarge: Bool {
         switch self {
-        case .replaceFolder, .customize, .font, .callout: return true
+        case .replaceFolder, .customize, .font, .callout, .icon: return true
         default: return false
         }
     }
 }
 
 @MainActor @Observable final class Workspace {
+    let files = ItemActions()
     var tabs = [NoteTab]()
     var active: NoteTab?
     var error: String?
@@ -119,6 +120,7 @@ enum Panel: Identifiable {
 
     func activate(_ tab: NoteTab) {
         if active?.book !== tab.book {
+            files.reset()
             expanded.removeAll()
             collapsed.removeAll()
         }
@@ -173,8 +175,9 @@ enum Panel: Identifiable {
             expanded.insert(parent)
             parent = parent.parentPath
         }
-        visibility = .all
+        active?.focus?(false)
         compact = .sidebar
+        if visibility == .detailOnly { visibility = .all }
     }
 
     func open(_ entry: Entry, newTab: Bool = false, target: MediaTarget = MediaTarget("")) {
@@ -230,18 +233,9 @@ enum Panel: Identifiable {
         }
         guard await tab.save() else { return }
         do {
-            let path = try await DispatchQueue.documents.perform {
-                let url = vault.url(folder)
-                guard folder.isEmpty || vault.relative(url) == folder,
-                    let parent = FileTarget(url: url, directory: true), parent.isCurrent
-                else { throw StorageIssue.missing }
-                var i = 1
-                while FileManager.default.fileExists(atPath: url.appendingPathComponent("untitled-\(i).md").path) {
-                    i += 1
-                }
-                let name = try publishItem("untitled-\(i).md", in: parent) { try Data("# ".utf8).write(to: $0) }
-                return folder.ns.appendingPathComponent(name)
-            }
+            let item = try await DispatchQueue.documents.perform { try NotebookItems(vault).newNote(in: folder) }
+            let path = item.path
+            tab.record(item, data: Data("# ".utf8))
             panel = nil
             compact = .detail
             tab.book.refresh([path])

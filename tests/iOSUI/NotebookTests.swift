@@ -113,4 +113,39 @@ final class NotebookTests: XCTestCase {
         button("Close").tap()
         waitForText("A glass prism")
     }
+
+    func testCreationUndoAndRedo() {
+        button("new.note").tap()
+        waitForText("# ")
+        button("writing.undo").tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 24))
+        button("document.more").tap()
+        button("Redo").tap()
+        waitForText("# ")
+        editor.typeText("Recreated")
+        waitForText("Recreated")
+    }
+
+    func testRenameFavoriteAndOpenInNewTab() {
+        button("document.menu").tap()
+        button("Add to Favorites").tap()
+        button("document.menu").tap()
+        button("Rename").tap()
+        let rename = app.alerts.textFields.firstMatch
+        XCTAssertTrue(rename.waitForExistence(timeout: 6))
+        rename.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        rename.typeText("Study.md")
+        app.alerts.buttons["Rename"].tap()
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Study", timeout: 7))
+        button("document.menu").tap()
+        button("Show in Files").tap()
+        let favorite = button("row.Research/Study.md")
+        screenshot("Sidebar")
+        favorite.swipeRight()
+        if app.buttons["Open in New Tab"].firstMatch.waitForExistence(timeout: 2) { button("Open in New Tab").tap() }
+        waitForText("A glass prism")
+        button("tabs").tap()
+        XCTAssertTrue(app.buttons["Close Tab"].firstMatch.waitForExistence(timeout: 7))
+        XCTAssertEqual(app.buttons.matching(identifier: "Close Tab").count, 2)
+    }
 }

@@ -37,6 +37,7 @@ private struct Opened {
     let id = UUID()
     let suggestions = Suggestions()
     var find = FindSession()
+    var creations = CreationHistory()
     let book: Notebook
     var path = ""
     var file: OpenFile?
@@ -197,6 +198,7 @@ private struct Opened {
 
     private func edited(reveal: Bool, typing: Bool) {
         guard let buffer else { return }
+        creations.discardRedo()
         if !dirty { dirty = true }
         if buffer.canUndo != canUndo { canUndo = buffer.canUndo }
         if buffer.canRedo != canRedo { canRedo = buffer.canRedo }
@@ -256,6 +258,7 @@ private struct Opened {
                         await self.renameForHeading(heading, file: file)
                         if buffer.revision == revision { self.dirty = false }
                     }
+                    if let vault = self.book.vault { self.creations.saved(self.path, in: vault) }
                     self.book.schedule([self.path])
                 }
                 return true
@@ -311,7 +314,11 @@ extension Notebook {
             return destination.map { $0 + value.dropFirst(path.count) }
         }
         favorites = favorites.compactMap(update)
+        var revised = [String: ItemMark]()
+        for (key, mark) in marks { if let path = update(key) { revised[path] = mark } }
+        if revised != marks { marks = revised }
         for tab in members {
+            tab.creations.updatePaths(update)
             if let visit = tab.history.update(tab.visit, paths: update) {
                 if visit.path != tab.path {
                     tab.path = visit.path
