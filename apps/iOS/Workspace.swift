@@ -71,52 +71,59 @@ enum Panel: Identifiable {
             return
         }
         let initial = location ?? Location.recent
-        await restore(initial)
-        if active == nil && initial.bookmark != nil {
+        let current = await restore(initial)
+        if current && active == nil && initial.bookmark != nil {
             await restore(Location())
         }
         booting = false
     }
 
-    func restore(_ location: Location) async {
+    @discardableResult func restore(_ location: Location) async -> Bool {
+        let token = UUID()
+        request = token
         do {
             let scope = try await DispatchQueue.documents.perform {
                 if let data = location.bookmark { return try FileScope(bookmark: data) }
                 return try Location.local()
             }
-            try await install(scope: scope, location: location)
-        } catch { self.error = error.localizedDescription }
+            try await install(scope: scope, location: location, token: token)
+        } catch { if request == token { self.error = error.localizedDescription } }
+        return request == token
     }
 
     func openURL(_ url: URL) {
         guard url.isFileURL else { return }
         started = true
         let scope = FileScope(url)
+        let token = UUID()
+        request = token
         Task {
-            defer { booting = false }
+            defer { if request == token { booting = false } }
             do {
-                let single = try await DispatchQueue.documents.perform {
-                    try scope.url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory != true
-                }
-                try await install(
-                    scope: scope,
-                    location: Location(
+                let location = try await DispatchQueue.documents.perform {
+                    let single = try scope.url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory != true
+                    return Location(
                         bookmark: try scope.bookmark(), single: single,
-                        path: single ? scope.url.lastPathComponent : ""))
-            } catch { self.error = error.localizedDescription }
+                        path: single ? scope.url.lastPathComponent : "")
+                }
+                try await install(scope: scope, location: location, token: token)
+            } catch { if request == token { self.error = error.localizedDescription } }
         }
     }
 
-    private func install(scope: FileScope, location: Location) async throws {
-        let token = UUID()
-        request = token
+    private func install(scope: FileScope, location: Location, token: UUID) async throws {
+        guard request == token else { return }
         let previous = active
         if let previous, !(await previous.save()) { return }
         let book = try await Notebook.obtain(scope: scope, single: location.single, local: location.bookmark == nil)
+        guard request == token, previous === active else { return }
         let tab = makeTab(in: book)
         let path = location.single ? scope.url.lastPathComponent : location.path
-        if !path.isEmpty, let url = try? book.url(path), FileManager.default.fileExists(atPath: url.path) {
-            await tab.open(path, selection: location.caret)
+        if !path.isEmpty {
+            let exists = try await DispatchQueue.documents.perform {
+                try FileManager.default.fileExists(atPath: book.url(path).path)
+            }
+            if exists { await tab.open(path, selection: location.caret) }
         }
         guard request == token, previous === active, previous?.dirty != true else { return }
         if let previous, let index = tabs.firstIndex(where: { $0 === previous }) {
@@ -160,7 +167,9 @@ enum Panel: Identifiable {
     }
 
     func close(_ tab: NoteTab) async {
-        guard await tab.save(), let index = tabs.firstIndex(where: { $0 === tab }) else {
+        let saved = await tab.save()
+        guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+        guard saved && !tab.dirty else {
             activate(tab)
             return
         }
@@ -213,7 +222,7 @@ enum Panel: Identifiable {
         compact = .detail
         Task {
             await tab.open(entry.path, target: target)
-            if !entry.target.isEmpty, let buffer = tab.buffer {
+            if tab.path == entry.path, !entry.target.isEmpty, let buffer = tab.buffer {
                 let match = buffer.source.ns.range(
                     of: entry.target, options: [.caseInsensitive, .diacriticInsensitive])
                 if match.location != NSNotFound { tab.select(match) }
@@ -233,7 +242,7 @@ enum Panel: Identifiable {
             if let vault = tab.book.vault,
                 let path = try? await vault.resolving.perform({ vault.destination(target, from: source).path })
             {
-                if active === tab { open(Entry(path: path), target: media) }
+                if active === tab, tab.path == source { open(Entry(path: path), target: media) }
             } else if let url = MediaTarget.externalURL(target) {
                 await UIApplication.shared.open(url)
             } else {

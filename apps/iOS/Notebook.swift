@@ -204,7 +204,7 @@ private final class WeakRef<T: AnyObject> {
         if favorites.contains(path) { favorites.removeAll { $0 == path } } else { favorites.append(path) }
     }
 
-    func url(_ path: String) throws -> URL {
+    nonisolated func url(_ path: String) throws -> URL {
         if let vault {
             let file = vault.url(path)
             guard !path.isEmpty, vault.relative(file) == path else {

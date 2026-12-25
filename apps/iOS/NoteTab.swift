@@ -111,9 +111,10 @@ private struct Opened {
             return
         }
         do {
-            let url = try book.url(next)
             let oldRevision = buffer?.revision
-            let result = try await DispatchQueue.documents.perform { try Opened(url: url, kind: FileKind(next)) }
+            let result = try await DispatchQueue.documents.perform { [book] in
+                try Opened(url: book.url(next), kind: FileKind(next))
+            }
             guard request == loading else { return }
             if buffer?.revision != oldRevision {
                 error = "Finish editing, then open the file again."
@@ -185,6 +186,7 @@ private struct Opened {
         }
         buffer.sourceSelection = range
         selected = range
+        if focus == nil { editOnOpen = edit }
         focus?(edit)
         paint?(true)
     }
@@ -302,8 +304,11 @@ private struct Opened {
 
     func checkExternal() {
         guard let file, !busy, writing == nil, !conflict else { return }
+        let checked = path
         file.checkExternalChange { [weak self] changed in
-            guard let self, self.file === file, changed, self.writing == nil, !self.busy else { return }
+            guard let self, self.file === file, self.path == checked, changed, self.writing == nil, !self.busy else {
+                return
+            }
             if self.dirty {
                 self.conflict = true
                 return
@@ -312,7 +317,16 @@ private struct Opened {
                 self.clear()
                 return
             }
-            Task { await self.open(self.path, selection: self.buffer?.sourceSelection, reload: true) }
+            Task {
+                // A keystroke or tab navigation can land between the file
+                // notification and this task. Only reload a still-clean note.
+                guard self.file === file, self.path == checked, !self.busy, self.writing == nil else { return }
+                guard !self.dirty else {
+                    self.conflict = true
+                    return
+                }
+                await self.open(checked, selection: self.buffer?.sourceSelection, reload: true)
+            }
         }
     }
 }
