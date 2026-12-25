@@ -54,6 +54,7 @@ The 4.1.0 package was built for Apple silicon on macOS 27.2.1, Xcode 27.3 and th
 | `make debug` | Builds under `build/debug` |
 | `make check` | Checks formatting, Clippy diagnostics and Swift types |
 | `make test-headless` | Runs Rust and Swift core tests without opening the app or requesting input focus |
+| `make test-sidebar` | Checks the file tree and search results in memory without creating a window |
 | `make test-views` | Checks AppKit controls, private clipboards and TextKit in memory without activating windows |
 | `make test-previews` | Tests offline WebKit rendering, SVG zoom and Metal model controls in a background process. With ffmpeg installed, also tests portrait and landscape video |
 | `make test` | Runs the core and view checks, then a native debug session |

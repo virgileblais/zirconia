@@ -17,32 +17,44 @@ private final class TreeNode: NSObject {
 private final class FileOutline: NSOutlineView {
     var openTab: ((String) -> Void)?
     private weak var rangeAnchor: TreeNode?
-    private func tryOpenTab(_ event: NSEvent) -> Bool {
-        let i = row(at: convert(event.locationInWindow, from: nil))
-        guard i >= 0, let entry = (item(atRow: i) as? TreeNode)?.entry, !entry.directory else { return false }
+
+    // row(at:) includes both source-list gutters and the indentation before a
+    // nested item. Only the cell and a folder's disclosure control are targets.
+    func nodeRow(at locationInWindow: NSPoint) -> Int? {
+        let point = convert(locationInWindow, from: nil)
+        guard !isHiddenOrHasHiddenAncestor, visibleRect.contains(point) else { return nil }
+        let row = row(at: point)
+        guard row >= 0,
+            frameOfCell(atColumn: 0, row: row).contains(point) || frameOfOutlineCell(atRow: row).contains(point)
+        else { return nil }
+        return row
+    }
+    private func tryOpenTab(_ row: Int) -> Bool {
+        guard let entry = (item(atRow: row) as? TreeNode)?.entry, !entry.directory else { return false }
         openTab?(entry.path)
         return true
     }
     override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.command) && tryOpenTab(event) { return }
+        guard let end = nodeRow(at: event.locationInWindow) else { return }
+        if event.modifierFlags.contains(.command) && tryOpenTab(end) { return }
         if event.modifierFlags.contains(.shift), selectedRow >= 0 {
-            let end = row(at: convert(event.locationInWindow, from: nil))
-            if end >= 0 {
-                // Keep the original endpoint as the user extends, shrinks or
-                // reverses the range. Never activate a folder on a Shift-click.
-                let anchor = rangeAnchor.map { row(forItem: $0) } ?? -1
-                let start = anchor >= 0 && isRowSelected(anchor) ? anchor : selectedRow
-                rangeAnchor = item(atRow: start) as? TreeNode
-                window?.makeFirstResponder(self)
-                selectRowIndexes(IndexSet(integersIn: min(start, end)...max(start, end)), byExtendingSelection: false)
-                return
-            }
+            // Keep the original endpoint as the user extends, shrinks or
+            // reverses the range. Never activate a folder on a Shift-click.
+            let anchor = rangeAnchor.map { row(forItem: $0) } ?? -1
+            let start = anchor >= 0 && isRowSelected(anchor) ? anchor : selectedRow
+            rangeAnchor = item(atRow: start) as? TreeNode
+            window?.makeFirstResponder(self)
+            selectRowIndexes(IndexSet(integersIn: min(start, end)...max(start, end)), byExtendingSelection: false)
+            return
         }
         rangeAnchor = nil
         super.mouseDown(with: event)
     }
     override func otherMouseDown(with event: NSEvent) {
-        if event.buttonNumber == 2 && tryOpenTab(event) { return }
+        if event.buttonNumber == 2 {
+            guard let row = nodeRow(at: event.locationInWindow) else { return }
+            if tryOpenTab(row) { return }
+        }
         super.otherMouseDown(with: event)
     }
     var context: (([Entry]) -> NSMenu?)?
@@ -64,8 +76,9 @@ private final class FileOutline: NSOutlineView {
     }
     var onKey: ((UInt16) -> Bool)?
     override func menu(for event: NSEvent) -> NSMenu? {
-        let i = row(at: convert(event.locationInWindow, from: nil))
-        guard i >= 0, let node = item(atRow: i) as? TreeNode else { return context?([]) }
+        guard let i = nodeRow(at: event.locationInWindow), let node = item(atRow: i) as? TreeNode else {
+            return context?([])
+        }
         return context?(isRowSelected(i) ? selectedEntries : [node.entry])
     }
     override func keyDown(with event: NSEvent) {

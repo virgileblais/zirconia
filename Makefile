@@ -68,9 +68,12 @@ test-headless:
 	cargo test --locked
 	$(MAKE) core-test CONFIG=debug
 
-.PHONY: test-views
+.PHONY: test-views test-sidebar
 test-views:
 	$(MAKE) view-test CONFIG=debug
+
+test-sidebar:
+	$(MAKE) view-test CONFIG=debug VIEW_CHECK_FLAGS=--sidebar-only
 
 .PHONY: test-previews preview-test
 test-previews:
@@ -121,7 +124,7 @@ core-test: $(LIB)
 view-test: $(LIB)
 	mkdir -p $(OUTPUT)
 	swiftc $(SWIFT_FLAGS) $(filter-out app/main.swift,$(SWIFT)) tests/ViewChecks.swift tests/FileTreeChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/ViewChecks
-	$(OUTPUT)/ViewChecks
+	$(OUTPUT)/ViewChecks $(VIEW_CHECK_FLAGS)
 
 .PHONY: stress
 stress: all

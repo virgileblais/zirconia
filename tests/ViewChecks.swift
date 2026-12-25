@@ -6,6 +6,12 @@ import simd
 @MainActor @main struct ViewChecks {
     static func main() throws {
         checkFocus()
+        if CommandLine.arguments.contains("--sidebar-only") {
+            try testSearch(sidebarOnly: true)
+            checkFocus()
+            print("Sidebar checks passed without a window")
+            return
+        }
         try testToolbar()
         try testSearch()
         testImageFit()
@@ -104,7 +110,7 @@ import simd
         checkFocus()
     }
 
-    private static func testSearch() throws {
+    private static func testSearch(sidebarOnly: Bool = false) throws {
         let nav = Navigator(frame: NSRect(x: 0, y: 0, width: 230, height: 640))
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("ViewChecks-\(UUID().uuidString)")
         let folder = path.appendingPathComponent("Notes")
@@ -120,7 +126,7 @@ import simd
         try Data().write(to: folder.appendingPathComponent("Closed/Hidden.md"))
         let vault = try Vault(root: folder, cache: path.appendingPathComponent("cache"))
         try vault.scan()
-        try testInlineLinks(vault)
+        if !sidebarOnly { try testInlineLinks(vault) }
         nav.use(vault, expanded: ["One", "One/Two"], order: FileOrder())
         let loaded = Date().addingTimeInterval(4)
         while nav.row(for: "One/Two/Deep.md") == nil && loaded.timeIntervalSinceNow > 0 {
@@ -134,6 +140,8 @@ import simd
             precondition(nav.expandedPaths.sorted() == ["One", "One/Two"])
             precondition(nav.row(for: "One/Two/Deep.md") != nil && nav.row(for: "Closed/Hidden.md") == nil)
         }
+        nav.layoutSubtreeIfNeeded()
+        testTreeHitAreas(nav)
         let results = nav.subviews.compactMap { $0 as? Results }.first!
         let scroll = results.subviews.compactMap { $0 as? NSScrollView }.first!
         let table = scroll.documentView as! NSTableView
@@ -158,6 +166,51 @@ import simd
             }
         }
         checkFocus()
+    }
+
+    private static func testTreeHitAreas(_ nav: Navigator) {
+        let tree = nav.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSOutlineView }.first!
+        func event(_ point: NSPoint, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.mouseEvent(
+                with: .leftMouseDown, location: tree.convert(point, to: nil), modifierFlags: flags, timestamp: 0,
+                windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        var targets = [String]()
+        nav.context = { items in
+            targets = items.map(\.path)
+            return nil
+        }
+        var opened = [String]()
+        nav.openTab = { opened.append($0) }
+        defer {
+            nav.context = nil
+            nav.openTab = nil
+            tree.deselectAll(nil)
+        }
+        let arrow = tree.frameOfOutlineCell(atRow: nav.row(for: "One")!)
+        _ = tree.menu(for: event(NSPoint(x: arrow.midX, y: arrow.midY)))
+        precondition(targets == ["One"])
+        for path in ["Light.md", "One/Two/Deep.md"] {
+            let row = nav.row(for: path)!
+            let cell = tree.frameOfCell(atColumn: 0, row: row)
+            let center = NSPoint(x: cell.midX, y: cell.midY)
+            _ = tree.menu(for: event(center))
+            precondition(targets == [path])
+            tree.mouseDown(with: event(center, .command))
+            precondition(opened.last == path)
+            tree.selectRowIndexes([nav.row(for: "Color.md")!], byExtendingSelection: false)
+            for x in [cell.minX - 1, cell.maxX + 1] {
+                let outside = NSPoint(x: x, y: cell.midY)
+                precondition(tree.row(at: outside) == row)
+                _ = tree.menu(for: event(outside))
+                precondition(targets.isEmpty)
+                tree.mouseDown(with: event(outside, .shift))
+                tree.mouseDown(with: event(outside, .command))
+                tree.mouseDown(with: event(outside))
+                precondition(nav.selectedEntries.map(\.path) == ["Color.md"])
+            }
+        }
+        precondition(opened == ["Light.md", "One/Two/Deep.md"])
     }
 
     private static func testInlineLinks(_ vault: Vault) throws {
