@@ -3,3 +3,6 @@
 /build/
 .swiftpm/
 *.xcuserstate
+*.xcodeproj/
+*.xcworkspace/
+Derived/

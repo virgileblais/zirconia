@@ -166,3 +166,11 @@ package: all build/Installer.tiff build/dmg-tools/.installed
 	PYTHONPATH="$(abspath build/dmg-tools)" /usr/bin/python3 -sB scripts/package-dmg.py "$(APP)" "$(DMG)" build/Installer.tiff
 	cd "$(OUTPUT)" && shasum -a 256 "$(notdir $(DMG))" > "$(notdir $(DMG)).sha256"
 	cp -p "$(DMG)" "$(OUTPUT)/$(APP_NAME).dmg"
+
+.PHONY: workspace xcode-mac
+workspace:
+	scripts/tuist.sh generate --no-open
+
+xcode-mac: workspace
+	xcodebuild -workspace Zirconia.xcworkspace -scheme ZirconiaMac -configuration Debug \
+		-destination 'platform=macOS,arch=$(shell uname -m)' -derivedDataPath build/DerivedData build
