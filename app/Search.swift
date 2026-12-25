@@ -94,8 +94,10 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
     private let table = NSTableView()
     private let empty = label("", 13, .regular, .secondaryLabelColor)
     let request = FileSearch()
+    private let documents = FileSearch()
     var onEmptyReturn: (() -> Void)?
-    var matches: [Entry] { request.matches }
+    private(set) var matches = [Entry]()
+    var isPending: Bool { request.isPending || documents.isPending }
     var activated: ((Entry) -> Void)?
     var icon: ((String) -> FileIcon?)?
 
@@ -131,26 +133,59 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
         empty.isHidden = true
         request.onChange = { [weak self] in self?.reload() }
         request.onReturn = { [weak self] in self?.activateSelection() }
+        documents.onChange = { [weak self] in self?.reload() }
+        documents.onReturn = { [weak self] in self?.activateSelection() }
     }
     required init?(coder: NSCoder) { fatalError() }
+    // Quick Open publishes the fast filename list first. Keep link pickers
+    // filename-only, and use the recent-file list for an empty query.
+    func searchFiles(_ text: String, vault: Vault, includeContents: Bool) {
+        let query = text.trimmed
+        request.search(query, vault: vault, scope: .names)
+        if includeContents && !query.isEmpty {
+            documents.search(query, vault: vault, scope: .contents)
+        } else {
+            documents.discard()
+        }
+    }
+    func refresh() {
+        request.refresh()
+        documents.refresh()
+    }
+    func discard() {
+        request.discard()
+        documents.discard()
+    }
     override func layout() {
         super.layout()
         empty.place(5, 26, bounds.width - 10, 54)
         table.sizeLastColumnToFit()
     }
     private func reload() {
-        empty.stringValue = request.message
-        empty.isHidden = request.message.isEmpty
         let selection = table.selectedRow
+        let selectedPath = matches.indices.contains(selection) ? matches[selection].path : nil
+        matches = request.matches
+        var message = request.message
+        // Wait for the initial filename ranking, but keep content hits visible
+        // during later refreshes of that same query as the index fills.
+        if request.hasResponse, let query = documents.query, query == request.query {
+            // A file can match both its name and its body. Appending new paths
+            // keeps the selected filename stable as slower previews arrive.
+            var seen = Set(matches.map(\.path))
+            for hit in documents.matches where seen.insert(hit.path).inserted { matches.append(hit) }
+            if matches.isEmpty { message = documents.message }
+        }
+        empty.stringValue = message
+        empty.isHidden = !matches.isEmpty || message.isEmpty
         table.deselectAll(nil)
         table.reloadData()
         if matches.isEmpty {
             scroll.contentView.scroll(to: .zero)
             scroll.reflectScrolledClipView(scroll.contentView)
         } else {
-            let row = matches.indices.contains(selection) ? selection : 0
+            let row = selectedPath.flatMap { path in matches.firstIndex { $0.path == path } } ?? 0
             table.selectRowIndexes([row], byExtendingSelection: false)
-            if selection == -1 { table.scrollRowToVisible(0) }
+            if selection != row { table.scrollRowToVisible(row) }
         }
         needsLayout = true
     }
@@ -163,7 +198,13 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
     @objc func openSelected() { request.accept() }
     private func activateSelection() {
         let i = table.selectedRow
-        if matches.indices.contains(i) { activated?(matches[i]) } else if matches.isEmpty { onEmptyReturn?() }
+        if matches.indices.contains(i) {
+            activated?(matches[i])
+        } else if documents.isPending {
+            documents.accept()
+        } else if matches.isEmpty {
+            onEmptyReturn?()
+        }
     }
     func numberOfRows(in tableView: NSTableView) -> Int { matches.count }
     func refreshIcons() { table.reloadData() }
@@ -197,9 +238,8 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     private let results = Results()
     private let tip = label("↑ ↓   Navigate        ↩   Select        esc   Cancel", 11.5, .medium, .secondaryLabelColor)
     private var vault: Vault?
-    private var picked: ((String) -> Void)?
+    private var picked: ((String, String?) -> Void)?
     private var allowTarget = false
-    private var names = true
 
     override init() {
         super.init()
@@ -224,13 +264,15 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
         tip.place(23, 396, 525, 18)
         results.activated = { [weak self] entry in
             guard let self else { return }
-            self.finish(self.allowTarget ? "/" + entry.path.wikiComponent : entry.path)
+            self.finish(
+                self.allowTarget ? "/" + entry.path.wikiComponent : entry.path,
+                match: entry.target.isEmpty ? nil : entry.target)
         }
         results.onEmptyReturn = { [weak self] in self?.panel.acceptTarget?() }
     }
     func show(
-        in window: NSWindow, vault: Vault, prompt: String, allowTarget: Bool = false, names: Bool = true,
-        choose: @escaping (String) -> Void
+        in window: NSWindow, vault: Vault, prompt: String, allowTarget: Bool = false,
+        choose: @escaping (String, String?) -> Void
     ) {
         self.vault = vault
         picked = choose
@@ -240,39 +282,41 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
             ? { [weak self] in
                 if let self { self.finish(self.field.liveValue.trimmed) }
             } : nil
-        self.names = names
         field.placeholderString = prompt
         field.stringValue = ""
         tip.stringValue =
             allowTarget
             ? "↑ ↓   Navigate       ↩   Select file       ⌘↩   Use typed target       esc   Cancel"
             : "↑ ↓   Navigate        ↩   Select        esc   Cancel"
-        results.request.search("", vault: vault, names: names)
+        search("")
         let anchor = NSPoint(
             x: window.frame.midX - panel.frame.width / 2, y: window.frame.midY - panel.frame.height / 2 + 60)
         panel.setFrameOrigin(anchor)
         window.beginSheet(panel)
         panel.makeFirstResponder(field)
     }
+    private func search(_ text: String) {
+        if let vault { results.searchFiles(text, vault: vault, includeContents: !allowTarget) }
+    }
     func dismiss() { finish(nil) }
-    func refreshSearch() { results.request.refresh() }
+    func refreshSearch() { results.refresh() }
     var hasKeyboardFocus: Bool { field.currentEditor() != nil }
     var resultCount: Int { results.matches.count }
-    private func finish(_ path: String?) {
+    private func finish(_ path: String?, match: String? = nil) {
         let action = picked
         picked = nil
-        results.request.discard()
+        results.discard()
         vault = nil
         panel.sheetParent?.endSheet(panel)
         panel.orderOut(nil)
-        if let path, !path.isEmpty { action?(path) }
+        if let path, !path.isEmpty { action?(path, match) }
     }
     func controlTextDidBeginEditing(_ obj: Notification) { preparePatternInput(field) }
     func controlTextDidChange(_ obj: Notification) {
-        if let vault { results.request.search(field.liveValue, vault: vault, names: names) }
+        search(field.liveValue)
     }
     func searchFieldDidEndSearching(_ sender: NSSearchField) {
-        if let vault, sender.liveValue.isEmpty { results.request.search("", vault: vault, names: names) }
+        if sender.liveValue.isEmpty { search("") }
     }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
         switch command {
@@ -285,7 +329,7 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
             {
                 finish(textView.string.trimmed)
             } else {
-                if let vault { results.request.search(textView.string, vault: vault, names: names) }
+                search(textView.string)
                 results.openSelected()
             }
         default: return false

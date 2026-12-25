@@ -2,7 +2,7 @@
 //! owned by one side. Never unwind through Swift, including on malformed input.
 use crate::{
     markdown, mesh, sheet,
-    vault::{Result, Vault},
+    vault::{Result, SearchScope, Vault},
 };
 use serde::Serialize;
 use std::{
@@ -87,6 +87,11 @@ pub unsafe extern "C" fn z_call(
             "search" | "names" => {
                 json(vault.search(input, command == "names", options.parse().unwrap_or(100))?)
             }
+            "contents" => json(vault.search_in(
+                input,
+                SearchScope::Contents,
+                options.parse().unwrap_or(100),
+            )?),
             "resolve" => json(vault.resolve(input, options)?),
             "backlinks" => json(vault.backlinks(input)?),
             _ => Err("Unknown command".into()),

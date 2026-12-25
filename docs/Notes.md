@@ -34,6 +34,8 @@ When two tabs show the same note, changes automatically appear in a clean tab. I
 
 **Live** shows formatted Markdown and reveals the source on the active line. **Raw** shows all the source, including YAML front matter. SVG, text OBJ, text STL and RTF files use the same switch between the rendered view and source. Binary files stay in Live. MDX components remain text. Documents above 1 MiB use Raw with visible-range coloring.
 
+When a note has YAML front matter, **Live** displays its fields in a Liquid Glass **Properties** panel on the right. Select a value to copy it or scroll through a long list without moving the note. Switch to **Raw** with **⌘⇧E** to edit the YAML. Viewing the panel leaves the original formatting and comments intact.
+
 The **Text** menu switches between a paragraph and six heading levels. Block Quote has its own button. The list menu offers bullet, numbered and checkbox lists. The toolbar also includes Font, Text Color, superscript, subscript and Mermaid. In Live, click a checkbox to toggle its Markdown marker.
 
 Open **View → Customize Toolbar…** or **… → Customize Toolbar…** in a Markdown or MDX note. Drag a labeled button from the panel onto the formatting bar. The insertion line shows where it will go. Add **Divider** for a vertical line or **Spacer** for a gap. You can use either more than once. **Horizontal Rule** inserts `---` in the note.
@@ -96,7 +98,9 @@ Raw shows an accepted result as `12*8=96<!--calc-->`. Remove just the comment in
 
 ## Searching a folder
 
-**⌘P** searches names and paths. **⇧⌘F** searches the index of names and content. Use uppercase operators. `NOT` binds first, then `AND`, then `OR`. A space between terms implies `AND`. Add parentheses to group alternatives. Quoted phrases keep punctuation and accents and ignore case.
+**⌘P** opens Quick Open. Filename and path matches appear first, followed by files with matching text and a short excerpt. Each file appears once. Choose a content match to jump to the matching text. Leave the field empty to see recently modified files.
+
+**⇧⌘F** focuses **Search** in the sidebar. Both searches use the folder index. Use uppercase operators. `NOT` binds first, then `AND`, then `OR`. A space between terms implies `AND`. Add parentheses to group alternatives. Quoted phrases keep punctuation and accents and ignore case.
 
 | Query | Finds |
 | --- | --- |
@@ -109,7 +113,7 @@ Raw shows an accepted result as `12*8=96<!--calc-->`. Remove just the comment in
 | `property:status` | Notes with a top-level YAML status key |
 | `property:status=In progress` | Notes with that exact value |
 
-The date format is `MM-DD-YYYY`. Both boundaries exclude the named day. The index reads the first 4 MiB of eligible text files. Search results appear during indexing, up to 150 at a time. Use **File → Refresh Index** if a provider delays file change notifications.
+The date format is `MM-DD-YYYY`. Both boundaries exclude the named day. The index reads the first 4 MiB of eligible text files. Search results appear during indexing. The sidebar shows up to 150 matches. Quick Open looks up to 150 filenames and 150 document matches independently. Use **File → Refresh Index** if a provider delays file change notifications.
 
 ## Find and replace
 
