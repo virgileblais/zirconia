@@ -156,10 +156,20 @@ enum Panel: Identifiable {
             expanded.removeAll()
             collapsed.removeAll()
         }
-        if let old = active, old !== tab { Task { await old.save() } }
+        let previous = active
         active = tab
         tab.remember?()
         compact = tab.path.isEmpty ? .sidebar : .detail
+        if let previous, previous !== tab, previous.dirty {
+            // When two tabs share a file, read the new revision only after
+            // the outgoing tab has finished its coordinated write.
+            let sharedFile = previous.book === tab.book && previous.path == tab.path
+            Task {
+                await previous.save()
+                if sharedFile { tab.checkExternal() }
+            }
+            if sharedFile { return }
+        }
         tab.checkExternal()
     }
 
