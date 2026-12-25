@@ -36,6 +36,7 @@ private struct Opened {
 @MainActor @Observable final class NoteTab: Identifiable {
     let id = UUID()
     let suggestions = Suggestions()
+    var find = FindSession()
     let book: Notebook
     var path = ""
     var file: OpenFile?
@@ -133,6 +134,7 @@ private struct Opened {
     func clear() {
         autoSave?.cancel()
         parseJob?.cancel()
+        find = FindSession()
         suggestions.clear()
         buffer?.changed = nil
         buffer = nil

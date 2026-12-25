@@ -62,4 +62,35 @@ struct SharedTests {
         #expect(throws: StorageIssue.conflict) { try file.save("Stale\n") }
         #expect(try Data(contentsOf: url) == Data("External change".utf8))
     }
+
+    @Test func selectiveFolderReplacementIsReversibleAndConflictAware() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let notes = root.appendingPathComponent("Notes")
+        try files.createDirectory(at: notes, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let vault = try Vault(root: notes, cache: root, scope: FileScope(notes))
+        for file in ["A.md", "B.md", "C.md", "D.txt"] {
+            try Data("Draft 12\r\n".utf8).write(to: vault.url(file))
+        }
+        let request = FolderQuery(
+            search: TextQuery(pattern: "draft (\\d+)", mode: .regex),
+            replacement: "Review $1", include: "*.md", exclude: "C.md")
+        let preview = try await Task.detached {
+            try request.preview(in: vault, progress: Progress(totalUnitCount: 0))
+        }.value
+        #expect(Set(preview.files.map(\.path)) == ["A.md", "B.md"])
+        let changed = Data("Outside edit".utf8)
+        try changed.write(to: vault.url("B.md"), options: .atomic)
+        let saved = FolderPreview.write(
+            preview.files, in: vault, undo: false, busy: [], progress: Progress(totalUnitCount: 0))
+        #expect(saved.files.map(\.path) == ["A.md"])
+        #expect(saved.issues.count == 1)
+        #expect(try Data(contentsOf: vault.url("A.md")) == Data("Review 12\r\n".utf8))
+        #expect(try Data(contentsOf: vault.url("B.md")) == changed)
+        let undone = FolderPreview.write(
+            saved.files, in: vault, undo: true, busy: [], progress: Progress(totalUnitCount: 0))
+        #expect(undone.issues.isEmpty)
+        #expect(try Data(contentsOf: vault.url("A.md")) == Data("Draft 12\r\n".utf8))
+    }
 }

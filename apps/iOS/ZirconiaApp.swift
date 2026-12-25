@@ -57,6 +57,10 @@ struct WindowView: View {
             NavigationStack {
                 Group {
                     switch panel {
+                    case .replaceFolder:
+                        if let book = space.book, let vault = book.vault {
+                            FolderReplace(space: space, book: book, vault: vault)
+                        }
                     case .customize: CustomizeBar()
                     case .link(let embed):
                         if let tab = space.active { LinkPicker(space: space, tab: tab, embed: embed) }
@@ -78,11 +82,11 @@ struct WindowView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Close", systemImage: "xmark") { space.panel = nil }
+                        Button("Close", systemImage: "xmark") { space.panel = nil }.disabled(space.sheetLocked)
                     }
                 }
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents(panel.isLarge ? [.large] : [.medium, .large])
             .presentationDragIndicator(.visible)
         }
         .alert(
@@ -142,7 +146,9 @@ struct DocumentView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if tab.editing, let buffer = tab.buffer, buffer.markdown {
+            if tab.find.visible {
+                FindBar(tab: tab, session: tab.find)
+            } else if tab.editing, let buffer = tab.buffer, buffer.markdown {
                 FormattingBar(space: space, tab: tab, buffer: buffer)
             }
         }
@@ -187,6 +193,18 @@ struct DocumentView: View {
                         }.disabled(tab.buffer?.large == true && tab.kind.editable)
                     }
                     if tab.isEditor {
+                        Menu("Find", systemImage: "magnifyingglass") {
+                            Button("Find in Note", systemImage: "doc.text.magnifyingglass") {
+                                tab.find.start(tab, replace: false)
+                            }
+                            Button("Find and Replace", systemImage: "arrow.triangle.2.circlepath") {
+                                tab.find.start(tab, replace: true)
+                            }.accessibilityIdentifier("find.open")
+                            if tab.book.vault != nil {
+                                Button("Replace in Folder", systemImage: "folder") { space.searchFolder() }
+                                    .accessibilityIdentifier("batch.open")
+                            }
+                        }.accessibilityIdentifier("find.menu")
                         ControlGroup {
                             Button("Undo", systemImage: "arrow.uturn.backward") { tab.buffer?.undo() }.disabled(
                                 !tab.canUndo)
@@ -229,7 +247,7 @@ struct DocumentView: View {
                 }
                 .accessibilityIdentifier("document.more")
             }
-            if !tab.editing {
+            if !tab.editing && !tab.find.visible {
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("Back", systemImage: "chevron.backward") { Task { await tab.navigate(back: true) } }
                         .accessibilityIdentifier("history.back").disabled(!tab.history.canNavigate(back: true))

@@ -76,4 +76,41 @@ final class NotebookTests: XCTestCase {
         button("writing.undo").tap()
         waitForText("**text**")
     }
+
+    func testSingleAndFolderReplacement() {
+        button("document.more").tap()
+        button("find.menu").tap()
+        button("Find and Replace").tap()
+        let query = app.textFields["find.query"]
+        XCTAssertTrue(query.waitForExistence(timeout: 6))
+        query.tap()
+        query.typeText("wavelength")
+        let replacement = app.textFields["find.replacement"]
+        replacement.tap()
+        replacement.typeText("color")
+        button("Replace All").tap()
+        waitForText("Each color takes")
+        button("Close Find").tap()
+        button("document.more").tap()
+        button("find.menu").tap()
+        button("Replace in Folder").tap()
+        let folderQuery = app.textFields["batch.query"]
+        XCTAssertTrue(folderQuery.waitForExistence(timeout: 6))
+        folderQuery.tap()
+        folderQuery.typeText("prism")
+        let folderReplacement = app.textFields["batch.replacement"]
+        folderReplacement.tap()
+        folderReplacement.typeText("lens")
+        button("batch.preview").tap()
+        let apply = button("batch.apply")
+        screenshot("Review")
+        apply.tap()
+        button("Replace").tap()
+        button("batch.undo").tap()
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Restored'")).firstMatch.waitForExistence(
+                timeout: 10))
+        button("Close").tap()
+        waitForText("A glass prism")
+    }
 }

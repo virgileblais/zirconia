@@ -146,7 +146,8 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         rendering = true
         defer { rendering = false }
         let selection = buffer.sourceSelection.clamped(to: buffer.source.units)
-        let active = isFirstResponder && style.live ? buffer.source.line(at: selection.location) : nil
+        let active =
+            (isFirstResponder || tab.find.visible) && style.live ? buffer.source.line(at: selection.location) : nil
         line = active
         let document = buffer.model
         projection = Projection(
@@ -156,6 +157,10 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
             sourceOnly
             ? NSMutableAttributedString(string: buffer.source, attributes: style.typing)
             : style.styled(projection: projection, model: document, active: active, markdown: true, ext: tab.path.ext)
+        if tab.find.visible, let hit = tab.find.current {
+            let highlight = projection.visibleRange(hit.range).clamped(to: next.length)
+            next.addAttribute(.backgroundColor, value: UIColor.systemYellow.withAlphaComponent(0.62), range: highlight)
+        }
         let width = max(20, bounds.width - textContainerInset.left - textContainerInset.right - 1)
         blockPositions.removeAll(keepingCapacity: true)
         for change in projection.changes {
@@ -293,6 +298,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) {
+        if let tab, tab.find.visible { tab.find.close(tab) }
         tab?.editing = true
         queueLine()
     }

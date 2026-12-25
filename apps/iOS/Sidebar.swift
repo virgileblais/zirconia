@@ -89,6 +89,9 @@ struct Sidebar: View {
                                 "Descending", systemImage: "arrow.down",
                                 isOn: Binding(get: { book.order.descending }, set: { book.order.descending = $0 }))
                         }
+                        Button("Find and Replace in Folder", systemImage: "text.magnifyingglass") {
+                            space.searchFolder()
+                        }
                         Button("Refresh Index", systemImage: "arrow.clockwise") { book.refresh() }
                     } label: {
                         Label("File Options", systemImage: "arrow.up.arrow.down")
@@ -186,6 +189,9 @@ struct TreeRow: View {
         .listRowBackground(highlighted ? Color.accentColor.opacity(0.11) : Color.clear)
         .contextMenu {
             if entry.directory {
+                Button("Find and Replace in Folder", systemImage: "text.magnifyingglass") {
+                    space.searchFolder(entry.path)
+                }
                 Button("New Note", systemImage: "square.and.pencil") { Task { await space.createNote(in: entry.path) } }
             } else {
                 Button("Open in New Tab", systemImage: "plus.square.on.square") { space.open(entry, newTab: true) }

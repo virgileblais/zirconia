@@ -9,8 +9,14 @@ enum Panel: Identifiable {
     case tabs, search, settings, info, font
     case color(Bool)
     case link(Bool)
-    case callout, customize
+    case callout, customize, replaceFolder
     var id: String { String(describing: self) }
+    var isLarge: Bool {
+        switch self {
+        case .replaceFolder, .customize, .font, .callout: return true
+        default: return false
+        }
+    }
 }
 
 @MainActor @Observable final class Workspace {
@@ -21,6 +27,12 @@ enum Panel: Identifiable {
     var compact: NavigationSplitViewColumn = .detail
     var visibility = NavigationSplitViewVisibility.automatic
     var panel: Panel?
+    var sheetLocked = false
+    var folderFilter = ""
+    func searchFolder(_ at: String = "") {
+        folderFilter = at.isEmpty ? "" : FolderQuery.mask(for: at)
+        panel = .replaceFolder
+    }
     var importTypes: [UTType] = [.folder]
     var importing = false
     var pickingAttachments = false
