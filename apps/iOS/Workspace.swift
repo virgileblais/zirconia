@@ -233,10 +233,13 @@ enum Panel: Identifiable {
         if newTab { self.newTab() }
         guard let tab = active else { return }
         panel = nil
-        compact = .detail
         Task {
             await tab.open(entry.path, target: target)
-            if tab.path == entry.path, !entry.target.isEmpty, let buffer = tab.buffer {
+            guard active === tab, tab.path == entry.path else { return }
+            // Present the loaded editor once. Pushing a blank destination
+            // first can leave the iOS 26 toolbar outside the visible page.
+            compact = .detail
+            if !entry.target.isEmpty, let buffer = tab.buffer {
                 let match = buffer.source.ns.range(
                     of: entry.target, options: [.caseInsensitive, .diacriticInsensitive])
                 if match.location != NSNotFound { tab.select(match) }
