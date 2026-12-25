@@ -206,15 +206,17 @@ final class Vault: @unchecked Sendable {
     private let handle: OpaquePointer
     let indexing = DispatchQueue(label: "Zirconia.index", qos: .utility)
     let resolving = DispatchQueue(label: "Zirconia.embeds", qos: .userInitiated)
-    // Each search opens its own SQLite reader. Allow the latest query to run
-    // alongside a superseded one without starting a reader for every keystroke.
-    let searching: OperationQueue = {
+    // Every search opens its own SQLite reader. A new text query can run
+    // alongside a superseded one. Quick Open and links never wait for either.
+    let searching = Vault.readers("search", count: 2)
+    let searchingNames = Vault.readers("names", count: 1)
+    private static func readers(_ name: String, count: Int) -> OperationQueue {
         let queue = OperationQueue()
-        queue.name = "Zirconia.search"
+        queue.name = "Zirconia." + name
         queue.qualityOfService = .userInitiated
-        queue.maxConcurrentOperationCount = 2
+        queue.maxConcurrentOperationCount = count
         return queue
-    }()
+    }
     init(root: URL, cache: URL) throws {
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
         id = SHA256.hash(data: Data(self.root.path.utf8)).map { String(format: "%02x", $0) }.joined()

@@ -103,9 +103,10 @@ final class FileSearch {
             }
         }
         pending = job
+        let queue = names ? vault.searchingNames : vault.searching
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak job] in
             guard let job, !job.isCancelled else { return }
-            vault.searching.addOperation(job)
+            queue.addOperation(job)
         }
     }
 

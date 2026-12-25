@@ -62,6 +62,7 @@ final class VaultSession {
                     switch summary {
                     case .success:
                         workspace.nav.refreshSearch()
+                        workspace.quick.refreshSearch()
                         workspace.editor.refreshMissingEmbeds()
                     case .failure(let error):
                         workspace.view.notice("Index unavailable. \(error.localizedDescription)")
