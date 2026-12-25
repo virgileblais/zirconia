@@ -62,7 +62,7 @@ $(EXE): $(LIB) $(SWIFT_LIBS) $(SWIFT) apps/macOS/Info.plist crates/zirconia-engi
 
 check: $(SWIFT_LIBS)
 	cargo fmt --check
-	xcrun swift-format lint --strict --configuration .swift-format apps/macOS/*.swift apps/Shared/*.swift $(SHARED) tests/*.swift tests/Shared/*.swift Project.swift Tuist.swift Workspace.swift
+	xcrun swift-format lint --strict --configuration .swift-format apps/macOS/*.swift apps/iOS/*.swift apps/Shared/*.swift $(SHARED) tests/*.swift tests/Shared/*.swift tests/iOSUI/*.swift Project.swift Tuist.swift Workspace.swift
 	cargo clippy --locked --all-targets -- -D warnings
 	swiftc $(SWIFT_FLAGS) -typecheck $(SWIFT)
 
