@@ -288,16 +288,13 @@ final class NotebookTests: XCTestCase {
         // A headless simulator can load and seek an AVPlayer even when
         // there is no audio device on the host to drive its output clock.
         let slider = app.sliders["audio.slider"]
-        slider.adjust(toNormalizedSliderPosition: 0.69)
-        XCTAssertTrue(elapsed.wait(for: \.label, toEqual: "0:02", timeout: 8))
-        // XCUI's normalized adjustment is approximate. On a wide iPad
-        // slider a request for 1.0 can stop at 0.98. Drag through the end
-        // of the track to exercise the actual upper bound of the clip.
-        let thumb = slider.coordinate(
-            withNormalizedOffset: CGVector(dx: CGFloat(slider.normalizedSliderPosition), dy: 0.5))
-        let end = slider.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-        thumb.press(forDuration: 0.15, thenDragTo: end.withOffset(CGVector(dx: 12, dy: 0)))
-        XCTAssertTrue(elapsed.wait(for: \.label, toEqual: "0:03", timeout: 8))
+        func seek(to fraction: CGFloat, expected: String) {
+            slider.coordinate(withNormalizedOffset: CGVector(dx: fraction, dy: 0.5)).tap()
+            XCTAssertTrue(elapsed.wait(for: \.label, toEqual: expected, timeout: 8))
+        }
+        seek(to: 0.65, expected: "0:02")
+        seek(to: 0.98, expected: "0:03")
+        seek(to: 0.02, expected: "0:01")
         editor.swipeUp()
         XCTAssertTrue(button("web.load").isHittable)
         screenshot("Web consent")

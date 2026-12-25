@@ -177,6 +177,37 @@ struct Playback: View {
     let video: Bool
     var aspect: ((CGFloat) -> Void)?
     @State private var audio = Transport()
+    @Environment(\.layoutDirection) private var direction
+    @State private var trackWidth: CGFloat = 0
+
+    private var timeline: some View {
+        Slider(
+            value: Binding(get: { audio.progress ?? audio.time }, set: { audio.progress = $0 }),
+            in: audio.limits
+        ) { editing in
+            if !editing { audio.finishScrubbing() }
+        }
+        .accessibilityLabel("Playback position")
+        .accessibilityIdentifier("audio.slider")
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            trackWidth = $0
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            SpatialTapGesture().onEnded { tap in
+                // Leave a thumb-sized target at each edge so either clip
+                // boundary is reachable without dragging outside the player.
+                guard trackWidth > 0 else { return }
+                let inset = min(14, trackWidth / 4)
+                let x = direction == .rightToLeft ? trackWidth - tap.location.x : tap.location.x
+                let fraction = min(1, max(0, (x - inset) / (trackWidth - 2 * inset)))
+                let span = audio.limits.upperBound - audio.limits.lowerBound
+                audio.progress = audio.limits.lowerBound + Double(fraction) * span
+                audio.finishScrubbing()
+            })
+    }
 
     var body: some View {
         ZStack {
@@ -213,12 +244,7 @@ struct Playback: View {
                     }.labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
                         .accessibilityIdentifier("audio.play")
                     VStack(spacing: 0) {
-                        Slider(
-                            value: Binding(get: { audio.progress ?? audio.time }, set: { audio.progress = $0 }),
-                            in: audio.limits
-                        ) { editing in
-                            if !editing { audio.finishScrubbing() }
-                        }.accessibilityLabel("Playback position").accessibilityIdentifier("audio.slider")
+                        timeline
                         HStack {
                             Text(timestamp(audio.progress ?? audio.time)).accessibilityIdentifier("audio.time")
                             Spacer()

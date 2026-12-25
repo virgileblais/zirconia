@@ -38,7 +38,7 @@ Deleted items normally go to **Recently Deleted** in Files. When a provider has 
 | Images | Pinch to zoom and drag to pan. Double-tap to alternate between fit and 2×. Tap an image to open it. |
 | Models | Drag to orbit, use two fingers to pan and pinch to zoom. A vertical swipe on an embedded model scrolls the note. Use the ViewCube to align the camera. **Home** resets the camera and **Fit** keeps the current angle. |
 | Drawings | Tap a Mermaid diagram to edit the fence and see an offline preview. |
-| Media and PDFs | Follow links to a time or page. Touch and hold an embed for **Resize**, **Embed Settings**, or **Edit Markdown**. Clip times only affect that embed. |
+| Media and PDFs | Follow links to a time or page. Tap the audio track to jump within a clip, or drag the thumb to scrub. Touch and hold an embed for **Resize**, **Embed Settings**, or **Edit Markdown**. Clip times only affect that embed. |
 | Websites | An embedded page waits for you to load it. It opens in a nonpersistent WebKit session. |
 
 See the [writing guide](Notes.md) for the shared Markdown syntax, table formulas, search operators, link destinations and hardware shortcuts. The keyboard commands use the same modifiers on iPad and Mac. Touch controls replace desktop hover, menu bar and window controls. Multiple windows depend on the device and multitasking settings.
