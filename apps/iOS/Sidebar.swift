@@ -8,57 +8,68 @@ struct Sidebar: View {
     @Bindable var space: Workspace
     @State private var query = ""
     var body: some View {
-        List {
-            if let book = space.book, let vault = book.vault {
-                if query.isEmpty {
-                    if !book.favorites.isEmpty {
-                        Section("Favorites") {
-                            ForEach(book.favorites, id: \.self) { path in
-                                TreeRow(space: space, entry: Entry(path: path), depth: 0)
+        let key = TreeQuery(space)
+        ScrollViewReader { scroll in
+            List {
+                if let book = space.book, let vault = book.vault {
+                    if query.isEmpty {
+                        if !book.favorites.isEmpty {
+                            Section("Favorites") {
+                                ForEach(book.favorites, id: \.self) { path in
+                                    TreeRow(space: space, entry: Entry(path: path), depth: 0)
+                                }
                             }
                         }
-                    }
-                    Section {
-                        Directory(space: space, book: book, vault: vault, parent: "", depth: 0)
-                    } header: {
-                        HStack {
-                            Text(book.title).lineLimit(1)
-                            Spacer()
-                            if book.searching { ProgressView().controlSize(.mini) }
-                            Button(
-                                space.expanded.isEmpty ? "Restore Folders" : "Collapse Folders",
-                                systemImage: space.expanded.isEmpty
-                                    ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left"
-                            ) {
-                                if space.expanded.isEmpty {
-                                    space.expanded = space.collapsed
-                                    space.collapsed.removeAll()
-                                } else {
-                                    space.collapsed = space.expanded
-                                    space.expanded.removeAll()
-                                }
-                            }.labelStyle(.iconOnly).disabled(space.expanded.isEmpty && space.collapsed.isEmpty)
+                        Section {
+                            VisibleFolders(space: space, book: book)
+                        } header: {
+                            HStack {
+                                Text(book.title).lineLimit(1)
+                                Spacer()
+                                if book.searching { ProgressView().controlSize(.mini) }
+                                Button(
+                                    space.expanded.isEmpty ? "Restore Folders" : "Collapse Folders",
+                                    systemImage: space.expanded.isEmpty
+                                        ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left"
+                                ) {
+                                    if space.expanded.isEmpty {
+                                        space.expanded = space.collapsed
+                                        space.collapsed.removeAll()
+                                    } else {
+                                        space.collapsed = space.expanded
+                                        space.expanded.removeAll()
+                                    }
+                                }.labelStyle(.iconOnly).disabled(space.expanded.isEmpty && space.collapsed.isEmpty)
+                            }
+                        } footer: {
+                            if let message = book.indexError {
+                                Text(message)
+                            } else if let state = book.state {
+                                Text(
+                                    book.searching
+                                        ? "Indexing \(state.visited.formatted()) files…"
+                                        : "\(state.total.formatted()) files indexed"
+                                )
+                                .font(.caption)
+                            }
                         }
-                    } footer: {
-                        if let message = book.indexError {
-                            Text(message)
-                        } else if let state = book.state {
-                            Text(
-                                book.searching
-                                    ? "Indexing \(state.visited.formatted()) files…"
-                                    : "\(state.total.formatted()) files indexed"
-                            )
-                            .font(.caption)
-                        }
+                    } else {
+                        Matches(space: space, vault: vault, query: query, quick: false)
                     }
                 } else {
-                    Matches(space: space, vault: vault, query: query, quick: false)
+                    OpenMenu(space: space)
                 }
-            } else {
-                OpenMenu(space: space)
+            }
+            .listStyle(.sidebar)
+            .background(SelectionModifiers(files: space.files).frame(width: 0, height: 0))
+            .task(id: key) {
+                guard let book = space.book, let vault = book.vault else { return }
+                if let path = await space.files.listing.load(key, book: book, vault: vault) {
+                    await Task.yield()
+                    if !Task.isCancelled { scroll.scrollTo(path, anchor: .center) }
+                }
             }
         }
-        .listStyle(.sidebar)
         .modifier(FolderDrop(space: space, path: ""))
         .navigationTitle(space.files.selecting ? "\(space.files.selected.count) Selected" : "Files")
         .searchable(text: $query, isPresented: $space.searchPresented, prompt: "Search folder")
@@ -98,60 +109,6 @@ struct Sidebar: View {
     }
 }
 
-private struct Listing: Equatable {
-    let folder: URL
-    let order: FileOrder
-    let generation: Int
-}
-
-struct Directory: View {
-    let space: Workspace
-    let book: Notebook
-    let vault: Vault
-    let parent: String
-    let depth: Int
-    @State private var entries: [Entry]?
-    @State private var limit = 180
-    @State private var error: String?
-    var body: some View {
-        Group {
-            if let entries {
-                if entries.isEmpty {
-                    Text("Empty folder").foregroundStyle(.secondary).padding(.leading, CGFloat(depth) * 16)
-                }
-                ForEach(entries.prefix(limit), id: \.path) { entry in
-                    TreeRow(space: space, entry: entry, depth: depth)
-                    if entry.directory && space.expanded.contains(entry.path) {
-                        Directory(space: space, book: book, vault: vault, parent: entry.path, depth: depth + 1)
-                    }
-                }
-                if entries.count > limit {
-                    Button("Show More") { limit += 180 }
-                        .onAppear { limit += 180 }
-                }
-            } else if let error {
-                Text(error).foregroundStyle(.secondary)
-            } else {
-                ProgressView().controlSize(.small)
-            }
-        }
-        .task(id: Listing(folder: vault.url(parent), order: book.order, generation: book.generation)) {
-            do {
-                let order = book.order
-                let batch = try await DispatchQueue.documents.perform { try vault.entries(in: parent, order: order) }
-                guard !Task.isCancelled else { return }
-                self.entries = batch
-                error = nil
-            } catch {
-                if !Task.isCancelled {
-                    self.error = error.localizedDescription
-                    entries = nil
-                }
-            }
-        }
-    }
-}
-
 struct TreeRow: View {
     let space: Workspace
     let entry: Entry
@@ -159,7 +116,7 @@ struct TreeRow: View {
     var highlighted: Bool { !entry.directory && space.active?.path == entry.path }
     var body: some View {
         Button {
-            if space.files.selecting { space.files.select(entry) } else { space.open(entry) }
+            space.files.activate(entry, in: space)
         } label: {
             HStack(spacing: 9) {
                 if space.files.selecting {

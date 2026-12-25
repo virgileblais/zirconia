@@ -46,6 +46,9 @@ struct ItemMenu: View {
                             UIPasteboard.general.string = "[[/\(entry.path.wikiComponent)]]"
                         }
                     }
+                    if tree, files.selecting, files.anchor != nil {
+                        Button("Select Through Here", systemImage: "rectangle.dashed") { files.selectRange(to: entry) }
+                    }
                     if tree && !files.selecting {
                         Button("Select", systemImage: "checkmark.circle") { files.select(entry) }
                     }

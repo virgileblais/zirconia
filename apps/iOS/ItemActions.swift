@@ -26,6 +26,9 @@ struct FileBundle {
     var selecting = false
     var selected: [String: Entry] = [:]
     var anchor: String?
+    var request = TreeRequest()
+    var listing = SidebarRows()
+    @ObservationIgnored var modifiers: UIKeyModifierFlags = []
     var dragging: FileBundle?
     var clipboard: FileBundle?
     var clipboardChange = -1
@@ -50,6 +53,8 @@ struct FileBundle {
     }
     func reset() {
         clear()
+        request = TreeRequest()
+        listing = SidebarRows()
         dragging = nil
         clipboard = nil
         pendingTrash = nil

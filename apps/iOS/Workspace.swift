@@ -190,6 +190,9 @@ enum Panel: Identifiable {
             parent = parent.parentPath
         }
         active?.focus?(false)
+        if let path = folder ?? active?.path, !path.isEmpty {
+            files.request = TreeRequest(reveal: path)
+        }
         compact = .sidebar
         if !narrow { visibility = .all }
     }

@@ -270,7 +270,7 @@ private struct Opened {
                         if buffer.revision == revision { self.dirty = false }
                     }
                     if let vault = self.book.vault { self.creations.saved(self.path, in: vault) }
-                    self.book.schedule([self.path])
+                    self.book.schedule([self.path], contentsOnly: true)
                 }
                 return true
             } catch StorageIssue.conflict, StorageIssue.missing {

@@ -128,6 +128,14 @@ private final class WeakRef<T: AnyObject> {
     let local: Bool
     private(set) var state: IndexState?
     private(set) var generation = 0
+    @ObservationIgnored private(set) var changedFolders = Set<String>()
+    @ObservationIgnored private var listingChanges = Set<String>()
+    private func invalidateListings(_ paths: [String]) {
+        for path in paths {
+            listingChanges.insert(path.parentPath)
+            listingChanges.insert(path)
+        }
+    }
     private(set) var searching = false
     var indexError: String?
     var order: FileOrder {
@@ -228,7 +236,8 @@ private final class WeakRef<T: AnyObject> {
         refresh()
     }
 
-    func schedule(_ paths: [String]) {
+    func schedule(_ paths: [String], contentsOnly: Bool = false) {
+        if !contentsOnly || order.key == .modified { invalidateListings(paths) }
         pending.formUnion(paths)
         if paths.isEmpty { fullScan = true }
         guard debounce == nil || debounce?.isCancelled == true else { return }
@@ -243,7 +252,12 @@ private final class WeakRef<T: AnyObject> {
     func refresh(_ paths: [String] = []) {
         if paths.isEmpty && pending.isEmpty { fullScan = true }
         pending.formUnion(paths)
-        generation &+= 1
+        invalidateListings(paths)
+        if fullScan || !listingChanges.isEmpty {
+            changedFolders = fullScan || listingChanges.count > 1024 ? [] : listingChanges
+            listingChanges.removeAll(keepingCapacity: true)
+            generation &+= 1
+        }
         for tab in members where fullScan || pending.contains(tab.path) { tab.checkExternal() }
         guard let vault, !searching else { return }
         let batch = fullScan || pending.count > 500 ? [] : Array(pending)
