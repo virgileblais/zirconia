@@ -35,6 +35,9 @@ final class NotebookTests: XCTestCase {
         guard app.state == .runningForeground else { return }
         // The CI console otherwise only reports a timed-out predicate.
         // Restrict diagnostics to the app's disposable notebook controls.
+        if editor.exists, let value = editor.value as? String {
+            print("Editor prefix", String(value.prefix(140)).debugDescription)
+        }
         let controls = [
             "editor", "tabs", "document.menu", "document.more", "writing.done", "new.note",
             "quick.input", "audio.time", "audio.slider", "audio.play", "media.retry",
@@ -91,7 +94,14 @@ final class NotebookTests: XCTestCase {
     func testCreateRenameSaveAndReopen() {
         button("new.note").tap()
         waitForText("# ")
-        editor.typeText("Summer light\n\n- Blue\nGreen")
+        XCTAssertTrue(app.buttons["writing.done"].waitForExistence(timeout: 6))
+        editor.typeText("Summer light")
+        waitForText("Summer light")
+        editor.typeText("\n\n")
+        editor.typeText("- Blue")
+        waitForText("- Blue")
+        editor.typeText("\n")
+        editor.typeText("Green")
         waitForText("- Green")
         screenshot("Writing")
         button("writing.done").tap()
@@ -106,7 +116,12 @@ final class NotebookTests: XCTestCase {
     func testFormattingCalculationsAndCompletion() {
         button("new.note").tap()
         waitForText("# ")
-        editor.typeText("Calculations\n\n12*8=")
+        XCTAssertTrue(app.buttons["writing.done"].waitForExistence(timeout: 6))
+        editor.typeText("Calculations")
+        waitForText("Calculations")
+        editor.typeText("\n\n")
+        editor.typeText("12*8=")
+        waitForText("12*8=")
         button("answer").tap()
         waitForText("12*8=96")
         editor.typeText("\n\n[[Refr")
@@ -517,10 +532,12 @@ final class NotebookTests: XCTestCase {
         // The two-line fixture puts the task marker and link at the leading margin.
         corner.withOffset(CGVector(dx: inset + 9, dy: 29)).tap()
         XCTAssertFalse(app.buttons["writing.done"].exists)
-        shortcut("e", shift: true)
+        button("document.more").tap()
+        button("Raw").tap()
         waitForText("- [x] Inspect sample")
         waitForText("[[/Research/Refraction.md|Open Refraction]]")
-        shortcut("e", shift: true)
+        button("document.more").tap()
+        button("Live").tap()
         let live = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "NOT (value CONTAINS %@)", "[["), object: editor)
         XCTAssertEqual(XCTWaiter().wait(for: [live], timeout: 6), .completed)
@@ -528,7 +545,8 @@ final class NotebookTests: XCTestCase {
         waitForText("Light changes direction")
         button("history.back").tap()
         waitForText("Inspect sample")
-        shortcut("e", shift: true)
+        button("document.more").tap()
+        button("Raw").tap()
         waitForText("- [x] Inspect sample")
     }
 }
