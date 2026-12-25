@@ -17,7 +17,7 @@ extension Verification {
                 && settings.frame.height > settings.confirmTrash.intrinsicContentSize.height,
             "Fit the deletion preference in Settings")
         settings.confirmTrash.performClick(nil)
-        app.trash(item)
+        app.trash([item])
         guard let sheet = app.window.attachedSheet else {
             check(false, "Ask before moving items to the Trash when enabled")
             return finish()
@@ -25,12 +25,28 @@ extension Verification {
         app.window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
         after(0.4) {
             self.check(files.fileExists(atPath: url.path), "Leave the file in place after cancelling deletion")
-            settings.confirmTrash.performClick(nil)
-            self.app.trash(item)
-            self.check(
-                self.app.window.attachedSheet == nil && !files.fileExists(atPath: url.path),
-                "Move a file to the Trash immediately with confirmation disabled")
-            self.testInlineNames(done)
+            let other = Entry(path: "Replace while confirming.md")
+            let replaced = self.app.fixture.appendingPathComponent(other.path)
+            try? Data().write(to: replaced, options: .withoutOverwriting)
+            self.app.trash([item, other])
+            guard let group = self.app.window.attachedSheet else {
+                self.check(false, "Ask once for a group of files")
+                return self.finish()
+            }
+            try? Data("replacement".utf8).write(to: replaced, options: .atomic)
+            self.app.window.endSheet(group, returnCode: .alertFirstButtonReturn)
+            self.after(0.4) {
+                self.check(
+                    files.fileExists(atPath: url.path) && (try? Data(contentsOf: replaced)) == Data("replacement".utf8),
+                    "Cancel the entire deletion when a target was replaced during confirmation")
+                settings.confirmTrash.performClick(nil)
+                self.app.trash([item, other])
+                self.check(
+                    self.app.window.attachedSheet == nil && !files.fileExists(atPath: url.path)
+                        && !files.fileExists(atPath: replaced.path),
+                    "Move the group to the Trash immediately with confirmation disabled")
+                self.testInlineNames(done)
+            }
         }
     }
 

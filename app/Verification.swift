@@ -210,14 +210,14 @@ final class Verification {
         header.showParents(of: "Root.md")
         check(header.location.isHidden && header.breadcrumbs.pathItems.isEmpty, "Leave the root title area clear")
         header.showParents(of: app.current)
-        let actions = app.fileMenu(Entry(path: app.current))
+        let actions = app.fileMenu([Entry(path: app.current)])
         let settings = app.manager.settings
         check(
             NSApp.mainMenu?.items.first?.submenu?.item(withTitle: "Settings…")?.keyEquivalent == ","
                 && settings.confirmTrash.state == .off && !app.prefs.confirmTrash,
             "Offer Settings with deletion confirmation off by default")
         settings.confirmTrash.performClick(nil)
-        let confirmation = Workspace.trashConfirmation(for: Entry(path: app.current))
+        let confirmation = Workspace.trashConfirmation(for: [Entry(path: app.current)])
         check(
             app.prefs.confirmTrash && actions.item(withTitle: "Move to Trash") != nil && confirmation.buttons.count == 2
                 && confirmation.buttons[0].hasDestructiveAction && confirmation.buttons[0].keyEquivalent.isEmpty

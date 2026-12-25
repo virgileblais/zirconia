@@ -203,7 +203,7 @@ extension Verification {
     private func testImportQuit() {
         let path = "Journal/Observations.md"
         app.editor.replace(NSRange(location: app.editor.source.units, length: 0), with: " Still editing.")
-        let menu = app.fileMenu(Entry(path: path))
+        let menu = app.fileMenu([Entry(path: path)])
         let index = menu.indexOfItem(withTitle: "Open in New Window")
         if index >= 0 { menu.performActionForItem(at: index) }
         guard let other = app.manager.workspaces.last, other !== app, other.current == path,

@@ -12,6 +12,8 @@ Drag a file or directory onto a folder to move it. Drop it on the background of 
 
 Click **Collapse all folders** above the tree to close every expanded folder. Click the same button again to restore the previous set, including nested folders. Opening a folder manually starts a new set.
 
+Click a row in **Files**, then hold Shift and click a row above or below it. Zirconia selects both endpoints and every visible row between them. Shift-click again to adjust the range. A selected folder includes its contents, even when it’s collapsed. Press Delete to move the selection to the Trash.
+
 Click a folder in the top-left breadcrumb trail to reveal it in the sidebar. The trail contains only parent folders inside the open folder, so it stays empty for files at the root. To pin a file, right-click it and choose **Add to Favorites** or press **⌘D** while reading it. **File → Favorites** lists all your pinned files.
 
 Command-click or middle-click a file in the tree to open it in a new tab. **⌘T** creates a blank tab in the same folder. Use **Window → Move Tab to New Window** to split a tab out. **⌥⌘N** duplicates the current view in a second window. Each tab keeps its own selection, navigation and undo history. Use **⌘O** to change folders in the active tab.

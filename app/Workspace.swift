@@ -142,12 +142,12 @@ final class Workspace: NSObject, NSWindowDelegate {
             let term = self.nav.searchTerm
             self.open(path, search: term.isEmpty ? nil : term)
         }
-        nav.context = { [weak self] item in self?.fileMenu(item) }
+        nav.context = { [weak self] items in self?.fileMenu(items) }
         nav.openTab = { [weak self] path in
             if let self { self.manager.newTab(from: self, path: path) }
         }
         nav.onRename = { [weak self] item, name in self?.rename(item, to: name) }
-        nav.onTrash = { [weak self] item in self?.trash(item) }
+        nav.onTrash = { [weak self] items in self?.trash(items) }
         nav.onMove = { [weak self] item, path in self?.relocate(item, to: path) ?? false }
         nav.onSort = { [weak self] order in
             guard let self else { return }
@@ -415,7 +415,7 @@ final class Workspace: NSObject, NSWindowDelegate {
                     if let range = selection ?? savedOffsets[path].map({ NSRange(location: $0, length: 0) }) {
                         editor.focus(range, edit: false)
                     }
-                    if !nav.isRenaming { window.makeFirstResponder(editor.text) }
+                    if !nav.isRenaming && !nav.treeFocused { window.makeFirstResponder(editor.text) }
                 }
             } else {
                 // Release the previous note's players, delegates and undo stack.
