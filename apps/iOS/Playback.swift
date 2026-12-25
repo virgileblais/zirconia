@@ -116,6 +116,20 @@ struct CopyPosition: View {
         }
     }
     private func clamped(_ value: Double) -> Double { min(limits.upperBound, max(limits.lowerBound, value)) }
+    func finishScrubbing() {
+        guard let position = progress else { return }
+        // The thumb can settle just inside the track after the drag crosses
+        // its edge. Snap only a small fraction of a second on release.
+        let margin = min(0.05, (limits.upperBound - limits.lowerBound) * 0.025)
+        if position >= limits.upperBound - margin {
+            seek(limits.upperBound)
+        } else if position <= limits.lowerBound + margin {
+            seek(limits.lowerBound)
+        } else {
+            seek(position)
+        }
+        progress = nil
+    }
     func seek(_ value: Double) {
         time = clamped(value)
         // A failed output device should not prevent inspecting a clip or
@@ -203,10 +217,7 @@ struct Playback: View {
                             value: Binding(get: { audio.progress ?? audio.time }, set: { audio.progress = $0 }),
                             in: audio.limits
                         ) { editing in
-                            if !editing, let position = audio.progress {
-                                audio.seek(position)
-                                audio.progress = nil
-                            }
+                            if !editing { audio.finishScrubbing() }
                         }.accessibilityLabel("Playback position").accessibilityIdentifier("audio.slider")
                         HStack {
                             Text(timestamp(audio.progress ?? audio.time)).accessibilityIdentifier("audio.time")
