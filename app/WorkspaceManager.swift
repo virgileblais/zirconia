@@ -5,6 +5,8 @@ final class WorkspaceManager {
     private(set) var workspaces = [Workspace]()
     private var quitReply: ((Bool) -> Void)?
     let prefs: UserDefaults
+    lazy var settings = SettingsPanel(preferences: prefs)
+    lazy var clipboard = FileClipboard(testing: scratch != nil)
     private let testDomain: String?
     let scratch: URL?
     private let cache: URL
@@ -96,6 +98,15 @@ final class WorkspaceManager {
 
     func closed(_ workspace: Workspace) {
         workspaces.removeAll { $0 === workspace }
+    }
+
+    func moveToTrash(_ url: URL) throws {
+        if let scratch {
+            // Deletion checks must never put fixture files in the user's Trash.
+            try FileManager.default.moveItem(at: url, to: scratch.appendingPathComponent(UUID().uuidString))
+        } else {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        }
     }
 
     // Finder can deliver a batch. Reveal an existing destination, otherwise

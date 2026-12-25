@@ -6,17 +6,25 @@ Choose **Open Folder** (⌘O) or **Open File** (⇧⌘O). You can use a local fo
 
 **⌘N** creates `untitled-1.md` or the next available number and places the cursor after `# ` in the editor. Type a title, then press Return to continue writing. **⇧⌘N** creates a folder and selects its name in the file tree. Press Return to accept a folder name or Escape to keep the current one. To rename an existing item, use **Rename** in the context menu, **⌘R** for the current file, or **F2** on a selected row.
 
+Use **Undo** (⌘Z) in the same tab to move a newly created note or empty folder to the Trash. Undo any later text edits first. Zirconia follows renames and moves inside the open folder and leaves replaced files, changed contents and nonempty folders alone. **Redo** (⇧⌘Z) recreates the item if its name is still available. Opening a different folder resets this history.
+
 Adding or changing the first top-level H1 in a Markdown or MDX file updates the filename after a short pause. For example, `# **Prism** / fire` becomes `prism-fire.md`. Zirconia lowercases the heading, joins words with hyphens, and keeps the file extension. Headings inside quotes, lists and code blocks do not name the file. An empty first heading or an existing destination leaves the name unchanged. Opening a note, editing only its body or running folder replacement does not rename it.
 
 Drag a file or directory onto a folder to move it. Drop it on the background of the tree to return it to the root. Icons, favorites and navigation history follow the move. Links inside other files keep their original text. Right-click the item and choose **Change Icon…** to pick a symbol, emoji or color. Use **Choose Image…** for an SVG, PNG, or another image supported by macOS. Zirconia keeps a small copy in this Mac’s preferences. Moving the original image leaves your icon intact. **Reset** restores the default. The sort button beside **Files** orders each directory by name, file type, date created or date modified. Choose the direction from the same menu.
 
 Click **Collapse all folders** above the tree to close every expanded folder. Click the same button again to restore the previous set, including nested folders. Opening a folder manually starts a new set.
 
+Click a row in **Files**, then hold Shift and click a row above or below it. Zirconia selects both endpoints and every visible row between them. Shift-click again to adjust the range. A selected folder includes its contents, even when it’s collapsed. Press Delete to move the selection to the Trash.
+
+Drag the selection to a folder, or use **Copy** (⌘C) or **Cut** (⌘X), select the destination folder and press **Paste** (⌘V). You can also right-click the background of the tree and choose **Paste** to use the root. A copy gets a numbered name if necessary. Cut leaves the originals in place until you paste within the same open folder. Moves stop if a destination name is already taken. You can paste copied items into Finder, too.
+
 Click a folder in the top-left breadcrumb trail to reveal it in the sidebar. The trail contains only parent folders inside the open folder, so it stays empty for files at the root. To pin a file, right-click it and choose **Add to Favorites** or press **⌘D** while reading it. **File → Favorites** lists all your pinned files.
 
 Command-click or middle-click a file in the tree to open it in a new tab. **⌘T** creates a blank tab in the same folder. Use **Window → Move Tab to New Window** to split a tab out. **⌥⌘N** duplicates the current view in a second window. Each tab keeps its own selection, navigation and undo history. Use **⌘O** to change folders in the active tab.
 
-Right-click a file or folder and choose **Move to Trash…** or press Delete on a selected file-tree row. The sheet names the item and defaults to **Cancel**. When the active file is removed, its tab stays open. Use **Back**, **⌘[**, or the mouse’s Back button to return to the previous available document.
+Right-click Zirconia’s Dock icon and choose **New Window** or **New Note**. Both commands use the most recently active window. If you’re on the welcome screen, **New Note** asks you to choose a folder first.
+
+Right-click a file or folder and choose **Move to Trash** or press Delete on a selected file-tree row. By default, items go directly to the Trash. To ask first, open **Zirconia → Settings…** (⌘,) and turn on **Ask before moving items to the Trash**. The confirmation sheet defaults to **Cancel**. When the active file is removed, its tab stays open. Use **Back**, **⌘[**, or the mouse’s Back button to return to the previous available document.
 
 When two tabs show the same note, changes automatically appear in a clean tab. If there are competing changes, choose **Keep Editing**, **Reload from Disk** or **Replace on Disk**. Keep Editing preserves the version in your editor while you review it. Copy any material you want to keep before choosing which version to use.
 

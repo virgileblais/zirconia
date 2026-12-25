@@ -63,6 +63,8 @@ extension Workspace {
             withTitle: "About Zirconia", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: "")
         app.separator()
+        app.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
+        app.separator()
         let services = app.branch("Services")
         NSApp.servicesMenu = services
         app.separator()
@@ -79,7 +81,7 @@ extension Workspace {
         let hasFile = { (w: Workspace) in w.file != nil }
         let markdown = { (w: Workspace) in w.file != nil && w.editor.markdown }
         let hasSelection = { (w: Workspace) in !w.current.isEmpty }
-        let canTrash = { (w: Workspace) in w.trashSelection != nil }
+        let canTrash = { (w: Workspace) in !w.trashSelection.isEmpty }
         let file = root.branch("File")
         file.command("New Tab", "plus", key: "t", when: hasVault) { $0.window.newWindowForTab(nil) }
         file.command("New Note", "square.and.pencil", key: "n", when: hasVault) { $0.create() }
@@ -106,18 +108,16 @@ extension Workspace {
         file.separator()
         file.command("Rename", "pencil", key: "r", when: hasSelection) { $0.beginRename(Entry(path: $0.current)) }
         file.command("Toggle Favorite", "star", key: "d", when: hasSelection) { $0.favorite($0.current) }
-        file.command("Move to Trash…", "trash", when: canTrash) {
-            if let item = $0.trashSelection { $0.trash(item) }
-        }
+        file.command("Move to Trash", "trash", when: canTrash) { $0.trash($0.trashSelection) }
         file.separator()
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
         let edit = root.branch("Edit")
-        let canUndo = { (w: Workspace) in w.activeUndoManager?.canUndo == true }
-        let canRedo = { (w: Workspace) in w.activeUndoManager?.canRedo == true }
-        edit.command("Undo", key: "z", when: canUndo) { $0.activeUndoManager?.undo() }
+        let canUndo = { (w: Workspace) in w.canUndo(redo: false) }
+        let canRedo = { (w: Workspace) in w.canUndo(redo: true) }
+        edit.command("Undo", key: "z", when: canUndo) { $0.undo(redo: false) }
         edit.command("Redo", key: "z", flags: [.command, .shift], when: canRedo) {
-            $0.activeUndoManager?.redo()
+            $0.undo(redo: true)
         }
         edit.separator()
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
@@ -248,9 +248,5 @@ extension Workspace {
             withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = windows
         NSApp.mainMenu = root
-    }
-    private var activeUndoManager: UndoManager? {
-        if let field = window.firstResponder as? NSTextView, field.isFieldEditor { return field.undoManager }
-        return file == nil ? nil : editor.undo
     }
 }

@@ -296,6 +296,14 @@ import Foundation
             fatalError("Accepted non-image clipboard bytes")
         } catch is AppError {}
         precondition(!FileManager.default.fileExists(atPath: v.url("Attachments").path))
+        let external = path.appendingPathComponent("Image.bin")
+        let imported = Data([0, 1, 2, 3])
+        try imported.write(to: external)
+        for expected in ["Attachments/Image.bin", "Attachments/Image 2.bin"] {
+            let stored = try AttachmentStore.store(.file(external), into: v)
+            precondition(stored == expected && (try? Data(contentsOf: v.url(stored))) == imported)
+        }
+        try FileManager.default.removeItem(at: v.url("Attachments"))
         let scan = try v.scan()
         precondition(scan.total == 1)
         let found = try v.search("waves")
@@ -369,14 +377,14 @@ import Foundation
         let foundNames = try v.search("naming", names: true).map(\.path)
         guard foundNames == ["Naming Test.md"] else { throw AppError("Quick Open after changing case: \(foundNames)") }
         let confirm = Entry(path: "Naming Test.md")
-        let target = TrashTarget(confirm, in: v)
-        precondition(target != nil && TrashTarget(confirm, in: v) == target)
-        precondition(TrashTarget(Entry(path: "", directory: true), in: v) == nil)
-        precondition(TrashTarget(Entry(path: confirm.path, directory: true), in: v) == nil)
+        let target = FileTarget(confirm, in: v)
+        precondition(target != nil && FileTarget(confirm, in: v) == target)
+        precondition(FileTarget(Entry(path: "", directory: true), in: v) == nil)
+        precondition(FileTarget(Entry(path: confirm.path, directory: true), in: v) == nil)
         try FileManager.default.moveItem(at: v.url(confirm.path), to: v.url("Moved.md"))
-        precondition(TrashTarget(confirm, in: v) == nil)
+        precondition(FileTarget(confirm, in: v) == nil)
         try Data("Replacement".utf8).write(to: v.url(confirm.path))
-        precondition(TrashTarget(confirm, in: v) != target)
+        precondition(FileTarget(confirm, in: v) != target)
         try testFolderReplacement(v)
         print("Core checks passed: Rust bridge, live offsets, links, folds, tables, saves and conflicts")
     }
