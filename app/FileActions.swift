@@ -29,6 +29,9 @@ extension Workspace {
         let parent = item?.directory == true ? item!.path : item?.path.parentPath ?? ""
         menu.entry("New Note", "square.and.pencil") { [weak self] in self?.create(in: parent) }
         menu.entry("New Folder", "folder.badge.plus") { [weak self] in self?.create(folder: true, in: parent) }
+        if canPasteFiles {
+            menu.entry("Paste", "doc.on.clipboard") { [weak self] in self?.pasteFiles(in: parent) }
+        }
         guard let item, !item.path.isEmpty else { return menu }
         menu.separator()
         if !item.directory {
@@ -64,6 +67,8 @@ extension Workspace {
     }
 
     private func addSelectionCommands(_ items: [Entry], to menu: NSMenu) {
+        menu.entry("Cut", "scissors") { [weak self] in self?.copyFiles(items, cut: true) }
+        menu.entry("Copy", "doc.on.doc") { [weak self] in self?.copyFiles(items, cut: false) }
         menu.entry("Move…", "folder") { [weak self] in self?.move(items) }
         menu.entry("Show in Finder", "arrow.up.right.square") { [weak self] in
             guard let vault = self?.vault else { return }
@@ -203,7 +208,7 @@ extension Workspace {
         }
         relocate(moves)
     }
-    private func saveAffectedEditors(_ selection: FileSelection) -> Bool {
+    func saveAffectedEditors(_ selection: FileSelection) -> Bool {
         guard let session else { return false }
         return session.workspaces.allSatisfy { workspace in
             selection.root(of: workspace.current) == nil || workspace.flush(updateName: false)

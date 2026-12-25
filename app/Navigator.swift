@@ -49,6 +49,19 @@ private final class FileOutline: NSOutlineView {
     var selectedEntries: [Entry] {
         selectedRowIndexes.compactMap { (item(atRow: $0) as? TreeNode)?.entry }
     }
+    var onCopy: (([Entry], Bool) -> Void)?
+    var onPaste: (() -> Void)?
+    var canPaste: (() -> Bool)?
+    @objc func copy(_ sender: Any?) { onCopy?(selectedEntries, false) }
+    @objc func cut(_ sender: Any?) { onCopy?(selectedEntries, true) }
+    @objc func paste(_ sender: Any?) { onPaste?() }
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(copy(_:)), #selector(cut(_:)): return numberOfSelectedRows > 0
+        case #selector(paste(_:)): return canPaste?() == true
+        default: return super.validateUserInterfaceItem(item)
+        }
+    }
     var onKey: ((UInt16) -> Bool)?
     override func menu(for event: NSEvent) -> NSMenu? {
         let i = row(at: convert(event.locationInWindow, from: nil))
@@ -105,6 +118,9 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     var onRename: ((Entry, String) -> Void)?
     var onTrash: (([Entry]) -> Void)?
     var onMove: (([FileMove]) -> Bool)?
+    var onCopy: (([Entry], Bool) -> Void)?
+    var onPaste: ((String) -> Void)?
+    var canPaste: (() -> Bool)?
     private let dragType = NSPasteboard.PasteboardType("com.virgileblais.Zirconia.tree-node")
     var openItem: ((String) -> Void)?
     var openTab: ((String) -> Void)?
@@ -200,6 +216,12 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         tree.action = #selector(pick)
         tree.context = { [weak self] in self?.context?($0) }
         tree.openTab = { [weak self] in self?.openTab?($0) }
+        tree.onCopy = { [weak self] in self?.onCopy?($0, $1) }
+        tree.canPaste = { [weak self] in self?.canPaste?() == true }
+        tree.onPaste = { [weak self] in
+            guard let self else { return }
+            self.onPaste?(self.tree.selectedRow < 0 ? "" : self.selectedFolder)
+        }
         tree.setAccessibilityLabel("Files")
         tree.onKey = { [weak self] code in
             guard let self else { return false }

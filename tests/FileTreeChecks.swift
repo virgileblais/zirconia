@@ -37,6 +37,7 @@ import AppKit
         try wait(for: "the expanded folder") { self.tree.numberOfRows == 6 }
         try testRangeSelection()
         try testMoves()
+        try testClipboard()
         print("File tree checks passed")
     }
 
@@ -132,5 +133,54 @@ import AppKit
         precondition(other.nav.icons[app.current]?.symbol == "bookmark" && nav.favorites.contains(other.current))
         try wait(for: "the moved files") { self.app.loaded && other.loaded && nav.row(for: other.current) != nil }
         other.window.close()
+    }
+
+    private func testClipboard() throws {
+        let nav = app.nav
+        let board = manager.clipboard.board
+        let paste = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        func perform(_ action: Selector) {
+            precondition(app.window.firstResponder === tree && tree.tryToPerform(action, with: nil))
+        }
+        precondition(board.name != .general && !tree.validateUserInterfaceItem(paste))
+        click("Destination/D.md")
+        click("Destination/Source", shift: true)
+        perform(#selector(NSText.copy(_:)))
+        let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        precondition(urls?.map(\.lastPathComponent) == ["Source", "D.md"])
+        precondition(tree.validateUserInterfaceItem(paste))
+        app.pasteFiles(in: "Destination/Source/Sub")
+        precondition(app.pendingFileOperations == 0 && !exists("Destination/Source/Sub/Source"))
+        let rootMenu = app.fileMenu([])
+        rootMenu.performActionForItem(at: rootMenu.indexOfItem(withTitle: "Paste"))
+        try wait(for: "pasting into the root") { self.app.pendingFileOperations == 0 && nav.row(for: "D.md") != nil }
+        precondition(exists("Source/Sub/Note.md") && exists("Destination/D.md") && exists("Destination/Source"))
+        precondition((try? Data(contentsOf: url("Source/Sub/Note.md"))) == Data("edited".utf8))
+        tree.deselectAll(nil)
+        perform(#selector(NSText.paste(_:)))
+        try wait(for: "a second copy") { self.app.pendingFileOperations == 0 && nav.row(for: "D 2.md") != nil }
+        precondition(exists("Source 2/Sub/Note.md") && exists("D.md") && exists("D 2.md"))
+
+        click("D 2.md")
+        click("D.md", shift: true)
+        perform(#selector(NSText.cut(_:)))
+        precondition(exists("D.md") && exists("D 2.md"))
+        board.clearContents()
+        board.setString("unrelated", forType: .string)
+        precondition(!tree.validateUserInterfaceItem(paste))
+        app.pasteFiles(in: "Source")
+        precondition(exists("D.md") && exists("D 2.md") && !exists("Source/D.md"))
+        let menu = tree.menu(for: mouse(.rightMouseDown, at: "D.md"))!
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Cut"))
+        app.pasteFiles(in: "Destination")
+        precondition(exists("D 2.md") && exists("D.md") && app.canPasteFiles)
+        try Data("replacement".utf8).write(to: url("D.md"), options: .atomic)
+        app.pasteFiles(in: "Source")
+        precondition(exists("D 2.md") && exists("D.md") && !exists("Source/D.md"))
+        perform(#selector(NSText.cut(_:)))
+        click("Source")
+        perform(#selector(NSText.paste(_:)))
+        precondition(exists("Source/D.md") && exists("Source/D 2.md") && !exists("D.md") && !exists("D 2.md"))
+        precondition(!app.canPasteFiles && !tree.validateUserInterfaceItem(paste))
     }
 }

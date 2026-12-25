@@ -6,6 +6,7 @@ final class WorkspaceManager {
     private var quitReply: ((Bool) -> Void)?
     let prefs: UserDefaults
     lazy var settings = SettingsPanel(preferences: prefs)
+    lazy var clipboard = FileClipboard(testing: scratch != nil)
     private let testDomain: String?
     let scratch: URL?
     private let cache: URL
