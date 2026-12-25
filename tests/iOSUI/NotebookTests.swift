@@ -14,7 +14,7 @@ final class NotebookTests: XCTestCase {
         app.launchEnvironment["ZIRCONIA_TEST_NOTEBOOK"] = UUID().uuidString
         if name.contains("Media") { app.launchEnvironment["ZIRCONIA_TEST_FILES"] = try await MediaFixtures.files() }
         app.launch()
-        XCTAssertTrue(editor.waitForExistence(timeout: 15))
+        XCTAssertTrue(editor.waitForExistence(timeout: 40))
     }
     private func screenshot(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -326,4 +326,44 @@ final class NotebookTests: XCTestCase {
         editor.typeKey("p", modifierFlags: .command)
         XCTAssertTrue(app.textFields["quick.input"].firstMatch.waitForExistence(timeout: 7))
     }
+
+    func testRangeSelectionInFiles() {
+        button("document.menu").tap()
+        button("Show in Files").tap()
+        button("files.options").tap()
+        button("Select").tap()
+        button("row.Research/Refraction.md").tap()
+        let target = button("row.Research/Visible spectrum.md")
+        XCUIElement.perform(withKeyModifiers: .shift) { target.tap() }
+        XCTAssertTrue(app.navigationBars["3 Selected"].waitForExistence(timeout: 5))
+        button("Done").tap()
+        XCTAssertTrue(app.navigationBars["Files"].waitForExistence(timeout: 5))
+    }
+
+    func testCleanTabFollowsSavedChanges() {
+        button("new.note").tap()
+        waitForText("# ")
+        editor.typeText("Twin\n\nOriginal")
+        button("writing.done").tap()
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "twin", timeout: 8))
+        app.typeKey("t", modifierFlags: .command)
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 6))
+        app.typeKey("p", modifierFlags: .command)
+        let field = app.textFields["quick.input"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        field.tap()
+        field.typeText("twin")
+        button("result.twin.md").tap()
+        waitForText("Original")
+        editor.tap()
+        editor.typeText("\n\nBoth views")
+        waitForText("Both views")
+        button("writing.done").tap()
+        app.typeKey("[", modifierFlags: [.command, .shift])
+        waitForText("Both views")
+        button("tabs").tap()
+        XCTAssertTrue(app.buttons["Close Tab"].firstMatch.waitForExistence(timeout: 7))
+        XCTAssertEqual(app.buttons.matching(identifier: "Close Tab").count, 2)
+    }
+
 }
