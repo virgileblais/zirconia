@@ -315,10 +315,14 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(app.buttons["writing.done"].waitForExistence(timeout: 6))
         editor.typeText("Twinning")
         waitForText("# Twinning")
-        app.typeKey("0", modifierFlags: [.command, .option])
+        button("format.text").tap()
+        button("Paragraph").tap()
         waitForValue("Twinning", of: editor)
         editor.typeText("\n")
-        shortcut("v")
+        editor.tap()
+        let paste = element("Paste")
+        XCTAssertTrue(paste.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        paste.tap()
         waitForText("[[/Birefringence.txt#L1]]")
     }
 

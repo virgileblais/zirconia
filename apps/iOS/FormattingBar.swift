@@ -114,7 +114,7 @@ struct ToolButton: View {
                 }
             } label: {
                 glyph
-            }
+            }.accessibilityIdentifier("format.text")
         case .list:
             Menu {
                 Button("Bulleted List", systemImage: "list.bullet") { buffer.prefix("- ") }
