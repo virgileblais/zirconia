@@ -458,6 +458,23 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(app.textFields["quick.input"].firstMatch.waitForExistence(timeout: 7))
     }
 
+    func testSwitchTabsWhileTyping() {
+        _ = visibleButton("new.note")
+        shortcut("n")
+        waitForText("# ")
+        editor.typeText("Blue\n\nLapis")
+        waitForText("Lapis")
+        XCTAssertTrue(app.buttons["writing.done"].exists)
+
+        // Keep the insertion caret active while opening a blank tab.
+        shortcut("t")
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+        shortcut("[", shift: true)
+        waitForText("Lapis")
+        shortcut("p")
+        XCTAssertTrue(app.textFields["quick.input"].firstMatch.waitForExistence(timeout: 7))
+    }
+
     func testReaderZoomAfterQuickOpen() {
         let picture = element("picture")
         XCTAssertTrue(picture.waitForExistence(timeout: 12))
