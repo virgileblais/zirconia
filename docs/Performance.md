@@ -19,6 +19,12 @@ A Release run on the arm64 iPhone 17 simulator with iOS 27.0, Xcode 27.3 and mac
 
 These measurements cover local file access and processing. They exclude UI drawing, search debounce, software keyboard latency, physical device storage and provider downloads. The [sidebar tests](../tests/Shared/FolderTreeTests.swift) separately exercise paging and jumping to a distant row in a single directory of 100,000 in-memory entries.
 
+### Large folder navigation
+
+A separate iPhone simulator check put all 100,000 Markdown files in one folder and started the app with a fresh index. Quick Open found a unique phrase in the last file alphabetically. **Show in Files** brought that file into view. It stayed visible after **Refresh Index**, and a text edit survived relaunch. The check also verified the saved bytes and file count on disk.
+
+For a faster regression check, `testFilePageAfterRefresh` in the [UI suite](../tests/iOSUI/NotebookTests.swift) uses 321 extra files to exercise the same page boundary. The timing table above uses the 100-subfolder layout.
+
 ## Inline link lookup in 4.0.0
 
 The [benchmark](../crates/zirconia-engine/examples/benchmark.rs) requests six filename matches, enough for five suggestions when the current note is among the hits. Each query ran 11 times on a freshly indexed 100,000-note folder. The table shows median database time in milliseconds. It excludes the 25 ms typing delay and AppKit drawing.
