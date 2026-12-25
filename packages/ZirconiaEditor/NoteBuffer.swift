@@ -73,7 +73,7 @@ package final class NoteBuffer: MarkdownEditing {
         guard range == range.clamped(to: source.units), !value.utf8.contains(0) else { return }
         let step = Delta(offset: range.location, before: source.slice(range), after: value)
         let now = ProcessInfo.processInfo.systemUptime
-        let single = typing && range.length == 0 && value.units <= 16 && value.count == 1 && !value.contains("\n")
+        let single = typing && value.units <= 16 && value.count == 1 && !value.contains("\n")
         let deadline = single ? now + 1.1 : 0
         let next = (select ?? NSRange(location: range.location + value.units, length: 0))
             .clamped(to: source.units + value.units - range.length)
@@ -81,7 +81,7 @@ package final class NoteBuffer: MarkdownEditing {
             for edit in journal[cursor...] { for delta in edit.deltas { cost -= delta.cost } }
             journal.removeSubrange(cursor...)
         }
-        if single, cursor > 0, journal[cursor - 1].typingUntil > now,
+        if single, range.length == 0, cursor > 0, journal[cursor - 1].typingUntil > now,
             journal[cursor - 1].after == range, journal[cursor - 1].deltas.count == 1,
             journal[cursor - 1].deltas[0].after.units < 256
         {

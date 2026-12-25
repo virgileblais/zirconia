@@ -42,6 +42,17 @@ struct BufferTests {
         #expect(buffer.positions.position(buffer.sourceSelection.location).column == 7)
     }
 
+    @Test func undoTypedReplacement() {
+        let buffer = NoteBuffer("**text**", markdown: true)
+        buffer.sourceSelection = NSRange(location: 2, length: 4)
+        for letter in "Reflection" { buffer.type(buffer.sourceSelection, text: String(letter)) }
+        #expect(buffer.source == "**Reflection**")
+        buffer.undo()
+        #expect(buffer.source == "**text**")
+        buffer.redo()
+        #expect(buffer.source == "**Reflection**")
+    }
+
     @Test(arguments: [true, false])
     func answerWidthChangesWithInput(parseBetweenEdits: Bool) {
         let buffer = NoteBuffer("x*2=\nx = 4", markdown: true)
