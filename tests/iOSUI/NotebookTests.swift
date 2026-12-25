@@ -381,23 +381,32 @@ final class NotebookTests: XCTestCase {
         waitForValue("530", of: element("grid.A3"))
     }
 
+    private func shortcut(_ key: String, shift: Bool = false) {
+        let flags: XCUIElement.KeyModifierFlags = shift ? [.command, .shift] : .command
+        app.typeKey(key, modifierFlags: flags)
+    }
+
     func testKeyboardShortcuts() {
         _ = visibleButton("new.note")
-        app.typeKey("n", modifierFlags: .command)
+        shortcut("n")
         waitForText("# ")
         XCTAssertTrue(app.buttons["writing.done"].waitForExistence(timeout: 6))
         editor.typeText("Violet\n\n")
         button("writing.done").tap()
         XCTAssertTrue(title.wait(for: \.label, toEqual: "violet", timeout: 8))
-        app.typeKey("e", modifierFlags: [.command, .shift])
+        shortcut("e", shift: true)
         waitForText("# Violet")
-        app.typeKey("b", modifierFlags: .command)
+        shortcut("b")
         waitForText("**text**")
-        app.typeKey("z", modifierFlags: .command)
+        shortcut("z")
         waitForValue("# Violet\n\n", of: editor)
-        app.typeKey("z", modifierFlags: [.command, .shift])
+        shortcut("z", shift: true)
         waitForText("**text**")
-        app.typeKey("p", modifierFlags: .command)
+        shortcut("t")
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+        shortcut("[", shift: true)
+        waitForText("Violet")
+        shortcut("p")
         XCTAssertTrue(app.textFields["quick.input"].firstMatch.waitForExistence(timeout: 7))
     }
 
@@ -508,10 +517,10 @@ final class NotebookTests: XCTestCase {
         // The two-line fixture puts the task marker and link at the leading margin.
         corner.withOffset(CGVector(dx: inset + 9, dy: 29)).tap()
         XCTAssertFalse(app.buttons["writing.done"].exists)
-        app.typeKey("e", modifierFlags: [.command, .shift])
+        shortcut("e", shift: true)
         waitForText("- [x] Inspect sample")
         waitForText("[[/Research/Refraction.md|Open Refraction]]")
-        app.typeKey("e", modifierFlags: [.command, .shift])
+        shortcut("e", shift: true)
         let live = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "NOT (value CONTAINS %@)", "[["), object: editor)
         XCTAssertEqual(XCTWaiter().wait(for: [live], timeout: 6), .completed)
@@ -519,7 +528,7 @@ final class NotebookTests: XCTestCase {
         waitForText("Light changes direction")
         button("history.back").tap()
         waitForText("Inspect sample")
-        app.typeKey("e", modifierFlags: [.command, .shift])
+        shortcut("e", shift: true)
         waitForText("- [x] Inspect sample")
     }
 }

@@ -144,6 +144,8 @@ final class CommandView: UIView {
         let action: () -> Void
     }
     static let windows = NSMapTable<UIWindow, CommandView>.weakToWeakObjects()
+    override var canBecomeFirstResponder: Bool { !items.isEmpty }
+
     private weak var owner: UIViewController?
     private var registered = [UIKeyCommand]()
     private(set) var items = [Item]()
@@ -153,7 +155,10 @@ final class CommandView: UIView {
         if changed || owner !== window?.rootViewController { register() }
     }
     override func willMove(toWindow next: UIWindow?) {
-        if let window, Self.windows.object(forKey: window) === self { Self.windows.removeObject(forKey: window) }
+        if let window {
+            NotificationCenter.default.removeObserver(self, name: UIWindow.didBecomeKeyNotification, object: window)
+            if Self.windows.object(forKey: window) === self { Self.windows.removeObject(forKey: window) }
+        }
         uninstall()
         super.willMove(toWindow: next)
     }
@@ -161,6 +166,8 @@ final class CommandView: UIView {
         super.didMoveToWindow()
         if let window {
             Self.windows.setObject(self, forKey: window)
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(becameKey(_:)), name: UIWindow.didBecomeKeyNotification, object: window)
             if let workspace { NotebookScene.attach(workspace, window: window) }
             register()
         }
@@ -182,6 +189,24 @@ final class CommandView: UIView {
             root.addKeyCommand(command)
             registered.append(command)
         }
+        // Let the editor and system text fields finish their focus changes.
+        DispatchQueue.main.async { [weak self] in self?.focusReader() }
+    }
+
+    @objc private func becameKey(_ note: Notification) { focusReader() }
+
+    private func focusReader() {
+        guard !items.isEmpty, !isFirstResponder, let window, window.isKeyWindow,
+            owner?.presentedViewController == nil, let workspace,
+            !workspace.searchPresented, workspace.active?.find.visible != true,
+            workspace.active?.editing != true
+        else { return }
+        // A reader has no insertion caret. Give hardware shortcuts a
+        // responder even before the first tap, without taking text focus.
+        func focused(_ view: UIView) -> Bool {
+            view.isFirstResponder || view.subviews.contains(where: focused)
+        }
+        if !window.subviews.contains(where: focused) { becomeFirstResponder() }
     }
 }
 extension UIWindow {
