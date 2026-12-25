@@ -30,7 +30,7 @@ all: $(EXE)
 debug:
 	$(MAKE) CONFIG=debug all
 
-$(LIB): $(wildcard src/*.rs) Cargo.lock Cargo.toml
+$(LIB): $(wildcard crates/zirconia-engine/src/*.rs) Cargo.lock Cargo.toml crates/zirconia-engine/Cargo.toml
 	cargo build --locked --lib $(CARGO_FLAGS)
 
 build/Zirconia.icns: scripts/Icon.swift Artwork/Zirconia.svg Artwork/Zirconia-Small.svg
@@ -142,7 +142,7 @@ build/dmg-tools/.installed: scripts/dmg-requirements.txt
 .PHONY: package
 package: all build/Installer.tiff build/dmg-tools/.installed
 	plutil -lint "$(APP)/Contents/Info.plist"
-	@grep -Fqx 'version = "$(VERSION)"' Cargo.toml || { echo "Cargo and app versions differ" >&2; exit 1; }
+	@grep -Fqx 'version = "$(VERSION)"' crates/zirconia-engine/Cargo.toml || { echo "Cargo and app versions differ" >&2; exit 1; }
 	@test ! -e "$(APP)/Contents/Resources/Fieldbook"
 	codesign --verify --deep --strict --verbose=2 "$(APP)"
 	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "$(ARCHIVE)"
