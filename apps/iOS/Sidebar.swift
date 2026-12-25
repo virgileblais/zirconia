@@ -244,10 +244,41 @@ struct FileInfo: View {
     let space: Workspace
     let tab: NoteTab
     @State private var backlinks = [Entry]()
+    private var parents: [String] {
+        guard tab.book.vault != nil else { return [] }
+        var folders = [String]()
+        var path = tab.path.parentPath
+        while !path.isEmpty && path != "/" {
+            folders.append(path)
+            path = path.parentPath
+        }
+        return folders.reversed()
+    }
     var body: some View {
         List {
             Section {
-                Text(tab.path).textSelection(.enabled)
+                if parents.isEmpty {
+                    Text(tab.path).textSelection(.enabled)
+                } else {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(parents, id: \.self) { path in
+                                Button {
+                                    space.panel = nil
+                                    space.showFiles(path)
+                                } label: {
+                                    Label((path as NSString).lastPathComponent, systemImage: "folder")
+                                }.buttonStyle(.borderless).accessibilityIdentifier("parent." + path)
+                                Image(systemName: "chevron.right").font(.caption2.bold())
+                                    .foregroundStyle(.tertiary).accessibilityHidden(true)
+                            }
+                            Text((tab.path as NSString).lastPathComponent).textSelection(.enabled)
+                        }.frame(minHeight: 36)
+                    }.scrollIndicators(.hidden)
+                        .contextMenu {
+                            Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = tab.path }
+                        }
+                }
                 if let buffer = tab.buffer {
                     let location = buffer.positions.position(buffer.sourceSelection.location)
                     LabeledContent("Position", value: "Line \(location.line), column \(location.column)")

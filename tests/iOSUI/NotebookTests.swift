@@ -403,4 +403,16 @@ final class NotebookTests: XCTestCase {
         button("writing.done").tap()
         waitForValue("200%", of: picture)
     }
+
+    func testPropertiesAndPath() {
+        button("document.menu").tap()
+        button("File Details").tap()
+        let folder = button("parent.Research")
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Research note")).firstMatch
+                .waitForExistence(timeout: 5))
+        screenshot("Properties")
+        folder.tap()
+        XCTAssertTrue(button("row.Research/Refraction.md").exists)
+    }
 }
