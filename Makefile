@@ -194,10 +194,11 @@ bench-ios: workspace
 		SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) ZIRCONIA_STRESS' \
 		-parallel-testing-enabled NO -only-testing:ZirconiaSharedTests/ScaleTests test
 
+IOS_CONFIGURATION ?= Debug
 IOS_XCODE := xcodebuild -workspace Zirconia.xcworkspace -scheme ZirconiaIOS -derivedDataPath build/DerivedData
 .PHONY: ios ios-device
 ios: workspace
-	$(IOS_XCODE) -configuration Debug -destination '$(IOS_DESTINATION)' build
+	$(IOS_XCODE) -configuration $(IOS_CONFIGURATION) -destination '$(IOS_DESTINATION)' build
 
 # Compile the device slice without requiring a local signing identity.
 ios-device: workspace
