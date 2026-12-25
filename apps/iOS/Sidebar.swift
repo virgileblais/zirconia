@@ -64,9 +64,13 @@ struct Sidebar: View {
             .background(SelectionModifiers(files: space.files).frame(width: 0, height: 0))
             .task(id: key) {
                 guard let book = space.book, let vault = book.vault else { return }
-                if let path = await space.files.listing.load(key, book: book, vault: vault) {
-                    await Task.yield()
-                    if !Task.isCancelled { scroll.scrollTo(path, anchor: .center) }
+                await space.files.listing.load(key, book: book, vault: vault)
+            }
+            // Scroll when the list has installed the new row identities.
+            // A cached page can finish loading before the next layout pass.
+            .onChange(of: space.files.listing.current?.request) { _, request in
+                if let path = request?.reveal, request == space.files.request {
+                    scroll.scrollTo(path, anchor: .center)
                 }
             }
         }

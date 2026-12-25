@@ -13,6 +13,13 @@ final class NotebookTests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["ZIRCONIA_TEST_NOTEBOOK"] = UUID().uuidString
         if name.contains("Media") { app.launchEnvironment["ZIRCONIA_TEST_FILES"] = try await MediaFixtures.files() }
+        if name.contains("FilePageAfterRefresh") {
+            var files = [String: Data]()
+            for index in 1...320 { files["Crystal \(index).md"] = Data() }
+            files["Zircon 321.md"] = Data("Last note in the folder".utf8)
+            app.launchEnvironment["ZIRCONIA_TEST_FILES"] = String(
+                decoding: try JSONEncoder().encode(files), as: UTF8.self)
+        }
         if name.contains("TaskAndLink") {
             let input = "- [ ] Inspect sample\n[[/Research/Refraction.md|Open Refraction]]\n"
             let files = ["Checklist.md": Data(input.utf8)]
@@ -198,6 +205,20 @@ final class NotebookTests: XCTestCase {
         field.typeText((path as NSString).lastPathComponent.components(separatedBy: ".").first!)
         button("result." + path).tap()
     }
+    func testFilePageAfterRefresh() {
+        openNote("Zircon 321.md")
+        waitForText("Last note in the folder")
+        button("document.menu").tap()
+        button("Show in Files").tap()
+        let row = app.buttons["row.Zircon 321.md"].firstMatch
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        button("files.options").tap()
+        button("Refresh Index").tap()
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        row.tap()
+        waitForText("Last note in the folder")
+    }
+
     func testOfflineDiagram() {
         openNote("Field notes.md")
         waitForText("Optical path")

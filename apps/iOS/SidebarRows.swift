@@ -27,13 +27,20 @@ struct TreeQuery: Equatable {
     private(set) var snapshot = FolderTree()
     private(set) var current: TreeQuery?
 
-    func load(_ query: TreeQuery, book: Notebook, vault: Vault) async -> String? {
-        guard query != current, let order = query.order else { return nil }
+    func load(_ query: TreeQuery, book: Notebook, vault: Vault) async {
+        guard query != current, let order = query.order else { return }
         let all = query.id != current?.id || order != current?.order
         let update = query.generation != current?.generation
         let valid = current?.generation == query.generation - 1 && !book.changedFolders.isEmpty
-        let prior = all || (update && !valid) ? FolderTree() : snapshot
-        let invalid = update ? book.changedFolders : []
+        let prior = all ? FolderTree() : snapshot
+        // A full scan or missed generation invalidates the directory
+        // contents. Keep the user's page in each open folder.
+        let invalid: Set<String>
+        if !update || all {
+            invalid = []
+        } else {
+            invalid = valid ? book.changedFolders : query.expanded.union([""])
+        }
         let request = query.request == current?.request ? nil : query.request
         let result = try? await DispatchQueue.documents.perform { () -> FolderTree in
             var tree = prior
@@ -45,10 +52,9 @@ struct TreeQuery: Equatable {
             }
             return tree
         }
-        guard !Task.isCancelled, let result else { return nil }
+        guard !Task.isCancelled, let result else { return }
         snapshot = result
         current = query
-        return request?.reveal
     }
 }
 
