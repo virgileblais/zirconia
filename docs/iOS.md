@@ -14,6 +14,8 @@ Tap the title of a note or the gem in the Files sidebar. **Open Folder** gives Z
 - Tap a line to edit its markup. **Done** returns to reading. The **…** menu switches between **Live** and **Raw**, folds headings and opens Find. Notes over 1 MiB stay editable in Raw.
 - Tap the title and open **File Details** for properties, outline, backlinks and the path inside the notebook. Tap a folder in the path to reveal it. **Edit Source** opens the YAML in Raw.
 - Swipe the formatting bar above the keyboard to reach more tools. **Customize Toolbar** lets you add, remove and reorder tools, dividers and spacers. Open **Settings** to adjust text size, appearance or Trash confirmation.
+- With a keyboard, press **⌘=** or **⌘−** to resize text in this window. **⌘0** restores the text size you chose in Settings. After you zoom an image or turn a model, the same keys control that preview until you return to editing text.
+- Press **⌥⌘0** to turn a heading or list item into a paragraph. In plain text and code files, **… → Copy Link to Selection** copies a link to the selected text or the current line.
 - Type `[[` for a note suggestion, `![[` for an embed or `12*8=` for a calculated answer. Tap a suggestion or accept it with Tab. Tap a task box to check it off.
 - Use the magnifying glass for **Quick Open**. Type a filename, a phrase, `#optics` or `property:status=In progress`. Tap a content match to jump to the text. **Find and Replace** works in one file. **Replace in Folder** previews changes by file and match before writing.
 - Touch and hold the Zirconia icon on the Home Screen to choose **New Note** or **Quick Open**.

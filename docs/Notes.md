@@ -73,6 +73,8 @@ Drag a button, divider or spacer along the bar to reposition it, or drag it off 
 | Bold / italic / inline code | ⌘B / ⌘I / ⌘E |
 | Strikethrough / highlight | ⇧⌘X / ⇧⌘H |
 | Heading levels 1–6 | ⌘1 through ⌘6 |
+| Return to a paragraph | ⌥⌘0 |
+| Zoom in / out / reset | ⌘= / ⌘− / ⌘0 |
 | Task list / table | ⇧⌘L / ⌥⌘T |
 | Undo / redo | ⌘Z / ⇧⌘Z |
 
