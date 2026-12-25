@@ -1,6 +1,8 @@
 import AVKit
 import AppKit
 import MetalKit
+import ZirconiaCore
+import ZirconiaShared
 
 /// Use only local test files. The test process cannot activate, and synthetic
 /// scroll events go straight to the view under test without being posted.

@@ -1,5 +1,9 @@
 import Foundation
 import SQLite3
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
+import ZirconiaStorage
 
 @main struct CoreChecks {
     static func main() {

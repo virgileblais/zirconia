@@ -1,0 +1,78 @@
+import ProjectDescription
+
+let engine = Target.foreignBuild(
+    name: "ZirconiaEngine",
+    destinations: .macOS,
+    script: "bash scripts/engine.sh",
+    inputs: [
+        .file("scripts/engine.sh"), .file("rust-toolchain.toml"), .file("Cargo.lock"), .file("Cargo.toml"),
+        .file("crates/zirconia-engine/Cargo.toml"), .folder("crates/zirconia-engine/include"),
+        .folder("crates/zirconia-engine/src"),
+    ],
+    output: .xcframework(path: "build/ZirconiaEngine.xcframework", linking: .static)
+)
+
+func module(_ name: String, dependencies: [TargetDependency] = []) -> Target {
+    .target(
+        name: name, destinations: .macOS, product: .staticLibrary,
+        bundleId: "com.virgileblais.\(name)", deploymentTargets: .macOS("26.0"),
+        infoPlist: nil, sources: ["packages/\(name)/*.swift"], dependencies: dependencies
+    )
+}
+
+let shared = module("ZirconiaShared")
+let core = module("ZirconiaCore", dependencies: [.target(shared), .target(engine)])
+let editor = module("ZirconiaEditor", dependencies: [.target(shared), .target(core)])
+let storage = module("ZirconiaStorage", dependencies: [.target(shared), .target(core)])
+
+let appDependencies: [TargetDependency] = [
+    .target(shared), .target(core), .target(editor), .target(storage),
+    .sdk(name: "sqlite3", type: .library, status: .required),
+]
+
+let sharedTests = Target.target(
+    name: "ZirconiaSharedTests", destinations: .macOS, product: .unitTests,
+    bundleId: "com.virgileblais.Zirconia.SharedTests", deploymentTargets: .macOS("26.0"),
+    sources: ["tests/Shared/*.swift"], dependencies: appDependencies
+)
+
+let mac = Target.target(
+    name: "ZirconiaMac", destinations: .macOS, product: .app, productName: "Zirconia",
+    bundleId: "com.virgileblais.Zirconia", deploymentTargets: .macOS("26.0"),
+    infoPlist: .file(path: "apps/macOS/Info.plist"),
+    sources: ["apps/macOS/*.swift"],
+    scripts: [
+        .post(
+            script: """
+                set -eu
+                make build/Zirconia.icns
+                destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+                mkdir -p "$destination"
+                ditto Resources "$destination"
+                gzip -dc Vendor/Mermaid/mermaid.min.js.gz > "$destination/mermaid.min.js"
+                icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' apps/macOS/Info.plist)
+                cp build/Zirconia.icns "$destination/$icon"
+                """,
+            name: "Bundle artwork and offline preview resources", basedOnDependencyAnalysis: false
+        )
+    ],
+    dependencies: appDependencies,
+    settings: .settings(base: ["CODE_SIGN_IDENTITY": "-", "ONLY_ACTIVE_ARCH": "YES"])
+)
+
+let project = Project(
+    name: "Zirconia",
+    settings: .settings(base: [
+        "SWIFT_VERSION": "5.0",
+        "OTHER_SWIFT_FLAGS": "$(inherited) -package-name Zirconia",
+        "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
+    ]),
+    targets: [engine, shared, core, editor, storage, sharedTests, mac],
+    schemes: [
+        .scheme(
+            name: "SharedTests", buildAction: .buildAction(targets: ["ZirconiaSharedTests"]),
+            testAction: .targets(["ZirconiaSharedTests"]))
+    ],
+    additionalFiles: ["Resources/**", "Artwork/**", "crates/zirconia-engine/src/**", "scripts/**"],
+    resourceSynthesizers: []
+)
