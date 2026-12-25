@@ -397,15 +397,24 @@ struct LocalPicture: View {
     let aspect: ((CGFloat) -> Void)?
     @State private var image: UIImage?
     @State private var failure = false
+    @State private var vectorReady = false
     var body: some View {
         ZStack {
-            if url.path.ext == "svg" {
-                VectorPicture(url: url, aspect: aspect).allowsHitTesting(false).accessibilityLabel(
-                    url.lastPathComponent)
+            if failure {
+                Label(url.lastPathComponent, systemImage: "photo.badge.exclamationmark")
+            } else if url.path.ext == "svg" {
+                VectorPicture(
+                    url: url, aspect: aspect,
+                    complete: { success in
+                        vectorReady = success
+                        failure = !success
+                    }
+                ).allowsHitTesting(false).accessibilityLabel(url.lastPathComponent)
+                if !vectorReady {
+                    Color(uiColor: .subtle).overlay { ProgressView().controlSize(.small) }
+                }
             } else if let image {
                 Image(uiImage: image).resizable().scaledToFit().accessibilityLabel(url.lastPathComponent)
-            } else if failure {
-                Label(url.lastPathComponent, systemImage: "photo.badge.exclamationmark")
             } else {
                 ProgressView()
             }
@@ -439,7 +448,24 @@ struct VectorPicture: UIViewRepresentable {
     let url: URL
     var source: Data?
     var aspect: ((CGFloat) -> Void)?
-    final class Load {
+    var complete: ((Bool) -> Void)?
+    @MainActor final class Load: NSObject, WKNavigationDelegate {
+        var complete: ((Bool) -> Void)?
+        var navigation: WKNavigation?
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if self.navigation === navigation { complete?(true) }
+        }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            if self.navigation === navigation { complete?(false) }
+        }
+        func webView(
+            _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error
+        ) {
+            if self.navigation === navigation { complete?(false) }
+        }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            complete?(false)
+        }
         var url: URL?
         var source: Data?
         var task: Task<Void, Never>?
@@ -452,6 +478,7 @@ struct VectorPicture: UIViewRepresentable {
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.suppressesIncrementalRendering = true
         let view = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = context.coordinator
         view.scrollView.isScrollEnabled = false
         view.isOpaque = false
         view.backgroundColor = .clear
@@ -459,16 +486,22 @@ struct VectorPicture: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: WKWebView, context: Context) {
+        context.coordinator.complete = complete
         guard context.coordinator.url != url || context.coordinator.source != source else { return }
         context.coordinator.source = source
         context.coordinator.url = url
         context.coordinator.task?.cancel()
-        context.coordinator.task = Task {
+        let load = context.coordinator
+        load.task = Task { [weak load, weak view] in
             let result = try? await DispatchQueue.documents.perform {
                 let data = try source ?? Data(contentsOf: url, options: .mappedIfSafe)
                 return (data.base64EncodedString(), VectorDimensions.aspect(data))
             }
-            guard let (payload, ratio) = result, !Task.isCancelled else { return }
+            guard let load, let view, !Task.isCancelled else { return }
+            guard let (payload, ratio) = result else {
+                load.complete?(false)
+                return
+            }
             if let ratio { aspect?(ratio) }
             let html = """
                 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -476,7 +509,7 @@ struct VectorPicture: UIViewRepresentable {
                 <style> * { margin:0 } img { display:block;width:100%;height:100%;object-fit:contain } </style>
                 <img src="data:image/svg+xml;base64,\(payload)">
                 """
-            view.loadHTMLString(html, baseURL: nil)
+            load.navigation = view.loadHTMLString(html, baseURL: nil)
         }
     }
 }
