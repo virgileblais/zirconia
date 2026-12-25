@@ -1007,6 +1007,25 @@ final class SourceEditor: Panel, NSTextViewDelegate {
         text.scrollRangeToVisible(text.selectedRange())
     }
 
+    /// Folder and Quick Open results can point into the front matter. Select
+    /// the visible property there instead of expanding its YAML in the body.
+    func selectSearchMatch(_ term: String) -> NSTextView? {
+        let options: NSString.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        let match = source.ns.range(of: term, options: options)
+        guard match.location != NSNotFound else { return nil }
+        if let panel = frontmatter, !panel.isHidden, match.end <= panel.header.units {
+            let shown = panel.values.string.ns.range(of: term, options: options)
+            if shown.location != NSNotFound {
+                panel.values.setSelectedRange(shown)
+                panel.values.scrollRangeToVisible(shown)
+                window?.makeFirstResponder(panel.values)
+                return panel.values
+            }
+        }
+        focus(match)
+        return text
+    }
+
     func jump(_ fragment: String) {
         syncModel()
         let anchor = NoteAnchor(fragment)
