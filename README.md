@@ -1,10 +1,15 @@
-# Zirconia 4.1.0
+# Zirconia 4.1.1
 
 Zirconia is a native Mac editor for folders of Markdown, code, documents, recordings and 3D models. Write directly in your files, open several notes in tabs, and follow links into individual paragraphs, table cells or moments in a recording.
 
 The window uses an AppKit toolbar and a resizable, floating Liquid Glass sidebar. The logo stays visible when the sidebar closes. Click a parent folder in the breadcrumb trail to reveal it in the file tree.
 
 Open **View → Customize Toolbar…** and drag buttons, dividers or spacers from the panel to the formatting bar. Drag items along the bar to reorder them or drag them off to remove them. Right-click a file or folder and choose **Change Icon… → Choose Image…** to give it an SVG, PNG or another image supported by macOS.
+
+## Fixes in 4.1.1
+
+- Press Escape or click outside a selected range to clear it. Clicks in the margins beside files no longer select or open them.
+- **Search Folder** shows matches as the index fills and handles common prefixes in large files faster. **Quick Open** can find files while a folder search is running.
 
 ## New in 4.1
 
@@ -33,7 +38,7 @@ Changes write automatically. The [writing guide](docs/Notes.md) covers naming, k
 
 ## Install or update on macOS
 
-Quit Zirconia. Open `Zirconia-4.1.0.dmg` and drag **Zirconia** onto **Applications**. Choose **Replace** if Finder asks, then eject the disk image and open Zirconia from Applications.
+Quit Zirconia. Open `Zirconia-4.1.1.dmg` and drag **Zirconia** onto **Applications**. Choose **Replace** if Finder asks, then eject the disk image and open Zirconia from Applications.
 
 ## Build on macOS
 
@@ -43,11 +48,11 @@ Use a Metal-capable Mac, macOS 26 or later, Xcode with the macOS 26 or newer SDK
 make package
 ```
 
-The first packaging run uses Xcode’s Python to download the hash-pinned installer tools into `build/dmg-tools`. They run only during packaging. The build creates `Zirconia-4.1.0.dmg` and `Zirconia-4.1.0.zip` under `build/release`, each with a `.sha256` checksum and an unversioned copy. It mounts the DMG read-only without opening Finder and checks the app, signature, Applications shortcut and icon layout.
+The first packaging run uses Xcode’s Python to download the hash-pinned installer tools into `build/dmg-tools`. They run only during packaging. The build creates `Zirconia-4.1.1.dmg` and `Zirconia-4.1.1.zip` under `build/release`, each with a `.sha256` checksum and an unversioned copy. It mounts the DMG read-only without opening Finder and checks the app, signature, Applications shortcut and icon layout.
 
 The app is built for the host architecture and uses an ad hoc signature. Distribution to other Macs may require Developer ID signing and notarization.
 
-The 4.1.0 package was built for Apple silicon on macOS 27.2.1, Xcode 27.3 and the official Rust 1.99.1 compiler and standard library. Use a Rust distribution whose standard library supports the macOS 26 deployment target. The build host's Homebrew Rust package targets macOS 27. Running on macOS 26 remains unverified.
+The 4.1.1 package was built for Apple silicon on macOS 27.2.1, Xcode 27.3 and the official Rust 1.99.1 compiler and standard library. Use a Rust distribution whose standard library supports the macOS 26 deployment target. The build host's Homebrew Rust package targets macOS 27. Running on macOS 26 remains unverified.
 
 | Command | What it does |
 | --- | --- |
