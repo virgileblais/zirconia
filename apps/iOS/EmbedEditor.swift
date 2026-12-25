@@ -44,7 +44,9 @@ struct EmbedEditor: View {
             } header: {
                 Text("Size in points")
             }
-            .keyboardType(.numberPad)
+            // On iPad the floating number pad anchors above the field and
+            // can cover Save, turning a confirmation tap into another digit.
+            .keyboardType(UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad)
             if timed {
                 Section {
                     LabeledContent("Start") { TextField("Beginning", text: $start) }
