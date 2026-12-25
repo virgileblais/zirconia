@@ -36,12 +36,15 @@ struct CopyPosition: View {
     @ObservationIgnored private var stalled: NSObjectProtocol?
     private(set) var interrupted = false
     @ObservationIgnored private var status: NSKeyValueObservation?
+    @ObservationIgnored private var seeking: UUID?
     var progress: Double?
+    var needsRetry: Bool { interrupted || (ready && failed) }
     private let timescale: CMTimeScale = 600
     private func clock(_ value: Double) -> CMTime { CMTime(seconds: value, preferredTimescale: timescale) }
 
-    func load(url: URL, target: MediaTarget, aspect: ((CGFloat) -> Void)?) async {
+    func load(url: URL, target: MediaTarget, aspect: ((CGFloat) -> Void)?, resumeAt: Double? = nil) async {
         stop()
+        if player.status == .failed { player = AVPlayer() }
         failed = false
         interrupted = false
         let asset = AVURLAsset(url: url)
@@ -88,10 +91,12 @@ struct CopyPosition: View {
                     self.playing = false
                 }
             }
-            seek(start)
+            seek(resumeAt ?? start)
             observer = player.addPeriodicTimeObserver(forInterval: clock(0.18), queue: .main) { [weak self] instant in
                 MainActor.assumeIsolated {
-                    guard let self, instant.seconds.isFinite else { return }
+                    guard let self, self.player.currentItem === item, !self.needsRetry,
+                        self.seeking == nil, instant.seconds.isFinite
+                    else { return }
                     self.time =
                         instant.seconds >= self.limits.upperBound - 0.03
                         ? self.limits.upperBound : self.clamped(instant.seconds)
@@ -113,7 +118,16 @@ struct CopyPosition: View {
     private func clamped(_ value: Double) -> Double { min(limits.upperBound, max(limits.lowerBound, value)) }
     func seek(_ value: Double) {
         time = clamped(value)
-        player.seek(to: clock(time), toleranceBefore: .zero, toleranceAfter: .zero)
+        // A failed output device should not prevent inspecting a clip or
+        // copying a time link. Ignore timestamps queued before this seek.
+        guard !needsRetry else { return }
+        let ticket = UUID()
+        seeking = ticket
+        player.seek(to: clock(time), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                if self?.seeking == ticket { self?.seeking = nil }
+            }
+        }
     }
     func toggle() {
         if player.timeControlStatus == .paused {
@@ -137,6 +151,7 @@ struct CopyPosition: View {
         player.replaceCurrentItem(with: nil)
         playing = false
         progress = nil
+        seeking = nil
         ready = false
     }
 }
@@ -151,14 +166,14 @@ struct Playback: View {
 
     var body: some View {
         ZStack {
-            if audio.interrupted {
+            if video && audio.needsRetry {
                 HStack {
                     Label("Playback interrupted", systemImage: "speaker.slash").lineLimit(2).font(.footnote)
                     Button("Retry") {
                         Task { await audio.load(url: url, target: target, aspect: video ? aspect : nil) }
                     }.buttonStyle(.glass).accessibilityIdentifier("media.retry")
                 }
-            } else if audio.failed {
+            } else if audio.failed && !audio.ready {
                 FilePreview(url: url)
             } else if !audio.ready {
                 ProgressView("Opening media…")
@@ -169,8 +184,18 @@ struct Playback: View {
                     }.accessibilityIdentifier("video.player")
             } else {
                 HStack(spacing: 10) {
-                    Button(audio.playing ? "Pause" : "Play", systemImage: audio.playing ? "pause.fill" : "play.fill") {
-                        audio.toggle()
+                    Button(
+                        audio.needsRetry ? "Retry Playback" : (audio.playing ? "Pause" : "Play"),
+                        systemImage: audio.needsRetry ? "arrow.clockwise" : (audio.playing ? "pause.fill" : "play.fill")
+                    ) {
+                        if audio.needsRetry {
+                            Task {
+                                await audio.load(url: url, target: target, aspect: nil, resumeAt: audio.time)
+                                if audio.ready && !audio.needsRetry { audio.toggle() }
+                            }
+                        } else {
+                            audio.toggle()
+                        }
                     }.labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
                         .accessibilityIdentifier("audio.play")
                     VStack(spacing: 0) {
@@ -186,6 +211,10 @@ struct Playback: View {
                         HStack {
                             Text(timestamp(audio.progress ?? audio.time)).accessibilityIdentifier("audio.time")
                             Spacer()
+                            if audio.needsRetry {
+                                Text("Playback interrupted").lineLimit(1)
+                                Spacer()
+                            }
                             Text(timestamp(audio.limits.upperBound))
                         }.font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                     }
