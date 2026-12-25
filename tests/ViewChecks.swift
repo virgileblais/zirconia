@@ -319,6 +319,9 @@ import simd
         quick.searchFiles("\"blue light\"", vault: vault, includeContents: true)
         try wait("the quoted match") { !quick.isPending }
         precondition(quick.matches.first?.target == "blue light")
+        quick.searchFiles("night bl", vault: vault, includeContents: true)
+        try wait("nonadjacent prefixes") { !quick.isPending }
+        precondition(quick.matches.first?.target == "night")
         // Filename matches must not exhaust the page reserved for document
         // text, even when a common word occurs in hundreds of paths.
         let paths = (0..<175).map { "Nightfall \($0).md" }

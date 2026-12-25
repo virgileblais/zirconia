@@ -55,6 +55,35 @@ pub fn has_operators(q: &str) -> bool {
         })
 }
 
+/// A user may have typed several nonadjacent prefixes or a query expression.
+/// Navigate to a word from the actual hit, never to the query syntax. Short
+/// SQLite snippets mark it directly. Large excerpts contain plain text.
+pub(super) fn preview_entry<'a>(
+    path: String,
+    marked: String,
+    mut terms: impl Iterator<Item = &'a str>,
+) -> Entry {
+    let target = marked
+        .split_once('\u{1}')
+        .and_then(|(_, s)| s.split_once('\u{2}'))
+        .map(|(s, _)| s.to_owned())
+        .or_else(|| {
+            let lower = marked.to_lowercase();
+            terms
+                .find(|word| lower.contains(&word.to_lowercase()))
+                .map(str::to_owned)
+        })
+        .unwrap_or_default();
+    Entry {
+        path,
+        snippet: marked
+            .replace(['\u{1}', '\u{2}'], "")
+            .replace(['\r', '\n'], " "),
+        target,
+        ..Default::default()
+    }
+}
+
 #[derive(Debug, PartialEq)]
 enum Token {
     And,
@@ -409,27 +438,11 @@ pub fn search(
     }
     let mut stmt = c.prepare(&sql)?;
     let entries = stmt.query_map(params_from_iter(&query.values), |row| {
-        let marked: String = row.get(1)?;
-        let target = marked
-            .split_once('\u{1}')
-            .and_then(|(_, s)| s.split_once('\u{2}'))
-            .map(|(s, _)| s.to_owned())
-            .or_else(|| {
-                query
-                    .highlights
-                    .iter()
-                    .find(|word| marked.to_lowercase().contains(&word.to_lowercase()))
-                    .cloned()
-            })
-            .unwrap_or_default();
-        Ok(Entry {
-            path: row.get(0)?,
-            snippet: marked
-                .replace(['\u{1}', '\u{2}'], "")
-                .replace(['\r', '\n'], " "),
-            target,
-            ..Default::default()
-        })
+        Ok(preview_entry(
+            row.get(0)?,
+            row.get(1)?,
+            query.highlights.iter().map(String::as_str),
+        ))
     })?;
     Ok(entries.collect::<rusqlite::Result<_>>()?)
 }

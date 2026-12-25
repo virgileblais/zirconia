@@ -172,10 +172,7 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
             // A file can match both its name and its body. Appending new paths
             // keeps the selected filename stable as slower previews arrive.
             var seen = Set(matches.map(\.path))
-            for var hit in documents.matches where seen.insert(hit.path).inserted {
-                if hit.target.isEmpty && !hit.snippet.isEmpty { hit.target = query }
-                matches.append(hit)
-            }
+            for hit in documents.matches where seen.insert(hit.path).inserted { matches.append(hit) }
             if matches.isEmpty { message = documents.message }
         }
         empty.stringValue = message

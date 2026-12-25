@@ -831,13 +831,18 @@ impl Vault {
              WHERE p.key=?1 AND ?2 IS NULL LIMIT ?3"
         })?;
         let entries = q.query_map(params![name, value, limit], |r| {
-            let value: String = r.get(1)?;
+            let display: String = r.get(1)?;
             Ok(Entry {
                 path: r.get(0)?,
                 snippet: if name.is_empty() {
-                    format!("#{value}")
+                    format!("#{display}")
                 } else {
-                    format!("{name} · {value}")
+                    format!("{name} · {display}")
+                },
+                target: if value.is_some() && !display.is_empty() {
+                    display
+                } else {
+                    name.to_owned()
                 },
                 ..Default::default()
             })
@@ -1012,7 +1017,7 @@ impl Vault {
                 if contents_only {
                     pattern = format!("body : ({pattern})");
                 }
-                crate::query::preview(&c, terms.into_iter())?
+                crate::query::preview(&c, terms.iter().copied())?
             };
             // Sorting by FTS rank alone scores every match, even when the UI
             // requests only a few hits. Bound the candidate set for very common
@@ -1025,14 +1030,18 @@ impl Vault {
             ) ORDER BY score LIMIT ?2",
             ))?;
             for e in q.query_map(params![pattern, limit], |r| {
-                Ok(Entry {
-                    path: r.get(0)?,
-                    snippet: r
-                        .get::<_, String>(1)?
-                        .replace(['\u{1}', '\u{2}'], "")
-                        .replace(['\n', '\r'], " "),
-                    ..Default::default()
-                })
+                let path = r.get(0)?;
+                if names_only {
+                    return Ok(Entry {
+                        path,
+                        ..Default::default()
+                    });
+                }
+                Ok(crate::query::preview_entry(
+                    path,
+                    r.get(1)?,
+                    std::iter::once(key.as_str()).chain(terms.iter().copied()),
+                ))
             })? {
                 let e = e?;
                 if seen.insert(e.path.clone()) {
@@ -1163,6 +1172,9 @@ mod tests {
         assert_eq!(vault.search("glass", false, 20)?.len(), 2);
         assert_eq!(vault.search("\"green glass\"", false, 20)?.len(), 2);
         assert_eq!(vault.search("glass", true, 20)?[0].path, "Green glass.md");
+        assert_eq!(contents("gre gla")?[0].target, "Green");
+        assert_eq!(contents("#optics")?[0].target, "optics");
+        assert_eq!(contents("property:tags")?[0].target, "tags");
         Ok(())
     }
 
