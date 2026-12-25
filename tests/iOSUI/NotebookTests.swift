@@ -148,4 +148,30 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(app.buttons["Close Tab"].firstMatch.waitForExistence(timeout: 7))
         XCTAssertEqual(app.buttons.matching(identifier: "Close Tab").count, 2)
     }
+
+    private func openNote(_ path: String) {
+        button("quick.open").tap()
+        let field = app.textFields["quick.input"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        field.tap()
+        field.typeText((path as NSString).lastPathComponent.components(separatedBy: ".").first!)
+        button("result." + path).tap()
+    }
+    func testOfflineDiagram() {
+        openNote("Field notes.md")
+        waitForText("Optical path")
+        editor.swipeUp()
+        button("diagram.open").tap()
+        let source = app.textViews["diagram.text"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.images["diagram.preview"].firstMatch.waitForExistence(timeout: 15))
+        screenshot("Diagram")
+        source.tap()
+        source.typeText(" ")
+        button("diagram.save").tap()
+        XCTAssertTrue(source.waitForNonExistence(timeout: 6))
+        button("diagram.open").tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 6))
+        XCTAssertTrue((source.value as? String)?.contains("Prism") == true)
+    }
 }

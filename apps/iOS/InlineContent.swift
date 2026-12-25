@@ -101,6 +101,16 @@ private struct InlineCard: View {
                 } label: {
                     callout
                 }.buttonStyle(.plain)
+            case "mermaid":
+                Button {
+                    space.editingBlock = block
+                    space.panel = .diagram
+                } label: {
+                    Diagram(source: block.target)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit diagram")
+                .accessibilityIdentifier("diagram.open")
             case "table":
                 InlineTable(text: text).onTapGesture { edit() }
             default:
@@ -207,13 +217,10 @@ struct EmbeddedFile: View {
                     ProgressView()
                 } else {
                     let kind = FileKind(block.target)
-                    Label(
-                        block.kind == "mermaid" ? "Edit Diagram" : block.target,
-                        systemImage: block.kind == "mermaid" ? "flowchart" : kind.symbol
-                    )
-                    .font(.callout).lineLimit(3).padding()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(uiColor: .subtle), in: RoundedRectangle(cornerRadius: 16))
+                    Label(block.target, systemImage: kind.symbol)
+                        .font(.callout).lineLimit(3).padding()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(uiColor: .subtle), in: RoundedRectangle(cornerRadius: 16))
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
         }
