@@ -22,6 +22,22 @@ final class NotebookTests: XCTestCase {
         app.launch()
         XCTAssertTrue(editor.waitForExistence(timeout: 40))
     }
+    override func tearDown() async throws {
+        guard let app, let testRun, testRun.totalFailureCount > 0 else { return }
+        print("Zirconia test app state", app.state.rawValue)
+        guard app.state == .runningForeground else { return }
+        // The CI console otherwise only reports a timed-out predicate.
+        // Restrict diagnostics to the app's disposable notebook controls.
+        let controls = [
+            "editor", "tabs", "document.menu", "document.more", "writing.done", "new.note",
+            "quick.input", "audio.time", "audio.slider", "audio.play", "media.retry",
+        ]
+        for line in app.debugDescription.split(separator: "\n")
+        where controls.contains(where: { line.contains("identifier: '\($0)'") }) {
+            print(line.trimmingCharacters(in: .whitespaces).prefix(260))
+        }
+    }
+
     private func screenshot(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name
@@ -33,6 +49,18 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(button.waitForExistence(timeout: 6), id)
         return button
     }
+    private func visibleButton(_ id: String) -> XCUIElement {
+        let matches = app.buttons.matching(identifier: id)
+        let visible = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                MainActor.assumeIsolated {
+                    matches.allElementsBoundByIndex.contains { $0.isHittable }
+                }
+            }, object: app)
+        XCTAssertEqual(XCTWaiter().wait(for: [visible], timeout: 10), .completed, id)
+        return matches.allElementsBoundByIndex.first { $0.isHittable } ?? matches.firstMatch
+    }
+
     private func waitForText(_ substring: String) {
         let match = NSPredicate(format: "value CONTAINS %@", substring)
         let expectation = XCTNSPredicateExpectation(predicate: match, object: editor)
@@ -151,10 +179,13 @@ final class NotebookTests: XCTestCase {
         button("Show in Files").tap()
         let favorite = button("row.Research/Study.md")
         screenshot("Sidebar")
-        favorite.swipeRight()
-        if app.buttons["Open in New Tab"].firstMatch.waitForExistence(timeout: 2) { button("Open in New Tab").tap() }
+        // Reveal the two leading actions without triggering the full swipe.
+        let start = favorite.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+        let end = favorite.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        visibleButton("Open in New Tab").tap()
         waitForText("A glass prism")
-        button("tabs").tap()
+        visibleButton("tabs").tap()
         XCTAssertTrue(app.buttons["Close Tab"].firstMatch.waitForExistence(timeout: 7))
         XCTAssertEqual(app.buttons.matching(identifier: "Close Tab").count, 2)
     }
@@ -326,6 +357,7 @@ final class NotebookTests: XCTestCase {
     }
 
     func testKeyboardShortcuts() {
+        _ = visibleButton("new.note")
         app.typeKey("n", modifierFlags: .command)
         waitForText("# ")
         XCTAssertTrue(app.buttons["writing.done"].waitForExistence(timeout: 6))
@@ -378,14 +410,14 @@ final class NotebookTests: XCTestCase {
         button("writing.done").tap()
         app.typeKey("[", modifierFlags: [.command, .shift])
         waitForText("Both views")
-        button("tabs").tap()
+        visibleButton("tabs").tap()
         XCTAssertTrue(app.buttons["Close Tab"].firstMatch.waitForExistence(timeout: 7))
         XCTAssertEqual(app.buttons.matching(identifier: "Close Tab").count, 2)
     }
 
     func testHomeActions() throws {
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        func choose(_ name: String) throws {
+        func choose(_ actionID: String, label: String) throws {
             XCUIDevice.shared.press(.home)
             let icon = system.icons["Zirconia"].firstMatch
             if !icon.waitForExistence(timeout: 4) {
@@ -393,15 +425,16 @@ final class NotebookTests: XCTestCase {
             }
             try XCTSkipUnless(icon.waitForExistence(timeout: 6), "Zirconia isn't on this simulator's Home Screen.")
             icon.press(forDuration: 1)
-            let action = system.descendants(matching: .any)[name].firstMatch
-            XCTAssertTrue(action.waitForExistence(timeout: 7))
-            action.tap()
-            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+            let action = system.buttons["com.virgileblais.Zirconia.ios." + actionID].firstMatch
+            XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 12), label)
+            XCTAssertEqual(action.label, label)
+            action.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
         }
-        try choose("Quick Open")
+        try choose("quickOpen", label: "Quick Open")
         XCTAssertTrue(app.textFields["quick.input"].firstMatch.waitForExistence(timeout: 8))
         button("Close").tap()
-        try choose("New Note")
+        try choose("newNote", label: "New Note")
         waitForText("# ")
         XCTAssertTrue(button("writing.done").exists)
     }
