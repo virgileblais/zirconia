@@ -21,20 +21,34 @@ struct Location: Codable, Hashable {
     var path = ""
     var newNote = false
     static let sample = "Research/The color of light.md"
+    private static let testing: String? = {
+        #if targetEnvironment(simulator)
+            if let value = ProcessInfo.processInfo.environment["ZIRCONIA_TEST_NOTEBOOK"] {
+                return UUID(uuidString: value)?.uuidString
+            }
+        #endif
+        return nil
+    }()
+    private static func key(_ label: String) -> String { label + (testing ?? "") }
+
     static var recent: Self {
-        guard let data = UserDefaults.standard.data(forKey: "recent"),
+        guard let data = UserDefaults.standard.data(forKey: Self.key("recent")),
             let value = try? JSONDecoder().decode(Self.self, from: data)
         else { return Self(path: sample) }
         return value
     }
     func remember() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: "recent")
+        UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: Self.key("recent"))
     }
     static func local() throws -> FileScope {
         let manager = FileManager.default
-        let url = URL.documentsDirectory.appendingPathComponent("Notebook", isDirectory: true)
+        let home =
+            testing.map { manager.temporaryDirectory.appendingPathComponent($0, isDirectory: true) }
+            ?? URL.documentsDirectory
+        try manager.createDirectory(at: home, withIntermediateDirectories: true)
+        let url = home.appendingPathComponent("Notebook", isDirectory: true)
         if !manager.fileExists(atPath: url.path) {
-            if !UserDefaults.standard.bool(forKey: "starterInstalled"),
+            if !UserDefaults.standard.bool(forKey: key("starterInstalled")),
                 let sample = Bundle.main.url(forResource: "Starter", withExtension: nil)
             {
                 let staging = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -45,7 +59,7 @@ struct Location: Codable, Hashable {
                 try manager.createDirectory(at: url, withIntermediateDirectories: true)
             }
         }
-        UserDefaults.standard.set(true, forKey: "starterInstalled")
+        UserDefaults.standard.set(true, forKey: key("starterInstalled"))
         return FileScope(url)
     }
 }

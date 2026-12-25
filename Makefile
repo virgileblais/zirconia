@@ -195,3 +195,9 @@ ios: workspace
 # Compile the device slice without requiring a local signing identity.
 ios-device: workspace
 	$(IOS_XCODE) -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+
+.PHONY: test-ios
+test-ios: workspace
+	xcodebuild -workspace Zirconia.xcworkspace -scheme MobileTests -configuration Debug \
+		-destination '$(IOS_DESTINATION)' -derivedDataPath build/DerivedData \
+		-parallel-testing-enabled NO $(IOS_TEST_FILTER) test

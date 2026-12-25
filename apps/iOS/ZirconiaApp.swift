@@ -195,9 +195,9 @@ struct DocumentView: View {
             if !tab.editing {
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("Back", systemImage: "chevron.backward") { Task { await tab.navigate(back: true) } }
-                        .disabled(!tab.history.canNavigate(back: true))
+                        .accessibilityIdentifier("history.back").disabled(!tab.history.canNavigate(back: true))
                     Button("Forward", systemImage: "chevron.forward") { Task { await tab.navigate(back: false) } }
-                        .disabled(!tab.history.canNavigate(back: false))
+                        .accessibilityIdentifier("history.forward").disabled(!tab.history.canNavigate(back: false))
                 }
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {

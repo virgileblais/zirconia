@@ -275,6 +275,8 @@ struct Matches: View {
                     } icon: {
                         Image(systemName: FileKind(entry.path).symbol).foregroundStyle(Color.accentColor)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("result." + entry.path)
             }
         }

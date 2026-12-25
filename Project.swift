@@ -128,6 +128,13 @@ let mobile = Target.target(
     ])
 )
 
+let journeys = Target.target(
+    name: "ZirconiaUITests", destinations: [.iPhone, .iPad], product: .uiTests,
+    bundleId: "com.virgileblais.Zirconia.UITests", deploymentTargets: .iOS("26.0"),
+    sources: ["tests/iOSUI/*.swift"], dependencies: [.target(mobile)],
+    settings: .settings(base: ["TEST_TARGET_NAME": "ZirconiaIOS"])
+)
+
 let project = Project(
     name: "Zirconia",
     settings: .settings(base: [
@@ -135,11 +142,14 @@ let project = Project(
         "OTHER_SWIFT_FLAGS": "$(inherited) -package-name Zirconia",
         "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
     ]),
-    targets: [engine, shared, core, editor, storage, sharedTests, mac, mobile],
+    targets: [engine, shared, core, editor, storage, sharedTests, mac, mobile, journeys],
     schemes: [
         .scheme(
+            name: "MobileTests", buildAction: .buildAction(targets: ["ZirconiaIOS", "ZirconiaUITests"]),
+            testAction: .targets(["ZirconiaUITests"])),
+        .scheme(
             name: "SharedTests", buildAction: .buildAction(targets: ["ZirconiaSharedTests"]),
-            testAction: .targets(["ZirconiaSharedTests"]))
+            testAction: .targets(["ZirconiaSharedTests"])),
     ],
     additionalFiles: ["Resources/**", "Artwork/**", "crates/zirconia-engine/src/**", "scripts/**"],
     resourceSynthesizers: []
