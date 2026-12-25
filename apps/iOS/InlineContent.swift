@@ -34,6 +34,7 @@ final class InlineHost: UIView {
     let block: Block
     private let text: String
     private let content: UIView
+    private let hosting: UIViewController?
     private static func noteText(_ block: Block, buffer: NoteBuffer) -> String {
         block.kind == "table" ? buffer.source.slice(block.range) : ""
     }
@@ -41,12 +42,43 @@ final class InlineHost: UIView {
         self.block = block
         text = Self.noteText(block, buffer: buffer)
         let card = InlineCard(block: block, text: text, tab: tab, space: space, size: size)
-        content = UIHostingConfiguration { card }.margins(.all, 0).makeContentView()
+        // AVKit and Quick Look present child view controllers. A cell's
+        // UIHostingConfiguration cannot contain a UIViewControllerRepresentable.
+        if block.kind == "embed" {
+            let host = UIHostingController(rootView: card)
+            host.safeAreaRegions = []
+            host.view.backgroundColor = .clear
+            hosting = host
+            content = host.view
+        } else {
+            hosting = nil
+            content = UIHostingConfiguration { card }.margins(.all, 0).makeContentView()
+        }
         super.init(frame: .zero)
         addSubview(content)
         clipsToBounds = true
     }
     required init?(coder: NSCoder) { nil }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard let hosting else { return }
+        if window == nil {
+            hosting.willMove(toParent: nil)
+            hosting.removeFromParent()
+            return
+        }
+        var responder: UIResponder? = superview
+        while let r = responder {
+            if let parent = r as? UIViewController {
+                if hosting.parent !== parent {
+                    parent.addChild(hosting)
+                    hosting.didMove(toParent: parent)
+                }
+                break
+            }
+            responder = r.next
+        }
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
         content.frame = bounds
@@ -56,7 +88,9 @@ final class InlineHost: UIView {
             && self.block.target == block.target && self.block.icon == block.icon && self.block.color == block.color
             && text == Self.noteText(block, buffer: buffer)
     }
-    static func dimensions(_ block: Block, buffer: NoteBuffer, width: CGFloat, fontSize: CGFloat) -> CGSize {
+    static func dimensions(_ block: Block, buffer: NoteBuffer, width: CGFloat, fontSize: CGFloat, aspect: CGFloat?)
+        -> CGSize
+    {
         var w = width
         var h: CGFloat = 140
         switch block.kind {
@@ -74,10 +108,11 @@ final class InlineHost: UIView {
             if block.width > 0 { w = min(w, CGFloat(block.width)) }
             let media = MediaTarget(block.target)
             switch FileKind(media.file) {
-            case .image: h = w * (media.file.ext == "svg" ? 0.30 : 0.68)
+            case .image, .video: h = min(1600, w / (aspect ?? (media.file.ext == "svg" ? 3.4 : 1.6)))
             case .audio: h = 82
-            case .model, .video: h = w * 0.62
-            default: h = media.isRemote ? 198 : 144
+            case .model: h = w * 0.62
+            case .pdf, .document: h = min(480, w * 1.13)
+            default: h = media.isRemote ? 288 : 202
             }
             if block.height > 0 { h = CGFloat(block.height) * min(1, w / CGFloat(max(1, block.width))) }
         }
@@ -200,59 +235,134 @@ struct EmbeddedFile: View {
     let tab: NoteTab
     let space: Workspace
     let block: Block
-    @State private var resolved: URL?
+    @State private var resolved: (path: String, url: URL)?
     @State private var loaded = false
     var body: some View {
-        Group {
-            if let resolved, FileKind(resolved.path) == .model {
-                ModelPreview(url: resolved, embedded: true).id(resolved).clipShape(RoundedRectangle(cornerRadius: 16))
+        let target = MediaTarget(block.target)
+        ZStack {
+            if target.isRemote, let url = MediaTarget.externalURL(block.target) {
+                Website(url: url).id(url)
+            } else if let resolved {
+                MediaPreview(
+                    url: resolved.url, path: resolved.path, target: target, focus: tab.previewFocus, embedded: true,
+                    aspect: { ratio in
+                        tab.reportAspect(ratio, for: block)
+                    }
+                ) {
+                    space.follow(block.target)
+                }.id(resolved.url)
+            } else if !loaded {
+                ProgressView()
             } else {
                 Button {
-                    if block.kind == "embed" {
-                        space.follow(block.target)
-                    } else {
-                        tab.select(NSRange(location: block.start, length: 0), edit: true)
-                    }
+                    space.follow(block.target)
                 } label: {
-                    Group {
-                        if let resolved, FileKind(resolved.path) == .image {
-                            LocalPicture(url: resolved)
-                        } else if !loaded {
-                            ProgressView()
-                        } else {
-                            let kind = FileKind(block.target)
-                            Label(block.target, systemImage: kind.symbol)
-                                .font(.callout).lineLimit(3).padding()
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .background(Color(uiColor: .subtle), in: RoundedRectangle(cornerRadius: 16))
-                        }
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                    Label(block.target, systemImage: "questionmark.folder")
+                        .font(.callout).lineLimit(3).padding()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(uiColor: .subtle))
+                }.buttonStyle(.plain)
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: 14))
         .task(id: block.target) {
             defer { loaded = true }
             let from = tab.path
-            guard block.kind == "embed", let vault = tab.book.vault, !MediaTarget(block.target).isRemote else { return }
+            guard block.kind == "embed", let vault = tab.book.vault, !target.isRemote else { return }
             resolved = try? await vault.resolving.perform {
                 guard let path = vault.resolve(block.target, from: from), vault.relative(vault.url(path)) == path else {
                     return nil
                 }
-                return vault.url(path)
+                return (path, vault.url(path))
             }
+        }
+    }
+}
+
+struct MediaPreview: View {
+    let url: URL
+    let path: String
+    let target: MediaTarget
+    let focus: PreviewFocus
+    var embedded = false
+    var aspect: ((CGFloat) -> Void)?
+    var open: (() -> Void)?
+    var body: some View {
+        let kind = FileKind(url.path)
+        switch kind {
+        case .model:
+            ModelPreview(url: url, focus: focus, embedded: embedded)
+        case .video, .audio:
+            Playback(url: url, path: path, target: target, video: kind == .video, aspect: aspect)
+        case .pdf:
+            PagePreview(url: url, path: path, target: target)
+        case .image:
+            PictureViewport(url: url, focus: focus, embedded: embedded, aspect: aspect, open: open)
+        case .markdown, .text:
+            if embedded { NoteExcerpt(url: url, target: target, open: open) } else { FilePreview(url: url) }
+        default:
+            FilePreview(url: url)
+        }
+    }
+}
+
+private struct NoteExcerpt: View {
+    let url: URL
+    let target: MediaTarget
+    var open: (() -> Void)?
+    @State private var text: AttributedString?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Button {
+                open?()
+            } label: {
+                Label(url.deletingPathExtension().lastPathComponent, systemImage: "arrow.up.right").font(
+                    .subheadline.weight(.medium))
+            }
+            if let text {
+                ScrollView {
+                    Text(text).font(.subheadline).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(uiColor: .subtle))
+        .task(id: target) {
+            text = try? await DispatchQueue.documents.perform {
+                let file = try FileHandle(forReadingFrom: url)
+                defer { try? file.close() }
+                var source = String(decoding: try file.read(upToCount: 65536) ?? Data(), as: UTF8.self)
+                guard FileKind(url.path) == .markdown else { return AttributedString(source) }
+                if !target.fragment.isEmpty, let model = try? Markdown.parse(source),
+                    let range = NoteAnchor(target.fragment).locate(in: source, model: model)
+                {
+                    source = source.ns.substring(from: range.location)
+                }
+                return
+                    (try? AttributedString(
+                        markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+                    ?? AttributedString(source)
+            }
+            if text == nil { text = "Open the file to read it." }
         }
     }
 }
 
 struct LocalPicture: View {
     let url: URL
+    let maximum: Int
+    let aspect: ((CGFloat) -> Void)?
     @State private var image: UIImage?
     @State private var failure = false
     var body: some View {
-        Group {
+        ZStack {
             if url.path.ext == "svg" {
-                VectorPicture(url: url).allowsHitTesting(false).accessibilityLabel(url.lastPathComponent)
+                VectorPicture(url: url, aspect: aspect).allowsHitTesting(false).accessibilityLabel(
+                    url.lastPathComponent)
             } else if let image {
                 Image(uiImage: image).resizable().scaledToFit().accessibilityLabel(url.lastPathComponent)
             } else if failure {
@@ -267,7 +377,7 @@ struct LocalPicture: View {
             image = try? await DispatchQueue.documents.perform {
                 let options: [CFString: Any] = [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 2400,
+                    kCGImageSourceThumbnailMaxPixelSize: maximum,
                     kCGImageSourceCreateThumbnailWithTransform: true,
                     kCGImageSourceShouldCacheImmediately: true,
                 ]
@@ -279,6 +389,7 @@ struct LocalPicture: View {
                 return UIImage(contentsOfFile: url.path)
             }
             failure = image == nil
+            if let image, image.size.height > 0, !Task.isCancelled { aspect?(image.size.width / image.size.height) }
         }
     }
 }
@@ -288,6 +399,7 @@ struct LocalPicture: View {
 struct VectorPicture: UIViewRepresentable {
     let url: URL
     var source: Data?
+    var aspect: ((CGFloat) -> Void)?
     final class Load {
         var url: URL?
         var source: Data?
@@ -313,10 +425,12 @@ struct VectorPicture: UIViewRepresentable {
         context.coordinator.url = url
         context.coordinator.task?.cancel()
         context.coordinator.task = Task {
-            let payload = try? await DispatchQueue.documents.perform {
-                try (source ?? Data(contentsOf: url, options: .mappedIfSafe)).base64EncodedString()
+            let result = try? await DispatchQueue.documents.perform {
+                let data = try source ?? Data(contentsOf: url, options: .mappedIfSafe)
+                return (data.base64EncodedString(), VectorDimensions.aspect(data))
             }
-            guard let payload, !Task.isCancelled else { return }
+            guard let (payload, ratio) = result, !Task.isCancelled else { return }
+            if let ratio { aspect?(ratio) }
             let html = """
                 <meta name="viewport" content="width=device-width,initial-scale=1">
                 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">

@@ -103,6 +103,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         }
         delegate = nil
         textStorage.delegate = nil
+        for view in blocks.values { view.removeFromSuperview() }
         blocks.removeAll()
     }
 
@@ -168,7 +169,8 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         for change in projection.changes {
             guard let block = change.block, change.visible.length == 1 else { continue }
             let marker = NSTextAttachment()
-            let size = InlineHost.dimensions(block, buffer: buffer, width: width, fontSize: style.size)
+            let size = InlineHost.dimensions(
+                block, buffer: buffer, width: width, fontSize: style.size, aspect: tab.aspects[block.target])
             marker.image = Self.clearPixel
             marker.bounds = CGRect(origin: .zero, size: size)
             marker.accessibilityLabel = block.label.isEmpty ? block.kind : block.label

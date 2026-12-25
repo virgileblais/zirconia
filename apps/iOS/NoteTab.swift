@@ -36,6 +36,13 @@ private struct Opened {
 @MainActor @Observable final class NoteTab: Identifiable {
     let id = UUID()
     let suggestions = Suggestions()
+    let previewFocus = PreviewFocus()
+    @ObservationIgnored var aspects = [String: CGFloat]()
+    func reportAspect(_ ratio: CGFloat, for block: Block) {
+        guard ratio.isFinite, ratio > 0, block.height == 0, aspects[block.target] != ratio else { return }
+        aspects[block.target] = ratio
+        paint?(false)
+    }
     var find = FindSession()
     var creations = CreationHistory()
     let book: Notebook
@@ -141,6 +148,8 @@ private struct Opened {
         buffer = nil
         file = nil
         path = ""
+        aspects.removeAll()
+        previewFocus.selected = nil
         titleOnDisk = nil
         raw = false
         dirty = false

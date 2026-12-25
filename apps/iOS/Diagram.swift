@@ -11,7 +11,7 @@ struct Diagram: View {
     @State private var ticket: UUID?
     var body: some View {
         let dark = appearance == .dark
-        Group {
+        ZStack {
             if let image {
                 Image(uiImage: image).resizable().scaledToFit()
                     .accessibilityLabel("Mermaid diagram").accessibilityIdentifier("diagram.preview")

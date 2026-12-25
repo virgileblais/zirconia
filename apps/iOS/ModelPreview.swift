@@ -4,6 +4,7 @@ import ZirconiaCore
 
 struct ModelPreview: View {
     let url: URL
+    let focus: PreviewFocus
     var embedded = false
     @State private var scene: ModelCanvas?
     @State private var ready = false
@@ -12,7 +13,7 @@ struct ModelPreview: View {
     var body: some View {
         ZStack {
             Color(uiColor: .subtle)
-            if let scene { ModelSurface(scene: scene, embedded: embedded).id(ObjectIdentifier(scene)) }
+            if let scene { ModelSurface(scene: scene, embedded: embedded, focus: focus).id(ObjectIdentifier(scene)) }
             if let message {
                 Label(message, systemImage: "cube.transparent").multilineTextAlignment(.center)
                     .font(.callout).padding()
@@ -61,10 +62,16 @@ struct ModelPreview: View {
 private struct ModelSurface: UIViewRepresentable {
     let scene: ModelCanvas
     let embedded: Bool
-    func makeUIView(context: Context) -> OrbitView { OrbitView(scene: scene, embedded: embedded) }
+    let focus: PreviewFocus
+    func makeUIView(context: Context) -> OrbitView { OrbitView(scene: scene, embedded: embedded, focus: focus) }
     func updateUIView(_ view: OrbitView, context: Context) {}
 }
 
+extension ModelCanvas: ZoomTarget {
+    func magnify(_ factor: CGFloat) {
+        if factor == 0 { fit() } else { zoom(by: Float(factor), at: CGPoint(x: bounds.midX, y: bounds.midY)) }
+    }
+}
 private final class OrbitView: UIView, UIGestureRecognizerDelegate {
     let scene: ModelCanvas
     let embedded: Bool
@@ -73,7 +80,10 @@ private final class OrbitView: UIView, UIGestureRecognizerDelegate {
     private let pan = UIPanGestureRecognizer()
     private let pinch = UIPinchGestureRecognizer()
 
-    init(scene: ModelCanvas, embedded: Bool) {
+    let focus: PreviewFocus
+    init(scene: ModelCanvas, embedded: Bool, focus: PreviewFocus) {
+        self.focus = focus
+        if !embedded { focus.selected = scene }
         self.scene = scene
         self.embedded = embedded
         super.init(frame: .zero)
@@ -111,11 +121,13 @@ private final class OrbitView: UIView, UIGestureRecognizerDelegate {
         (a === pinch && b === pan) || (a === pan && b === pinch)
     }
     @objc private func dragModel(_ gesture: UIPanGestureRecognizer) {
+        focus.selected = scene
         let delta = gesture.translation(in: self)
         gesture.setTranslation(.zero, in: self)
         if gesture === pan { scene.pan(delta) } else { scene.orbit(delta) }
     }
     @objc private func zoom(_ gesture: UIPinchGestureRecognizer) {
+        focus.selected = scene
         scene.zoom(by: Float(gesture.scale), at: gesture.location(in: scene))
         gesture.scale = 1
     }

@@ -22,7 +22,7 @@ struct Location: Codable, Hashable {
     var newNote = false
     static let sample = "Research/The color of light.md"
     private static let testing: String? = {
-        #if targetEnvironment(simulator)
+        #if DEBUG && targetEnvironment(simulator)
             if let value = ProcessInfo.processInfo.environment["ZIRCONIA_TEST_NOTEBOOK"] {
                 return UUID(uuidString: value)?.uuidString
             }
@@ -54,6 +54,14 @@ struct Location: Codable, Hashable {
                 let staging = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                 try manager.copyItem(at: sample, to: staging)
                 defer { try? manager.removeItem(at: staging) }
+                #if DEBUG && targetEnvironment(simulator)
+                    if testing != nil, let raw = ProcessInfo.processInfo.environment["ZIRCONIA_TEST_FILES"] {
+                        let files = try JSONDecoder().decode([String: Data].self, from: Data(raw.utf8))
+                        for (name, data) in files where !name.hasPrefix(".") && !name.contains("/") {
+                            try data.write(to: staging.appendingPathComponent(name), options: .withoutOverwriting)
+                        }
+                    }
+                #endif
                 try manager.moveItem(at: staging, to: url)
             } else {
                 try manager.createDirectory(at: url, withIntermediateDirectories: true)

@@ -6,9 +6,13 @@ final class NotebookTests: XCTestCase {
     private var editor: XCUIElement { app.textViews["editor"] }
     private var title: XCUIElement { app.buttons["document.menu"] }
     override func setUp() async throws {
+        #if !targetEnvironment(simulator)
+            throw XCTSkip("UI journeys use disposable iOS Simulator notebooks.")
+        #endif
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchEnvironment["ZIRCONIA_TEST_NOTEBOOK"] = UUID().uuidString
+        if name.contains("Media") { app.launchEnvironment["ZIRCONIA_TEST_FILES"] = try await MediaFixtures.files() }
         app.launch()
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
     }
@@ -188,5 +192,50 @@ final class NotebookTests: XCTestCase {
         button("model.cube").swipeLeft()
         button("model.fit").tap()
         screenshot("Standalone model")
+    }
+
+    func testEmbeddedMedia() {
+        openNote("Media.md")
+        waitForText("Media")
+        XCTAssertTrue(button("audio.play").isEnabled)
+        let elapsed = app.staticTexts["audio.time"].firstMatch
+        XCTAssertTrue(elapsed.wait(for: \.label, toEqual: "0:01", timeout: 8))
+        XCTAssertTrue(app.staticTexts["0:03"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["video.player"].firstMatch.waitForExistence(timeout: 10))
+        let page = app.staticTexts["pdf.page"].firstMatch
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "Page 2 of 2", timeout: 10))
+        screenshot("Local media")
+        // A headless simulator can load and seek an AVPlayer even when
+        // there is no audio device on the host to drive its output clock.
+        let slider = app.sliders["audio.slider"]
+        slider.adjust(toNormalizedSliderPosition: 0.69)
+        XCTAssertTrue(elapsed.wait(for: \.label, toEqual: "0:02", timeout: 8))
+        slider.adjust(toNormalizedSliderPosition: 1)
+        XCTAssertTrue(elapsed.wait(for: \.label, toEqual: "0:03", timeout: 8))
+        editor.swipeUp()
+        XCTAssertTrue(button("web.load").isHittable)
+        screenshot("Web consent")
+    }
+
+    private func waitForValue(_ expected: String, of view: XCUIElement) {
+        let predicate = NSPredicate(format: "value == %@", expected)
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: view)
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 7), .completed)
+    }
+    func testPictureGestures() {
+        let picture = app.descendants(matching: .any)["picture"].firstMatch
+        XCTAssertTrue(picture.waitForExistence(timeout: 12))
+        picture.doubleTap()
+        waitForValue("200%", of: picture)
+        picture.doubleTap()
+        waitForValue("100%", of: picture)
+        picture.tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(picture.waitForExistence(timeout: 5))
+        picture.doubleTap()
+        waitForValue("200%", of: picture)
+        screenshot("SVG detail")
+        button("history.back").tap()
+        waitForText("A glass prism")
     }
 }
