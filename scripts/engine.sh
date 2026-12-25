@@ -7,8 +7,9 @@ mkdir -p build
 stage=$(mktemp -d build/engine.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 
-# Device arm64 and Simulator arm64 are different platforms. Xcode selects
-# the correct library and its module map from the resulting XCFramework.
+# Device arm64 and Simulator arm64 need separate libraries. Swift reads the
+# checked-in C module map directly, including when a library builds alone.
+# Packaging it again here would declare the same module twice.
 slices=()
 build_slice() {
     local sdk="$1" target="$2"
@@ -17,7 +18,7 @@ build_slice() {
     SDKROOT="$(xcrun --sdk "$sdk" --show-sdk-path)" scripts/cargo.sh build --locked --release --lib \
         --package zirconia --target-dir target --target "$target"
     cp "target/$target/release/libzirconia.a" "$lib"
-    slices+=(-library "$lib" -headers crates/zirconia-engine/include)
+    slices+=(-library "$lib")
 }
 
 case "$(uname -m)" in

@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import UniformTypeIdentifiers
-import ZirconiaEngine
+import ZirconiaBridge
 import ZirconiaShared
 
 package struct AppError: LocalizedError {

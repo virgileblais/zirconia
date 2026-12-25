@@ -155,8 +155,8 @@ let project = Project(
         // scripts/engine.sh produces the simulator ABI for this host.
         "ONLY_ACTIVE_ARCH[sdk=iphonesimulator*]": "YES",
         "OTHER_SWIFT_FLAGS": "$(inherited) -package-name Zirconia",
-        // Swift scans the static libraries before the app has necessarily
-        // unpacked the XCFramework. Use the same module map as the engine.
+        // Static Swift libraries can build without an app to unpack the
+        // XCFramework. Import the bridge straight from the Rust workspace.
         "SWIFT_INCLUDE_PATHS": "$(inherited) \"$(SRCROOT)/crates/zirconia-engine/include\"",
         "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
     ]),
