@@ -295,8 +295,16 @@ final class NotebookTests: XCTestCase {
         seek(to: 0.65, expected: "0:02")
         seek(to: 0.98, expected: "0:03")
         seek(to: 0.02, expected: "0:01")
-        editor.swipeUp()
-        XCTAssertTrue(button("web.load").isHittable)
+        // A swipe through the center can scroll the PDF instead of the note.
+        // Start in the text margin and wait for the consent control to settle.
+        let load = app.buttons["web.load"].firstMatch
+        if !load.exists || !load.isHittable {
+            let edge = 1 - 12 / editor.frame.width
+            let start = editor.coordinate(withNormalizedOffset: CGVector(dx: edge, dy: 0.88))
+            let end = editor.coordinate(withNormalizedOffset: CGVector(dx: edge, dy: 0.14))
+            start.press(forDuration: 0.06, thenDragTo: end)
+        }
+        XCTAssertEqual(visibleButton("web.load").label, "Load Website")
         screenshot("Web consent")
     }
 
@@ -452,6 +460,7 @@ final class NotebookTests: XCTestCase {
         waitForText("**text**")
         shortcut("t")
         XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+        _ = visibleButton("New Note")
         shortcut("[", shift: true)
         waitForText("Violet")
         shortcut("p")
