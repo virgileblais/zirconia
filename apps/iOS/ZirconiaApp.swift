@@ -57,6 +57,8 @@ struct WindowView: View {
                 }
             }
         }
+        .background(NotebookCommands(space: space).frame(width: 0, height: 0))
+        .onChange(of: size, initial: true) { _, value in space.narrow = value == .compact }
         .tint(.accentColor)
         .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
         .task { await space.start(origin) }

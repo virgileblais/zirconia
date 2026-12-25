@@ -271,6 +271,43 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         }
     }
 
+    override var keyCommands: [UIKeyCommand]? {
+        guard let tab, let buffer, markedTextRange == nil, space?.panel == nil else { return nil }
+        func key(_ input: String, _ flags: UIKeyModifierFlags = []) -> UIKeyCommand {
+            let command = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(handleKey))
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+        var commands = [key("z", .command), key("z", [.command, .shift])]
+        if buffer.markdown {
+            commands += [key("b", .command), key("i", .command), key("e", .command), key("\t"), key("\t", .shift)]
+        }
+        if !tab.suggestions.entries.isEmpty {
+            commands += [key(UIKeyCommand.inputUpArrow), key(UIKeyCommand.inputDownArrow), key("\r")]
+        }
+        if tab.suggestions.visible { commands.append(key(UIKeyCommand.inputEscape)) }
+        return commands
+    }
+
+    @objc private func handleKey(_ key: UIKeyCommand) {
+        guard let space, let tab, let buffer else { return }
+        let shift = key.modifierFlags.contains(.shift)
+        switch key.input {
+        case "z": space.undo(redo: shift)
+        case "b": space.format(.bold)
+        case "i": space.format(.italic)
+        case "e": space.format(.code)
+        case UIKeyCommand.inputUpArrow: tab.suggestions.move(-1)
+        case UIKeyCommand.inputDownArrow: tab.suggestions.move(1)
+        case UIKeyCommand.inputEscape: tab.suggestions.clear(buffer)
+        case "\r": _ = tab.suggestions.accept(buffer)
+        case "\t":
+            if !shift && tab.suggestions.accept(buffer) { return }
+            if !buffer.indentList(outdent: shift), !shift { insertText("\t") }
+        default: break
+        }
+    }
+
     override var undoManager: UndoManager? { nil }
     override func paste(_ sender: Any?) {
         let pasteboard = UIPasteboard.general

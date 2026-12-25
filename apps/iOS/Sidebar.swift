@@ -61,7 +61,7 @@ struct Sidebar: View {
         .listStyle(.sidebar)
         .modifier(FolderDrop(space: space, path: ""))
         .navigationTitle(space.files.selecting ? "\(space.files.selected.count) Selected" : "Files")
-        .searchable(text: $query, prompt: "Search folder")
+        .searchable(text: $query, isPresented: $space.searchPresented, prompt: "Search folder")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Menu {

@@ -30,6 +30,15 @@ enum Panel: Identifiable {
     var active: NoteTab?
     var error: String?
     var booting = true
+    var narrow = true
+    var searchPresented = false
+    func toggleSidebar() {
+        if narrow {
+            if compact == .sidebar && active != nil { compact = .detail } else { showFiles() }
+        } else {
+            visibility = visibility == .detailOnly ? .all : .detailOnly
+        }
+    }
     var compact: NavigationSplitViewColumn = .detail
     var visibility = NavigationSplitViewVisibility.automatic
     var panel: Panel?
@@ -182,7 +191,7 @@ enum Panel: Identifiable {
         }
         active?.focus?(false)
         compact = .sidebar
-        if visibility == .detailOnly { visibility = .all }
+        if !narrow { visibility = .all }
     }
 
     func open(_ entry: Entry, newTab: Bool = false, target: MediaTarget = MediaTarget("")) {

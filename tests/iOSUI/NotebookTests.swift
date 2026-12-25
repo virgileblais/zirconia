@@ -311,4 +311,19 @@ final class NotebookTests: XCTestCase {
         waitForValue("530", of: element("grid.A3"))
     }
 
+    func testKeyboardShortcuts() {
+        app.typeKey("n", modifierFlags: .command)
+        waitForText("# ")
+        editor.typeText("Violet\n\n")
+        editor.typeKey("b", modifierFlags: .command)
+        waitForText("**text**")
+        editor.typeText("Blue")
+        waitForText("**Blue**")
+        editor.typeKey("z", modifierFlags: .command)
+        waitForText("**text**")
+        editor.typeKey("z", modifierFlags: [.command, .shift])
+        waitForText("**Blue**")
+        editor.typeKey("p", modifierFlags: .command)
+        XCTAssertTrue(app.textFields["quick.input"].firstMatch.waitForExistence(timeout: 7))
+    }
 }
