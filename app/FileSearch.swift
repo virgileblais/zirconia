@@ -10,7 +10,7 @@ final class FileSearch {
     private(set) var message = ""
     private var vault: Vault?
     private var names = false
-    private var pending: DispatchWorkItem?
+    private var pending: BlockOperation?
     private var generation = 0
     private var returnWhenReady = false
     private var needsRefresh = false
@@ -22,6 +22,8 @@ final class FileSearch {
         self.limit = limit
         self.delay = delay
     }
+
+    deinit { pending?.cancel() }
 
     func discard() {
         guard query != nil else { return }
@@ -41,7 +43,7 @@ final class FileSearch {
 
     private func clearRows() {
         matches.removeAll()
-        message = ""
+        message = query == nil ? "" : "Searching…"
         onChange?()
     }
 
@@ -71,8 +73,10 @@ final class FileSearch {
 
     private func schedule() {
         guard let vault, let query else { return }
+        generation &+= 1
         let id = generation
-        let job = DispatchWorkItem { [weak self, names, limit] in
+        let job = BlockOperation { [weak self, names, limit] in
+            let index = try? vault.status()
             let result = Result { try vault.search(query, names: names, limit: limit) }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == id else { return }
@@ -81,6 +85,10 @@ final class FileSearch {
                 case .success(let list):
                     self.matches = list
                     self.message = list.isEmpty ? "No matches" : ""
+                    if let index, index.busy, list.count < limit {
+                        if list.isEmpty { self.message = "Indexing…" }
+                        self.awaitIndexChange(after: index.indexed, generation: id)
+                    }
                 case .failure(let error):
                     self.matches = []
                     self.message = error.localizedDescription
@@ -95,6 +103,22 @@ final class FileSearch {
             }
         }
         pending = job
-        vault.searching.asyncAfter(deadline: .now() + delay, execute: job)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak job] in
+            guard let job, !job.isCancelled else { return }
+            vault.searching.addOperation(job)
+        }
+    }
+
+    // A scan publishes batches before it finishes. Only re-query after a
+    // commit, and stop watching as soon as this search changes or is dismissed.
+    private func awaitIndexChange(after count: Int, generation id: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self, self.generation == id, let index = try? self.vault?.status() else { return }
+            if !index.busy || index.indexed != count {
+                self.schedule()
+            } else {
+                self.awaitIndexChange(after: count, generation: id)
+            }
+        }
     }
 }

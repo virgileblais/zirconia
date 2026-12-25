@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 @main struct CoreChecks {
     static func main() {
@@ -143,6 +144,42 @@ import Foundation
         precondition(search.matches.map(\.path) == ["Test.md"] && accepted.count == 1)
     }
 
+    private static func testSearchDuringScan(in folder: URL) throws {
+        func wait(_ description: String, until ready: () -> Bool) throws {
+            let deadline = Date().addingTimeInterval(2)
+            while !ready() && deadline.timeIntervalSinceNow > 0 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            if !ready() { throw AppError("Timed out waiting for " + description) }
+        }
+        let root = folder.appendingPathComponent("Search")
+        let cache = folder.appendingPathComponent("Cache")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("lagoon".utf8).write(to: root.appendingPathComponent("Island.md"))
+        let vault = try Vault(root: root, cache: cache)
+        // Hold the writer before its first commit, keeping the read snapshot empty.
+        var db: OpaquePointer?
+        let file = cache.appendingPathComponent("v1-\(vault.id).sqlite")
+        precondition(sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
+        defer { sqlite3_close(db) }
+        precondition(sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK)
+        vault.indexing.async { _ = try? vault.scan() }
+        try wait("the first scan") { (try? vault.status().busy) == true }
+
+        // A slow earlier reader must not block the current search.
+        let release = DispatchSemaphore(value: 0)
+        vault.searching.addOperation { release.wait() }
+        defer { release.signal() }
+        let search = FileSearch()
+        search.search("la", vault: vault, names: false)
+        precondition(search.message == "Searching…")
+        try wait("the initial query") { !search.isPending }
+        precondition(search.matches.isEmpty && search.message == "Indexing…")
+        precondition(sqlite3_exec(db, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+        try wait("the same query to find the newly indexed file") { !search.matches.isEmpty }
+        precondition(search.matches.map(\.path) == ["Island.md"] && search.message.isEmpty)
+    }
+
     private static func run() throws {
         testHistory()
         try TextKitChecks.run()
@@ -151,6 +188,7 @@ import Foundation
         let folder = path.appendingPathComponent("Workspace")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: path) }
+        try testSearchDuringScan(in: path)
         let original =
             "---\ntags: [art]\n---\n# 💎 Test\n\nSee [[One#Two|notes]] and ==blue:waves==.\n\n## More\n\n- [x] Hello\n![[test.mp3#t=31,47|420]]\n"
         var positions = LineIndex("One\nTwo💎\nThree")
