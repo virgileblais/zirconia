@@ -1,5 +1,6 @@
 import AppKit
 import ZirconiaCore
+import ZirconiaEditor
 import ZirconiaShared
 
 /// Preserve the original fence spelling and metadata. Lengthen both fences if
