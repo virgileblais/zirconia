@@ -968,28 +968,36 @@ impl Vault {
             .split(|c: char| !c.is_alphanumeric())
             .filter(|s| !s.is_empty())
             .take(16)
-            .map(|t| format!("\"{t}\"*"))
-            .collect::<Vec<_>>()
-            .join(" AND ");
+            .collect::<Vec<_>>();
         if !terms.is_empty() && out.len() < limit {
-            let pattern = if names_only {
-                format!("path : ({terms})")
+            let mut pattern = terms
+                .iter()
+                .map(|t| format!("\"{t}\"*"))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            let preview = if names_only {
+                pattern = format!("path : ({pattern})");
+                "''"
             } else {
-                terms
+                crate::query::preview(&c, terms.into_iter())?
             };
             // Sorting by FTS rank alone scores every match, even when the UI
             // requests only a few hits. Bound the candidate set for very common
             // words, then sort by relevance inside that set.
-            let mut q = c.prepare(
+            let mut q = c.prepare(&format!(
                 "SELECT path, preview FROM (
-                SELECT path,snippet(search,1,'','',' … ',18) AS preview,rank AS score
-                FROM search WHERE search MATCH ?1 LIMIT 1024 OFFSET 0
+                SELECT f.path,{preview} AS preview,rank AS score
+                FROM search CROSS JOIN files f ON f.id=search.rowid
+                WHERE search MATCH ?1 LIMIT 1024 OFFSET 0
             ) ORDER BY score LIMIT ?2",
-            )?;
+            ))?;
             for e in q.query_map(params![pattern, limit], |r| {
                 Ok(Entry {
                     path: r.get(0)?,
-                    snippet: r.get::<_, String>(1)?.replace(['\n', '\r'], " "),
+                    snippet: r
+                        .get::<_, String>(1)?
+                        .replace(['\u{1}', '\u{2}'], "")
+                        .replace(['\n', '\r'], " "),
                     ..Default::default()
                 })
             })? {

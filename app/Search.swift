@@ -255,6 +255,7 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
         panel.makeFirstResponder(field)
     }
     func dismiss() { finish(nil) }
+    func refreshSearch() { results.request.refresh() }
     var hasKeyboardFocus: Bool { field.currentEditor() != nil }
     var resultCount: Int { results.matches.count }
     private func finish(_ path: String?) {

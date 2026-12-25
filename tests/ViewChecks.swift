@@ -6,6 +6,12 @@ import simd
 @MainActor @main struct ViewChecks {
     static func main() throws {
         checkFocus()
+        if CommandLine.arguments.contains("--sidebar-only") {
+            try testSearch(sidebarOnly: true)
+            checkFocus()
+            print("Sidebar checks passed without a window")
+            return
+        }
         try testToolbar()
         try testSearch()
         testImageFit()
@@ -104,7 +110,7 @@ import simd
         checkFocus()
     }
 
-    private static func testSearch() throws {
+    private static func testSearch(sidebarOnly: Bool = false) throws {
         let nav = Navigator(frame: NSRect(x: 0, y: 0, width: 230, height: 640))
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("ViewChecks-\(UUID().uuidString)")
         let folder = path.appendingPathComponent("Notes")
@@ -120,7 +126,7 @@ import simd
         try Data().write(to: folder.appendingPathComponent("Closed/Hidden.md"))
         let vault = try Vault(root: folder, cache: path.appendingPathComponent("cache"))
         try vault.scan()
-        try testInlineLinks(vault)
+        if !sidebarOnly { try testInlineLinks(vault) }
         nav.use(vault, expanded: ["One", "One/Two"], order: FileOrder())
         let loaded = Date().addingTimeInterval(4)
         while nav.row(for: "One/Two/Deep.md") == nil && loaded.timeIntervalSinceNow > 0 {
@@ -134,6 +140,8 @@ import simd
             precondition(nav.expandedPaths.sorted() == ["One", "One/Two"])
             precondition(nav.row(for: "One/Two/Deep.md") != nil && nav.row(for: "Closed/Hidden.md") == nil)
         }
+        nav.layoutSubtreeIfNeeded()
+        testTreeHitAreas(nav)
         let results = nav.subviews.compactMap { $0 as? Results }.first!
         let scroll = results.subviews.compactMap { $0 as? NSScrollView }.first!
         let table = scroll.documentView as! NSTableView
@@ -157,7 +165,136 @@ import simd
                 precondition(results.subviews.compactMap { $0 as? NSTextField }.allSatisfy(\.isHidden))
             }
         }
+        try testConcurrentSearches(nav, results, vault)
         checkFocus()
+    }
+
+    private static func testConcurrentSearches(_ nav: Navigator, _ sidebar: Results, _ vault: Vault) throws {
+        func wait(_ description: String, until ready: () -> Bool) throws {
+            let deadline = Date().addingTimeInterval(3)
+            while !ready() && deadline.timeIntervalSinceNow > 0 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            if !ready() { throw AppError("Timed out waiting for " + description) }
+        }
+        let body = String(repeating: "alpha ", count: 80_000) + "nightfall"
+        try Data(body.utf8).write(to: vault.url("Large.txt"))
+        try vault.refresh(["Large.txt"])
+        // Hold all content readers. Exercise Quick Open's actual result list
+        // and filename request without presenting its sheet.
+        vault.searching.isSuspended = true
+        defer { vault.searching.isSuspended = false }
+        nav.beginSearch("a")
+        try wait("the sidebar query to queue") { vault.searching.operationCount > 0 }
+        let quick = Results(frame: NSRect(x: 0, y: 0, width: 548, height: 322))
+        quick.layoutSubtreeIfNeeded()
+        var opened = [String]()
+        quick.activated = { opened.append($0.path) }
+        quick.request.search("", vault: vault, names: true)
+        try wait("Quick Open's initial list") { !quick.request.isPending }
+        precondition(quick.matches.count == 5)
+        quick.request.search("nightfall", vault: vault, names: true)
+        try wait("a filename-only lookup") { !quick.request.isPending }
+        precondition(quick.matches.isEmpty && quick.request.message == "No matches")
+        quick.request.search("col", vault: vault, names: true)
+        quick.openSelected()
+        quick.request.search("One/Two/de", vault: vault, names: true)
+        quick.openSelected()
+        try wait("Quick Open's newest query") { !quick.request.isPending }
+        precondition(opened == ["One/Two/Deep.md"] && sidebar.request.isPending)
+        nav.beginSearch("nightfall")
+        vault.searching.isSuspended = false
+        try wait("the updated sidebar query") { !sidebar.request.isPending }
+        precondition(sidebar.matches.map(\.path) == ["Large.txt"])
+        precondition(sidebar.matches[0].snippet.contains("nightfall"))
+    }
+
+    private static func testTreeHitAreas(_ nav: Navigator) {
+        let tree = nav.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSOutlineView }.first!
+        func event(
+            _ point: NSPoint, _ flags: NSEvent.ModifierFlags = [], type: NSEvent.EventType = .leftMouseDown
+        ) -> NSEvent {
+            NSEvent.mouseEvent(
+                with: type, location: tree.convert(point, to: nil), modifierFlags: flags, timestamp: 0,
+                windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        var targets = [String]()
+        nav.context = { items in
+            targets = items.map(\.path)
+            return nil
+        }
+        var opened = [String]()
+        nav.openTab = { opened.append($0) }
+        defer {
+            nav.context = nil
+            nav.openTab = nil
+            tree.deselectAll(nil)
+        }
+        let arrow = tree.frameOfOutlineCell(atRow: nav.row(for: "One")!)
+        _ = tree.menu(for: event(NSPoint(x: arrow.midX, y: arrow.midY)))
+        precondition(targets == ["One"])
+        for path in ["Light.md", "One/Two/Deep.md"] {
+            let row = nav.row(for: path)!
+            let cell = tree.frameOfCell(atColumn: 0, row: row)
+            let center = NSPoint(x: cell.midX, y: cell.midY)
+            _ = tree.menu(for: event(center))
+            precondition(targets == [path])
+            tree.mouseDown(with: event(center, .command))
+            precondition(opened.last == path)
+            tree.selectRowIndexes([nav.row(for: "Color.md")!], byExtendingSelection: false)
+            for x in [cell.minX - 1, cell.maxX + 1] {
+                let outside = NSPoint(x: x, y: cell.midY)
+                precondition(tree.row(at: outside) == row)
+                _ = tree.menu(for: event(outside))
+                precondition(targets.isEmpty)
+                tree.mouseDown(with: event(outside, .shift))
+                tree.mouseDown(with: event(outside, .command))
+                tree.mouseDown(with: event(outside))
+                precondition(nav.selectedEntries.map(\.path) == ["Color.md"])
+            }
+        }
+        precondition(opened == ["Light.md", "One/Two/Deep.md"])
+
+        let last = tree.frameOfCell(atColumn: 0, row: nav.row(for: "Light.md")!)
+        let inside = NSPoint(x: last.midX, y: last.midY)
+        let pair = ["Color.md", "Light.md"]
+        func selectPair() {
+            tree.selectRowIndexes([nav.row(for: "Color.md")!], byExtendingSelection: false)
+            let shift = event(inside, .shift)
+            nav.prepareForClick(shift)
+            tree.mouseDown(with: shift)
+            precondition(nav.selectedEntries.map(\.path) == pair)
+        }
+        selectPair()
+        nav.prepareForClick(event(inside))  // A potential group drag.
+        let context = event(inside, type: .rightMouseDown)
+        nav.prepareForClick(context)
+        _ = tree.menu(for: context)
+        precondition(targets == pair)
+        let escape = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+        tree.keyDown(with: escape)
+        precondition(nav.selectedEntries.isEmpty)
+
+        let other = tree.frameOfCell(atColumn: 0, row: nav.row(for: "One/Two/Deep.md")!)
+        let anotherNode = NSPoint(x: other.midX, y: other.midY)
+        for point in [
+            NSPoint(x: last.minX - 1, y: last.midY), NSPoint(x: last.maxX + 1, y: last.midY),
+            NSPoint(x: last.midX, y: last.maxY + 10), NSPoint(x: tree.bounds.maxX + 120, y: last.midY),
+            NSPoint(x: last.midX, y: -40), anotherNode,
+        ] {
+            selectPair()
+            nav.prepareForClick(event(point))
+            precondition(nav.selectedEntries.isEmpty)
+        }
+        selectPair()
+        let extend = event(anotherNode, .shift)
+        nav.prepareForClick(extend)
+        tree.mouseDown(with: extend)
+        precondition(nav.selectedEntries.map(\.path) == ["One/Two/Deep.md", "Color.md"])
+        tree.cancelOperation(nil)
+        precondition(nav.selectedEntries.isEmpty)
     }
 
     private static func testInlineLinks(_ vault: Vault) throws {

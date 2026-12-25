@@ -3,6 +3,41 @@ use tempfile::tempdir;
 use zirconia::vault::{Result, Vault};
 
 #[test]
+fn large_frequent_matches_keep_short_previews_and_late_hits() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path().join("Notes");
+    fs::create_dir(&root)?;
+    let text = format!(
+        "{}{} Deep Ωcean\n{}",
+        "alpha ".repeat(80_000),
+        "🌊".repeat(80),
+        "z".repeat(256)
+    );
+    fs::write(root.join("Report.txt"), text)?;
+    let vault = Vault::new(&root, &dir.path().join("search.sqlite"))?;
+    vault.scan()?;
+    for term in ["a", "α OR deep", "deep", "ωce", "\"deep ωcean\""] {
+        let entries = vault.search(term, false, 150)?;
+        assert_eq!(entries.len(), 1, "{term}");
+        let hit = &entries[0];
+        assert_eq!(hit.path, "Report.txt");
+        assert!(hit.snippet.chars().count() <= 196);
+        assert!(!hit.snippet.contains(['\n', '\u{1}', '\u{2}']));
+        if term == "a" {
+            assert!(hit.snippet.starts_with("alpha "));
+        } else {
+            assert!(hit.snippet.contains("Deep Ωcean"), "{term}");
+        }
+        if term.starts_with('"') {
+            assert_eq!(hit.target.to_lowercase(), "deep ωcean");
+        }
+    }
+    assert!(vault.search("deep", true, 150)?.is_empty());
+    assert_eq!(vault.search("report txt", true, 150)?[0].snippet, "");
+    Ok(())
+}
+
+#[test]
 fn quoted_unicode_keeps_accents_and_punctuation() -> Result<()> {
     let dir = tempdir()?;
     let root = dir.path().join("Notes");

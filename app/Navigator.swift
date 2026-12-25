@@ -17,32 +17,55 @@ private final class TreeNode: NSObject {
 private final class FileOutline: NSOutlineView {
     var openTab: ((String) -> Void)?
     private weak var rangeAnchor: TreeNode?
-    private func tryOpenTab(_ event: NSEvent) -> Bool {
-        let i = row(at: convert(event.locationInWindow, from: nil))
-        guard i >= 0, let entry = (item(atRow: i) as? TreeNode)?.entry, !entry.directory else { return false }
+
+    // row(at:) includes both source-list gutters and the indentation before a
+    // nested item. Only the cell and a folder's disclosure control are targets.
+    func nodeHit(at locationInWindow: NSPoint) -> (row: Int, disclosure: Bool)? {
+        let point = convert(locationInWindow, from: nil)
+        guard !isHiddenOrHasHiddenAncestor, visibleRect.contains(point) else { return nil }
+        let row = row(at: point)
+        guard row >= 0 else { return nil }
+        if frameOfCell(atColumn: 0, row: row).contains(point) { return (row, false) }
+        return frameOfOutlineCell(atRow: row).contains(point) ? (row, true) : nil
+    }
+    @discardableResult func clearRange() -> Bool {
+        guard numberOfSelectedRows > 1 else { return false }
+        rangeAnchor = nil
+        deselectAll(nil)
+        return true
+    }
+    override func cancelOperation(_ sender: Any?) {
+        if !clearRange() { super.cancelOperation(sender) }
+    }
+    private func tryOpenTab(_ row: Int) -> Bool {
+        guard let entry = (item(atRow: row) as? TreeNode)?.entry, !entry.directory else { return false }
         openTab?(entry.path)
         return true
     }
     override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.command) && tryOpenTab(event) { return }
+        guard let end = nodeHit(at: event.locationInWindow)?.row else {
+            clearRange()
+            return
+        }
+        if event.modifierFlags.contains(.command) && tryOpenTab(end) { return }
         if event.modifierFlags.contains(.shift), selectedRow >= 0 {
-            let end = row(at: convert(event.locationInWindow, from: nil))
-            if end >= 0 {
-                // Keep the original endpoint as the user extends, shrinks or
-                // reverses the range. Never activate a folder on a Shift-click.
-                let anchor = rangeAnchor.map { row(forItem: $0) } ?? -1
-                let start = anchor >= 0 && isRowSelected(anchor) ? anchor : selectedRow
-                rangeAnchor = item(atRow: start) as? TreeNode
-                window?.makeFirstResponder(self)
-                selectRowIndexes(IndexSet(integersIn: min(start, end)...max(start, end)), byExtendingSelection: false)
-                return
-            }
+            // Keep the original endpoint as the user extends, shrinks or
+            // reverses the range. Never activate a folder on a Shift-click.
+            let anchor = rangeAnchor.map { row(forItem: $0) } ?? -1
+            let start = anchor >= 0 && isRowSelected(anchor) ? anchor : selectedRow
+            rangeAnchor = item(atRow: start) as? TreeNode
+            window?.makeFirstResponder(self)
+            selectRowIndexes(IndexSet(integersIn: min(start, end)...max(start, end)), byExtendingSelection: false)
+            return
         }
         rangeAnchor = nil
         super.mouseDown(with: event)
     }
     override func otherMouseDown(with event: NSEvent) {
-        if event.buttonNumber == 2 && tryOpenTab(event) { return }
+        if event.buttonNumber == 2 {
+            guard let row = nodeHit(at: event.locationInWindow)?.row else { return }
+            if tryOpenTab(row) { return }
+        }
         super.otherMouseDown(with: event)
     }
     var context: (([Entry]) -> NSMenu?)?
@@ -64,11 +87,13 @@ private final class FileOutline: NSOutlineView {
     }
     var onKey: ((UInt16) -> Bool)?
     override func menu(for event: NSEvent) -> NSMenu? {
-        let i = row(at: convert(event.locationInWindow, from: nil))
-        guard i >= 0, let node = item(atRow: i) as? TreeNode else { return context?([]) }
+        guard let i = nodeHit(at: event.locationInWindow)?.row, let node = item(atRow: i) as? TreeNode else {
+            return context?([])
+        }
         return context?(isRowSelected(i) ? selectedEntries : [node.entry])
     }
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 && clearRange() { return }
         if onKey?(event.keyCode) != true { super.keyDown(with: event) }
     }
 }
@@ -146,6 +171,23 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     var favorites = [String]() { didSet { setupFavorites() } }
     var treeFocused: Bool { window?.firstResponder === tree && !scroll.isHidden && !isRenaming }
     var selectedEntries: [Entry] { tree.selectedEntries }
+
+    // Called before dispatch so blank areas that never take keyboard focus
+    // also end a range. Leave presses on selected rows to AppKit until it
+    // distinguishes a single click from a group drag or a context menu.
+    func prepareForClick(_ event: NSEvent) {
+        guard tree.numberOfSelectedRows > 1 else { return }
+        if let hit = tree.nodeHit(at: event.locationInWindow) {
+            if event.type == .leftMouseDown && event.modifierFlags.contains(.shift) { return }
+            if tree.isRowSelected(hit.row) {
+                if event.type == .rightMouseDown { return }
+                if event.type == .leftMouseDown && !event.modifierFlags.contains(.command) && !hit.disclosure {
+                    return
+                }
+            }
+        }
+        tree.clearRange()
+    }
     var selectedFolder: String {
         if tree.numberOfSelectedRows == 1, let item = (tree.item(atRow: tree.selectedRow) as? TreeNode)?.entry {
             return item.directory ? item.path : item.path.parentPath
@@ -780,6 +822,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         if let node = notification.userInfo?["NSObject"] as? TreeNode { expand.remove(node.entry.path) }
     }
     func beginSearch(_ query: String? = nil) {
+        tree.clearRange()
         window?.makeFirstResponder(search)
         if let query {
             search.stringValue = query
