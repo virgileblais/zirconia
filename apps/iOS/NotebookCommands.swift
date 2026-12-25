@@ -15,7 +15,10 @@ extension Workspace {
 /// Register each shortcut once, on the text view while editing and
 /// on the window controller while reading or browsing.
 enum TabShortcut: String, CaseIterable {
-    case new = "t", close = "w", previous = "[", next = "]"
+    case new = "t"
+    case close = "w"
+    case previous = "["
+    case next = "]"
 
     var title: String {
         switch self {
