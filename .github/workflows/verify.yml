@@ -1,0 +1,34 @@
+name: Verify Zirconia
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS and shared engine
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Select the pinned Rust toolchain
+        run: |
+          rustup show
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Check Swift and Rust
+        run: make check CONFIG=debug
+      - name: Run the engine, editor and AppKit checks
+        run: make test-headless test-views
+      - name: Build the generated workspace
+        run: make xcode-mac test-shared
