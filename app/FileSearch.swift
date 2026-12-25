@@ -8,6 +8,7 @@ final class FileSearch {
     private(set) var query: String?
     private(set) var matches = [Entry]()
     private(set) var message = ""
+    private(set) var hasResponse = false
     private var vault: Vault?
     private var names = false
     private var pending: BlockOperation?
@@ -42,6 +43,7 @@ final class FileSearch {
     }
 
     private func clearRows() {
+        hasResponse = false
         matches.removeAll()
         message = query == nil ? "" : "Searching…"
         onChange?()
@@ -81,6 +83,7 @@ final class FileSearch {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == id else { return }
                 self.pending = nil
+                self.hasResponse = true
                 switch result {
                 case .success(let list):
                     self.matches = list

@@ -301,6 +301,21 @@ import simd
         try wait("filename and body matches") { !quick.isPending }
         precondition(quick.matches.map(\.path) == ["Light.md", "Large.txt"])
         precondition(quick.matches[0].target.isEmpty && quick.matches[1].snippet.contains("blue light"))
+        quick.select(1)
+        // New filenames can arrive ahead of an already selected body match.
+        // Let the body query refresh first while the filename queue is busy.
+        vault.searchingNames.isSuspended = true
+        defer { vault.searchingNames.isSuspended = false }
+        try Data("light".utf8).write(to: vault.url("Light bulb.md"))
+        try vault.refresh(["Light bulb.md"])
+        quick.refresh()
+        try wait("updated matches during a name refresh") { quick.matches.contains { $0.path == "Light bulb.md" } }
+        precondition(quick.request.isPending && quick.matches.contains { $0.path == "Large.txt" })
+        vault.searchingNames.isSuspended = false
+        try wait("the reordered filename results") { !quick.isPending }
+        precondition(quick.matches.map(\.path) == ["Light.md", "Light bulb.md", "Large.txt"])
+        quick.openSelected()
+        precondition(opened.count == 3 && opened.last == "Large.txt")
         quick.searchFiles("\"blue light\"", vault: vault, includeContents: true)
         try wait("the quoted match") { !quick.isPending }
         precondition(quick.matches.first?.target == "blue light")

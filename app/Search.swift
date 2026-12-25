@@ -162,9 +162,13 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
         table.sizeLastColumnToFit()
     }
     private func reload() {
+        let selection = table.selectedRow
+        let selectedPath = matches.indices.contains(selection) ? matches[selection].path : nil
         matches = request.matches
         var message = request.message
-        if !request.isPending, let query = documents.query, query == request.query {
+        // Wait for the initial filename ranking, but keep content hits visible
+        // during later refreshes of that same query as the index fills.
+        if request.hasResponse, let query = documents.query, query == request.query {
             // The full-text index also covers paths. Appending only new paths
             // keeps the selected filename stable as slower previews arrive.
             var seen = Set(matches.map(\.path))
@@ -176,16 +180,15 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
         }
         empty.stringValue = message
         empty.isHidden = !matches.isEmpty || message.isEmpty
-        let selection = table.selectedRow
         table.deselectAll(nil)
         table.reloadData()
         if matches.isEmpty {
             scroll.contentView.scroll(to: .zero)
             scroll.reflectScrolledClipView(scroll.contentView)
         } else {
-            let row = matches.indices.contains(selection) ? selection : 0
+            let row = selectedPath.flatMap { path in matches.firstIndex { $0.path == path } } ?? 0
             table.selectRowIndexes([row], byExtendingSelection: false)
-            if selection == -1 { table.scrollRowToVisible(0) }
+            if selection != row { table.scrollRowToVisible(row) }
         }
         needsLayout = true
     }
