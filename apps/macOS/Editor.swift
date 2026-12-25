@@ -142,22 +142,6 @@ final class NoteTextView: NSTextView {
     }
 }
 
-struct PreparedSource {
-    static let liveLimit = 1_048_576
-    let large: Bool
-    let model: Markdown
-    let lines: LineIndex
-    init(_ source: String, markdown: Bool) {
-        large = source.utf8.count > Self.liveLimit
-        lines = LineIndex(source)
-        if markdown && large {
-            model = Markdown(title: Markdown.firstTitle(source))
-        } else {
-            model = markdown ? ((try? .parse(source)) ?? Markdown()) : Markdown()
-        }
-    }
-}
-
 final class SourceEditor: Panel, NSTextViewDelegate {
     private let storage = NSTextStorage()
     let scroll = NSScrollView()
@@ -1360,24 +1344,8 @@ final class SourceEditor: Panel, NSTextViewDelegate {
     }
     func copyAnchor() {
         syncModel()
-        let selection = sourceSelection
-        let selected = source.slice(selection).trimmed
-        let anchor: String
-        if !selected.isEmpty {
-            let text = selected.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? selected
-            anchor = "#text=\(text)"
-        } else if let h = model.headings.last(where: { $0.start <= selection.location && $0.end >= selection.location })
-        {
-            if case .heading(let title) = NoteAnchor(h.title), title == h.title {
-                anchor = "#" + h.title.wikiComponent
-            } else {
-                anchor = "#heading=" + h.title.wikiComponent
-            }
-        } else {
-            let line = positions.position(selection.location).line
-            anchor = "#L\(line)"
-        }
-        copyString("[[/\(path.wikiComponent)\(anchor)]]")
+        copyString(
+            NoteAnchor.link(path: path, source: source, selection: sourceSelection, model: model, positions: positions))
         onNotice?("Link copied")
     }
     func copyBlockLink() {

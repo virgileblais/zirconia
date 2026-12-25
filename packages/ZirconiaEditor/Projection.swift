@@ -313,6 +313,28 @@ package enum NoteAnchor {
         }
     }
 
+    package static func link(
+        path: String, source: String, selection: NSRange, model: Markdown, positions: LineIndex
+    ) -> String {
+        let selected = source.slice(selection).trimmed
+        let anchor: String
+        if !selected.isEmpty {
+            let text = selected.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? selected
+            anchor = "#text=\(text)"
+        } else if let h = model.headings.last(where: { $0.start <= selection.location && $0.end >= selection.location })
+        {
+            if case .heading(let title) = NoteAnchor(h.title), title == h.title {
+                anchor = "#" + h.title.wikiComponent
+            } else {
+                anchor = "#heading=" + h.title.wikiComponent
+            }
+        } else {
+            let line = positions.position(selection.location).line
+            anchor = "#L\(line)"
+        }
+        return "[[/\(path.wikiComponent)\(anchor)]]"
+    }
+
     // A block link should be copyable without modifying its source file.
     // Preserve explicit IDs when present, otherwise use a readable anchor.
     package static func blockLink(path: String, source: String, at offset: Int, model: Markdown) -> String {
