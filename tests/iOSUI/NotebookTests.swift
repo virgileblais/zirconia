@@ -548,6 +548,7 @@ final class NotebookTests: XCTestCase {
         button("new.note").tap()
         waitForText("# ")
         editor.typeText("Twin\n\nOriginal")
+        waitForText("Original")
         button("writing.done").tap()
         XCTAssertTrue(title.wait(for: \.label, toEqual: "twin", timeout: 8))
         button("document.menu").tap()
