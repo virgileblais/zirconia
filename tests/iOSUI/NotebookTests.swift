@@ -305,6 +305,14 @@ final class NotebookTests: XCTestCase {
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: view)
         XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 7), .completed)
     }
+
+    // Match the narrow and centered reading margins in WritingView.
+    private func textPoint(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+        let width = editor.frame.width
+        let inset = max(width < 600 ? 22.0 : 40.0, floor((width - 700) / 2))
+        return editor.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: inset + x, dy: y))
+    }
+
     func testParagraphAndTextLink() {
         openNote("Birefringence.txt")
         waitForText("Two rays")
@@ -318,12 +326,13 @@ final class NotebookTests: XCTestCase {
         button("format.text").tap()
         button("Paragraph").tap()
         waitForValue("Twinning", of: editor)
-        editor.typeText("\n")
-        editor.tap()
+        // Select the first word. Tapping empty space below the note may
+        // leave the caret in place without opening the editing menu.
+        textPoint(23, 29).doubleTap()
         let paste = element("Paste")
         XCTAssertTrue(paste.wait(for: \.isHittable, toEqual: true, timeout: 6))
         paste.tap()
-        waitForText("[[/Birefringence.txt#L1]]")
+        waitForValue("[[/Birefringence.txt#L1]]", of: editor)
     }
 
     func testPictureGestures() {
@@ -591,10 +600,8 @@ final class NotebookTests: XCTestCase {
     func testLiveTaskAndLink() {
         openNote("Checklist.md")
         waitForText("Inspect sample")
-        let corner = editor.coordinate(withNormalizedOffset: .zero)
-        let inset = max(editor.frame.width < 600 ? 22.0 : 40.0, floor((editor.frame.width - 700) / 2))
         // The two-line fixture puts the task marker and link at the leading margin.
-        corner.withOffset(CGVector(dx: inset + 9, dy: 29)).tap()
+        textPoint(9, 29).tap()
         XCTAssertFalse(app.buttons["writing.done"].exists)
         button("document.more").tap()
         button("Raw").tap()
@@ -605,7 +612,7 @@ final class NotebookTests: XCTestCase {
         let live = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "NOT (value CONTAINS %@)", "[["), object: editor)
         XCTAssertEqual(XCTWaiter().wait(for: [live], timeout: 6), .completed)
-        corner.withOffset(CGVector(dx: inset + 36, dy: 54)).tap()
+        textPoint(36, 54).tap()
         waitForText("Light changes direction")
         button("history.back").tap()
         waitForText("Inspect sample")
