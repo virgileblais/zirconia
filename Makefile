@@ -179,3 +179,10 @@ xcode-mac: workspace
 test-shared: workspace
 	xcodebuild -workspace Zirconia.xcworkspace -scheme SharedTests -configuration Debug \
 		-destination 'platform=macOS,arch=$(shell uname -m)' -derivedDataPath build/DerivedData test
+
+# Override with a UDID, e.g. IOS_DESTINATION='platform=iOS Simulator,id=...'.
+IOS_DESTINATION ?= platform=iOS Simulator,name=iPhone 17
+.PHONY: test-shared-ios
+test-shared-ios: workspace
+	xcodebuild -workspace Zirconia.xcworkspace -scheme SharedTests -configuration Debug \
+		-destination '$(IOS_DESTINATION)' -derivedDataPath build/DerivedData test

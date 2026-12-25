@@ -1,8 +1,11 @@
 import ProjectDescription
 
+let applePlatforms: Destinations = [.mac, .iPhone, .iPad]
+let deployment: DeploymentTargets = .multiplatform(iOS: "26.0", macOS: "26.0")
+
 let engine = Target.foreignBuild(
     name: "ZirconiaEngine",
-    destinations: .macOS,
+    destinations: applePlatforms,
     script: "bash scripts/engine.sh",
     inputs: [
         .file("scripts/engine.sh"), .file("rust-toolchain.toml"), .file("Cargo.lock"), .file("Cargo.toml"),
@@ -14,8 +17,8 @@ let engine = Target.foreignBuild(
 
 func module(_ name: String, dependencies: [TargetDependency] = []) -> Target {
     .target(
-        name: name, destinations: .macOS, product: .staticLibrary,
-        bundleId: "com.virgileblais.\(name)", deploymentTargets: .macOS("26.0"),
+        name: name, destinations: applePlatforms, product: .staticLibrary,
+        bundleId: "com.virgileblais.\(name)", deploymentTargets: deployment,
         infoPlist: nil, sources: ["packages/\(name)/*.swift"], dependencies: dependencies
     )
 }
@@ -31,8 +34,8 @@ let appDependencies: [TargetDependency] = [
 ]
 
 let sharedTests = Target.target(
-    name: "ZirconiaSharedTests", destinations: .macOS, product: .unitTests,
-    bundleId: "com.virgileblais.Zirconia.SharedTests", deploymentTargets: .macOS("26.0"),
+    name: "ZirconiaSharedTests", destinations: applePlatforms, product: .unitTests,
+    bundleId: "com.virgileblais.Zirconia.SharedTests", deploymentTargets: deployment,
     sources: ["tests/Shared/*.swift"], dependencies: appDependencies
 )
 
