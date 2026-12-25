@@ -209,9 +209,11 @@ struct Matches: View {
     let query: String
     let quick: Bool
     @State private var lookup = Lookup()
+    @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
-        Section(query.isEmpty ? "Recent" : "Results") {
-            if lookup.rows.isEmpty { Text(lookup.message).foregroundStyle(.secondary) }
+        let detail = Color.primary.opacity(contrast == .increased ? 0.86 : 0.68)
+        Section {
+            if lookup.rows.isEmpty { Text(lookup.message).foregroundStyle(detail) }
             ForEach(lookup.rows, id: \.path) { entry in
                 Button {
                     space.open(entry)
@@ -220,10 +222,10 @@ struct Matches: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(entry.title).font(.body).foregroundStyle(.primary).lineLimit(1)
                             if !entry.path.parentPath.isEmpty {
-                                Text(entry.path.parentPath).foregroundStyle(.secondary).lineLimit(1).font(.caption)
+                                Text(entry.path.parentPath).foregroundStyle(detail).lineLimit(1).font(.caption)
                             }
                             if !entry.snippet.isEmpty {
-                                Text(entry.snippet).lineLimit(2).font(.subheadline).foregroundStyle(.secondary)
+                                Text(entry.snippet).lineLimit(2).font(.subheadline).foregroundStyle(detail)
                             }
                         }
                     } icon: {
@@ -233,6 +235,8 @@ struct Matches: View {
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("result." + entry.path)
             }
+        } header: {
+            Text(query.isEmpty ? "Recent" : "Results").foregroundStyle(detail)
         }
         .onChange(of: query, initial: true) { _, q in lookup.search(q, in: vault, quick: quick) }
         .onChange(of: space.book?.searching) { _, busy in
