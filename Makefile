@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 APP_NAME := Zirconia
-VERSION := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' app/Info.plist)
-ICON_FILE := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' app/Info.plist)
+VERSION := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' apps/macOS/Info.plist)
+ICON_FILE := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' apps/macOS/Info.plist)
 TARGET := $(shell uname -m)-apple-macosx26.0
 SDK := $(shell xcrun --sdk macosx --show-sdk-path)
 CONFIG ?= release
@@ -11,8 +11,9 @@ ARCHIVE := $(OUTPUT)/$(APP_NAME)-$(VERSION).zip
 DMG := $(OUTPUT)/$(APP_NAME)-$(VERSION).dmg
 EXE := $(APP)/Contents/MacOS/$(APP_NAME)
 LIB := target/$(CONFIG)/libzirconia.a
-SWIFT := $(wildcard app/*.swift)
-SWIFT_FLAGS := -target $(TARGET) -sdk $(SDK) -swift-version 5 -module-cache-path build/ModuleCache -import-objc-header app/Bridge.h
+SHARED := $(wildcard packages/*/*.swift)
+SWIFT := $(wildcard apps/macOS/*.swift) $(SHARED)
+SWIFT_FLAGS := -target $(TARGET) -sdk $(SDK) -swift-version 5 -module-cache-path build/ModuleCache -import-objc-header crates/zirconia-engine/include/Bridge.h
 LINK_FLAGS := -lsqlite3 -framework AppKit -framework MetalKit -framework Metal -framework CoreServices -framework WebKit -framework AVKit -framework AVFoundation -framework Quartz -framework PDFKit
 export MACOSX_DEPLOYMENT_TARGET = 26.0
 ifeq ($(CONFIG),release)
@@ -38,9 +39,9 @@ build/Zirconia.icns: scripts/Icon.swift Artwork/Zirconia.svg Artwork/Zirconia-Sm
 	swift -sdk "$(SDK)" -module-cache-path build/ModuleCache scripts/Icon.swift
 	iconutil -c icns build/Zirconia.iconset -o $@
 
-$(EXE): $(LIB) $(SWIFT) app/Info.plist app/Bridge.h Makefile build/Zirconia.icns Vendor/Mermaid/mermaid.min.js.gz $(shell find Resources -type f | sed 's/ /\\ /g')
+$(EXE): $(LIB) $(SWIFT) apps/macOS/Info.plist crates/zirconia-engine/include/Bridge.h Makefile build/Zirconia.icns Vendor/Mermaid/mermaid.min.js.gz $(shell find Resources -type f | sed 's/ /\\ /g')
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
-	cp app/Info.plist "$(APP)/Contents/"
+	cp apps/macOS/Info.plist "$(APP)/Contents/"
 	rsync -a --delete --delete-excluded --exclude=.DS_Store Resources/ "$(APP)/Contents/Resources/"
 	gzip -dc Vendor/Mermaid/mermaid.min.js.gz > "$(APP)/Contents/Resources/mermaid.min.js"
 	cp build/Zirconia.icns "$(APP)/Contents/Resources/$(ICON_FILE)"
@@ -49,7 +50,7 @@ $(EXE): $(LIB) $(SWIFT) app/Info.plist app/Bridge.h Makefile build/Zirconia.icns
 
 check:
 	cargo fmt --check
-	xcrun swift-format lint --strict --configuration .swift-format app/*.swift tests/*.swift
+	xcrun swift-format lint --strict --configuration .swift-format apps/macOS/*.swift $(SHARED) tests/*.swift
 	cargo clippy --locked --all-targets -- -D warnings
 	swiftc $(SWIFT_FLAGS) -typecheck $(SWIFT)
 
@@ -89,7 +90,7 @@ preview-test: $(LIB)
 			ffmpeg -y -nostdin -v error -f lavfi -i testsrc2=size=$$size:rate=4 -t 1 -an -c:v h264 -pix_fmt yuv420p "$(OUTPUT)/preview-checks/$$size.mp4" || exit 1; \
 		done; \
 	fi
-	swiftc $(SWIFT_FLAGS) $(filter-out app/main.swift,$(SWIFT)) tests/PreviewChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/preview-checks/PreviewChecks
+	swiftc $(SWIFT_FLAGS) $(filter-out apps/macOS/main.swift,$(SWIFT)) tests/PreviewChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/preview-checks/PreviewChecks
 	$(OUTPUT)/preview-checks/PreviewChecks
 
 test: test-headless test-views
@@ -115,7 +116,7 @@ bench:
 .PHONY: core-test
 core-test: $(LIB)
 	mkdir -p $(OUTPUT)
-	swiftc $(SWIFT_FLAGS) app/Core.swift app/Storage.swift app/Projection.swift app/TextSearch.swift app/FolderEdits.swift app/FormattingLayout.swift app/FileSearch.swift app/NavigationHistory.swift app/TableNavigation.swift app/Theme.swift app/Styles.swift app/TaskCheckbox.swift tests/TextKitChecks.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
+	swiftc $(SWIFT_FLAGS) $(SHARED) apps/macOS/VaultWatcher.swift apps/macOS/Theme.swift apps/macOS/Styles.swift apps/macOS/TaskCheckbox.swift tests/TextKitChecks.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
 	$(OUTPUT)/CoreChecks
 
 # Instantiate real AppKit controls in memory. Do not link the entry point
@@ -123,7 +124,7 @@ core-test: $(LIB)
 .PHONY: view-test
 view-test: $(LIB)
 	mkdir -p $(OUTPUT)
-	swiftc $(SWIFT_FLAGS) $(filter-out app/main.swift,$(SWIFT)) tests/ViewChecks.swift tests/FileTreeChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/ViewChecks
+	swiftc $(SWIFT_FLAGS) $(filter-out apps/macOS/main.swift,$(SWIFT)) tests/ViewChecks.swift tests/FileTreeChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/ViewChecks
 	$(OUTPUT)/ViewChecks $(VIEW_CHECK_FLAGS)
 
 .PHONY: stress
