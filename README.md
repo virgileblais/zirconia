@@ -46,13 +46,32 @@ Changes write automatically. The [writing guide](docs/Notes.md) covers naming, k
 
 Quit Zirconia. Open `Zirconia-4.2.1.dmg` and drag **Zirconia** onto **Applications**. Choose **Replace** if Finder asks, then eject the disk image and open Zirconia from Applications.
 
+## Repository layout
+
+[Tuist](https://tuist.dev/en/docs/guides/features/projects) generates the Xcode workspace from [Project.swift](Project.swift) and [Workspace.swift](Workspace.swift). Edit the manifests and run `make workspace` again after adding, moving or removing files. The workspace, Xcode project and compiled libraries stay out of Git.
+
+| Directory | Responsibility |
+| --- | --- |
+| [apps/macOS](apps/macOS) | AppKit, TextKit views, window management, FSEvents and native previewers |
+| [packages/ZirconiaShared](packages/ZirconiaShared) | UTF-16 text utilities and navigation history |
+| [packages/ZirconiaCore](packages/ZirconiaCore) | Swift interface to Rust, vault operations, queries and model geometry |
+| [packages/ZirconiaEditor](packages/ZirconiaEditor) | Document preparation, Live projections, properties, links, table navigation and formatting |
+| [packages/ZirconiaStorage](packages/ZirconiaStorage) | Coordinated saves, encoding, conflicts, attachments and folder edits |
+| [crates/zirconia-engine](crates/zirconia-engine) | Cargo library, C interface, integration tests and benchmarks |
+| [tests](tests) | Shared Swift tests, Mac checks and the sample notebook |
+
+The four Swift libraries use Swift package access within the Zirconia workspace. Shared code stays independent of AppKit. Only ZirconiaCore imports the engine's C module. Tuist tracks the Cargo manifests, Rust source, toolchain and headers as inputs to [the engine build](scripts/engine.sh). Xcode links the optimized static XCFramework in both configurations. The terminal checks can still use a debug Rust build.
+
 ## Build on macOS
 
-Use a Metal-capable Mac, macOS 26 or later, Xcode with the macOS 26 or newer SDK, and Rust 1.88 or newer with Cargo. Select Xcode as the active developer directory. The first build fetches dependencies pinned in `Cargo.lock`. The app uses the system SQLite with FTS5.
+Use a Metal-capable Mac running macOS 26 or later, Xcode with the macOS 26 or newer SDK and [rustup](https://rustup.rs/). Select Xcode as the active developer directory. The repository pins the Rust toolchain, Cargo dependencies and Tuist CLI. The first workspace build downloads Tuist into `build/tuist` and verifies its SHA-256 checksum. No global Tuist install or account is required. Search uses the system SQLite with FTS5.
 
 ```sh
-make package
+make workspace
+open Zirconia.xcworkspace
 ```
+
+Select the **ZirconiaMac** scheme to run the editor or **SharedTests** to run the shared suite. To build the installer directly from the terminal, run `make package`.
 
 The first packaging run uses Xcode’s Python to download the hash-pinned installer tools into `build/dmg-tools`. They run only during packaging. The build creates `Zirconia-4.2.1.dmg` and `Zirconia-4.2.1.zip` under `build/release`, each with a `.sha256` checksum and an unversioned copy. It mounts the DMG read-only without opening Finder and checks the app, signature, Applications shortcut and icon layout.
 
@@ -62,6 +81,9 @@ The 4.2.1 package was built for Apple silicon on macOS 27.2.1, Xcode 27.3 and th
 
 | Command | What it does |
 | --- | --- |
+| `make workspace` | Generates the Tuist workspace and prepares the Rust dependency |
+| `make xcode-mac` | Builds the Mac scheme in the generated workspace |
+| `make test-shared` | Runs the cross-module Swift Testing suite with Xcode |
 | `make debug` | Builds under `build/debug` |
 | `make check` | Checks formatting, Clippy diagnostics and Swift types |
 | `make test-headless` | Runs Rust and Swift core tests without opening the app or requesting input focus |
