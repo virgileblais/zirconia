@@ -7,6 +7,7 @@ struct TableEditor: View {
     let space: Workspace
     @Bindable var grid: GridSession
     @State private var deleting = false
+    @ScaledMetric(relativeTo: .body) private var entryHeight = 44.0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,7 +21,7 @@ struct TableEditor: View {
                 }
                 .accessibilityLabel("Edit \(grid.label)").accessibilityIdentifier("grid.edit")
                 Divider().frame(height: 25)
-                GridInput(grid: grid).frame(maxWidth: .infinity, minHeight: 42)
+                GridInput(grid: grid).frame(maxWidth: .infinity).frame(height: max(44, entryHeight))
                 if grid.focus || grid.dirty {
                     Button("Cancel Edit", systemImage: "xmark") { grid.cancel() }.accessibilityIdentifier("grid.cancel")
                     Button("Apply Edit", systemImage: "checkmark") {

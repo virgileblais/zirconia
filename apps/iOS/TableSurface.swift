@@ -13,7 +13,7 @@ private final class SheetLayout: UICollectionViewLayout {
     var header: CGFloat { editing ? height + 10 : height }
     var width: CGFloat {
         let available = max(0, (collectionView?.bounds.width ?? 0) - gutter)
-        return max(editing ? 118 : 103, available / CGFloat(max(1, columns)))
+        return max(editing ? 108 : 100, available / CGFloat(max(1, columns)))
     }
     override var collectionViewContentSize: CGSize {
         CGSize(width: gutter + CGFloat(columns) * width, height: header + CGFloat(rows) * height)
