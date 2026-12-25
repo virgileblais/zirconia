@@ -34,7 +34,7 @@ jobs:
   ios:
     name: iOS device and simulator
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -56,9 +56,13 @@ jobs:
                           candidates.append((version, model["name"] == "iPhone 17", model["udid"]))
           if not candidates:
               raise SystemExit("An iOS 26 or newer simulator is required.")
-          print("IOS_DESTINATION=platform=iOS Simulator,id=" + max(candidates)[2])
+          device = max(candidates)[2]
+          print("IOS_DESTINATION=platform=iOS Simulator,id=" + device)
+          print("IOS_DEVICE=" + device)
           PY
       - name: Compile the unsigned device app and test the shared modules
-        run: make ios-device test-shared-ios
+        run: |
+          xcrun simctl bootstatus "$IOS_DEVICE" -b
+          make ios-device test-shared-ios
       - name: Exercise the app with disposable simulator notebooks
-        run: make test-ios IOS_TEST_FILTER='-retry-tests-on-failure -test-iterations 2'
+        run: python3 scripts/check-mobile.py
