@@ -33,7 +33,7 @@ all: $(EXE)
 debug:
 	$(MAKE) CONFIG=debug all
 
-$(LIB): $(wildcard crates/zirconia-engine/src/*.rs) Cargo.lock Cargo.toml crates/zirconia-engine/Cargo.toml
+$(LIB): $(wildcard crates/zirconia-engine/src/*.rs) Cargo.lock Cargo.toml rust-toolchain.toml crates/zirconia-engine/Cargo.toml
 	cargo build --locked --lib $(CARGO_FLAGS)
 
 # Use the same module boundaries in headless checks and Xcode.
