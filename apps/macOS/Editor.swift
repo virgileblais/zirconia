@@ -207,6 +207,7 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
 
     private var editingLine: NSRange?
     private var continuedHeading: (line: Int, level: Int)?
+    private var editingCode: NSRange?
     private var updating = false
     private(set) var revision = 0
     private var parsed = 0
@@ -654,7 +655,13 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
     private func setTypingStyle(at caret: Int) {
         continuedHeading = nil
         var attributes = style.typing
-        if live,
+        editingCode =
+            live
+            ? model.spans.first { $0.kind == "codeblock" && $0.start <= caret && caret <= $0.end }?.range
+            : nil
+        if editingCode != nil {
+            attributes.merge(style.code) { _, new in new }
+        } else if live,
             let heading = model.headings.first(where: {
                 $0.start <= caret && (caret < $0.body || (caret == $0.body && editingLine?.location == $0.start))
             })
@@ -681,6 +688,14 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         var visible = projection.visibleRange(line).clamped(to: storage.length)
         let body = style.typing
         var next = body
+        // A full parse arrives after the key event. Keep the inserted glyphs
+        // and their line breaks in the same font throughout that interval.
+        if let editingCode, editingCode.includes(line.location) {
+            next.merge(style.code) { _, new in new }
+            storage.addAttributes(style.code, range: inserted.clamped(to: storage.length))
+            text.typingAttributes = next
+            return
+        }
         storage.beginEditing()
         // A newline typed at the end of a heading can inherit its font.
         // Normalize just the line breaks bordering this edit, including the
@@ -899,6 +914,13 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
     }
 
     private func shiftSourceMarkers(_ range: NSRange, by delta: Int) {
+        if let code = editingCode {
+            if range.location >= code.location && range.end <= code.end {
+                editingCode = NSRange(location: code.location, length: code.length + delta)
+            } else {
+                editingCode = nil
+            }
+        }
         for (id, position) in attachmentPositions {
             if range.end <= position.location {
                 attachmentPositions[id] = NSRange(location: position.location + delta, length: position.length)

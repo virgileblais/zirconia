@@ -89,6 +89,9 @@ struct EditorStyle {
     var size: CGFloat
     var live: Bool
     var body: NoteFont { live ? .systemFont(ofSize: size) : .monospacedSystemFont(ofSize: size - 2, weight: .regular) }
+    var code: [NSAttributedString.Key: Any] {
+        [.font: NoteFont.monospacedSystemFont(ofSize: size - 2, weight: .regular), .backgroundColor: NoteInk.subtle]
+    }
     var typing: [NSAttributedString.Key: Any] {
         let p = NSMutableParagraphStyle()
         p.lineSpacing = live ? 4 : 3
@@ -255,8 +258,7 @@ struct EditorStyle {
                     trait(.italicFontMask)
                 }
             case "code", "codeblock":
-                font(.monospacedSystemFont(ofSize: size - 2, weight: .regular))
-                t.addAttribute(.backgroundColor, value: NoteInk.subtle, range: range)
+                t.addAttributes(code, range: range)
                 if span.kind == "codeblock" {
                     CodeInk.color(t, range: range, language: span.arg)
                 } else {

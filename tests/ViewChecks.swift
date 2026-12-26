@@ -29,6 +29,7 @@ import simd
         testCaret()
         testStableScrolling()
         testHeadingTransitions()
+        testFencedTyping()
         testWorkspace()
         try FileTreeChecks().run()
         checkFocus()
@@ -1094,6 +1095,34 @@ import simd
         view.zoom(0)
         precondition(doc.frame.width == 250 && abs(view.contentView.bounds.midY - doc.frame.midY) < 1)
         precondition(ImageViewport.fitted(NSSize(width: 4000, height: 1000), within: view.contentSize).height == 62.5)
+    }
+
+    private static func testFencedTyping() {
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 740, height: 600))
+        editor.layoutSubtreeIfNeeded()
+        let text = editor.text
+        let layout = text.layoutManager!
+        func metrics() -> [CGFloat] {
+            layout.ensureLayout(for: text.textContainer!)
+            let glyph = layout.glyphIndexForCharacter(at: text.selectedRange().location)
+            let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let heading = layout.glyphIndexForCharacter(at: text.string.ns.range(of: "Following").location)
+            let after = layout.lineFragmentRect(forGlyphAt: heading, effectiveRange: nil)
+            return [line.minY, line.height, layout.location(forGlyphAt: glyph).x, after.minY]
+        }
+        for language in ["mermaid", "swift"] {
+            let source = "## Example\n\n~~~\(language)\nflowchart LR\n A[Idea] --> B[Note]\n~~~\n\n## Following\n"
+            editor.load(source, path: "Diagram.md", live: true)
+            editor.focus(NSRange(location: source.ns.range(of: "Note").end, length: 0))
+            for key in ["T", "e", "s", "t", "\n", "# comment", "🙂"] {
+                let code = NSFont.monospacedSystemFont(ofSize: editor.fontSize - 2, weight: .regular)
+                precondition((text.typingAttributes[.font] as? NSFont) == code)
+                text.insertText(key, replacementRange: text.selectedRange())
+                let immediate = metrics()
+                editor.focus(editor.sourceSelection)
+                precondition(metrics() == immediate, "A \(language) source line moved after parsing \(key)")
+            }
+        }
     }
 
     private static func testHeadingTransitions() {
