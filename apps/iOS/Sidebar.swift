@@ -118,6 +118,7 @@ struct TreeRow: View {
     let space: Workspace
     let entry: Entry
     let depth: Int
+    @State private var hover = FolderHover()
     var highlighted: Bool { !entry.directory && space.active?.path == entry.path }
     var body: some View {
         Button {
@@ -147,8 +148,12 @@ struct TreeRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("row." + entry.path)
-        .listRowBackground(highlighted ? Color.accentColor.opacity(0.11) : Color.clear)
-        .background { FileDrag(space: space, entry: entry).allowsHitTesting(false) }
+        .listRowBackground(
+            hover.token != nil
+                ? Color.accentColor.opacity(0.20) : highlighted ? Color.accentColor.opacity(0.11) : Color.clear
+        )
+        .background { FileDrag(space: space, entry: entry, hover: hover).allowsHitTesting(false) }
+        .opacity(hover.dim ? 0.2 : 1)
         .contextMenu { ItemMenu(space: space, entry: entry) }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !entry.directory {
@@ -161,7 +166,7 @@ struct TreeRow: View {
             Button("Move to Trash", systemImage: "trash", role: .destructive) { space.requestTrash([entry]) }
             Button("Move", systemImage: "folder") { space.chooseMove([entry]) }
         }
-        .modifier(FolderDrop(space: space, path: entry.directory ? entry.path : entry.path.parentPath))
+        .onDisappear { hover.cancel() }
     }
 }
 

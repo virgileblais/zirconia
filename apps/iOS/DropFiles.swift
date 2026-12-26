@@ -56,14 +56,18 @@ extension ItemActions {
 struct FileDrag: UIViewRepresentable {
     let space: Workspace
     let entry: Entry
+    let hover: FolderHover
 
     func makeUIView(context: Context) -> Source { Source() }
     func updateUIView(_ source: Source, context: Context) {
         source.space = space
         source.entry = entry
+        source.hover = hover
     }
 
-    final class Source: UIView, UIDragInteractionDelegate {
+    final class Source: UIView, UIDragInteractionDelegate, UIDropInteractionDelegate {
+        weak var hover: FolderHover?
+        private lazy var drop = UIDropInteraction(delegate: self)
         weak var space: Workspace?
         var entry: Entry?
         private lazy var drag = UIDragInteraction(delegate: self)
@@ -72,12 +76,15 @@ struct FileDrag: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             drag.view?.removeInteraction(drag)
+            drop.view?.removeInteraction(drop)
+            hover?.cancel()
             guard window != nil else { return }
             var row = superview
             while let view = row {
                 if view is UICollectionViewCell || view is UITableViewCell {
                     drag.isEnabled = true
                     view.addInteraction(drag)
+                    view.addInteraction(drop)
                     return
                 }
                 row = view.superview
@@ -97,6 +104,97 @@ struct FileDrag: UIViewRepresentable {
         ) {
             if let token, space?.files.dragging?.token == token { space?.files.dragging = nil }
             token = nil
+        }
+
+        private var destination: String? {
+            guard let entry else { return nil }
+            return entry.directory ? entry.path : entry.path.parentPath
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
+            session.localDragSession != nil && session.hasItemsConforming(toTypeIdentifiers: [ItemActions.localType])
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnter session: UIDropSession) {
+            hover?.cancel()
+            guard let space, let group = space.files.dragging, !space.files.busy,
+                group.vault === space.book?.vault, let destination,
+                FileSelection(group.items).moves(into: destination) != nil
+            else { return }
+            hover?.token = group.token
+            track(session)
+        }
+
+        private func track(_ session: UIDropSession) {
+            guard let window, let entry, entry.directory, let space, let hover, let token = hover.token,
+                !space.expanded.contains(entry.path)
+            else { return }
+            hover.track(at: session.location(in: window), reduceMotion: UIAccessibility.isReduceMotionEnabled) {
+                [weak space] in
+                guard let space, let current = space.files.dragging, current.token == token,
+                    current.vault === space.book?.vault, !space.files.busy
+                else { return }
+                space.expanded.insert(entry.path)
+            }
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: UIDropSession)
+            -> UIDropProposal
+        {
+            guard let token = hover?.token, space?.files.dragging?.token == token else {
+                return UIDropProposal(operation: .forbidden)
+            }
+            track(session)
+            return UIDropProposal(operation: .move)
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: UIDropSession) {
+            hover?.cancel()
+        }
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: UIDropSession) { hover?.cancel() }
+
+        func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
+            defer { hover?.cancel() }
+            guard let space, let token = hover?.token, space.files.dragging?.token == token, let destination else {
+                return
+            }
+            _ = space.files.receiveLocal(session.items.map(\.itemProvider)) { space.move($0, into: destination) }
+        }
+    }
+}
+
+/// One timer for the row under the finger. Compare with the original
+/// position so that slow movement across the row keeps resetting the delay.
+@MainActor @Observable final class FolderHover {
+    var token: String?
+    private(set) var dim = false
+    private(set) var origin: CGPoint?
+    @ObservationIgnored private var timer: Task<Void, Never>?
+
+    func cancel() {
+        timer?.cancel()
+        timer = nil
+        token = nil
+        origin = nil
+        dim = false
+    }
+
+    func track(at point: CGPoint, reduceMotion: Bool, expand: @escaping () -> Void) {
+        if let origin, hypot(origin.x - point.x, origin.y - point.y) <= 4 { return }
+        timer?.cancel()
+        dim = false
+        origin = point
+        timer = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(650))
+                guard let self else { return }
+                for _ in 0..<4 {
+                    if !reduceMotion { withAnimation(.linear(duration: 0.08)) { self.dim.toggle() } }
+                    try await Task.sleep(for: .milliseconds(80))
+                }
+                try Task.checkCancellation()
+                expand()
+            } catch { return }
         }
     }
 }

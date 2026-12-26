@@ -38,6 +38,28 @@ final class FileActionTests: XCTestCase {
         vault = try XCTUnwrap(tab.book.vault)
     }
 
+    func testFolderHoverStartsAgainAfterMovementAndCancelsOnExit() async throws {
+        let hover = FolderHover()
+        var opened = 0
+        func drag(_ x: CGFloat) {
+            hover.track(at: CGPoint(x: x, y: 10), reduceMotion: true) { opened += 1 }
+        }
+        drag(1)
+        drag(4)
+        XCTAssertEqual(hover.origin?.x, 1)
+        drag(7)
+        XCTAssertEqual(hover.origin?.x, 7)
+        hover.cancel()
+        XCTAssertNil(hover.origin)
+        drag(9)
+        let start = ContinuousClock.now
+        _ = try await ready { opened > 0 ? opened : nil }
+        XCTAssertGreaterThanOrEqual(start.duration(to: .now), .milliseconds(950))
+        XCTAssertFalse(hover.dim)
+        XCTAssertEqual(opened, 1)
+        hover.cancel()
+    }
+
     func testDragPublishesOneFilePerSelectedRoot() async throws {
         let items = NotebookItems(vault)
         let folder = Entry(path: "Group-" + UUID().uuidString, directory: true)
