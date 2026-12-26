@@ -18,7 +18,7 @@ enum Panel: Identifiable {
     var id: String { String(describing: self) }
     var isLarge: Bool {
         switch self {
-        case .table, .replaceFolder, .customize, .font, .callout, .diagram, .icon: return true
+        case .table, .replaceFolder, .customize, .font, .callout, .diagram, .icon, .info, .settings: return true
         default: return false
         }
     }
@@ -187,6 +187,10 @@ enum Panel: Identifiable {
     }
 
     func close(_ tab: NoteTab) async {
+        guard tab.finishProperty() else {
+            activate(tab)
+            return
+        }
         let saved = await tab.save()
         guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
         guard saved && !tab.dirty else {
@@ -197,6 +201,7 @@ enum Panel: Identifiable {
     }
 
     func flush() {
+        for tab in tabs where tab.propertyDraft != nil { tab.finishProperty() }
         let work = tabs.filter(\.dirty)
         guard !work.isEmpty else { return }
         let token = UIApplication.shared.beginBackgroundTask(withName: "Save notes")
@@ -236,6 +241,22 @@ enum Panel: Identifiable {
             }
             return
         }
+        if newTab, let source = active, source.path == entry.path, source.dirty {
+            // Activating a blank tab starts an asynchronous save. Finish it first
+            // so the new reader sees the last edit and any heading-based rename.
+            let file = source.file
+            Task {
+                guard await source.save(), !source.dirty, active === source, source.file === file else { return }
+                var saved = entry
+                saved.path = source.path
+                openFile(saved, newTab: true, target: target)
+            }
+            return
+        }
+        openFile(entry, newTab: newTab, target: target)
+    }
+
+    private func openFile(_ entry: Entry, newTab: Bool, target: MediaTarget) {
         if newTab { self.newTab() }
         guard let tab = active else { return }
         panel = nil

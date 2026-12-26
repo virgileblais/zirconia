@@ -2,65 +2,27 @@ import SwiftUI
 import ZirconiaCore
 import ZirconiaEditor
 
-/// Geometry is arithmetic. Only the visible rectangle and the pinned
-/// headers need layout attributes, even for a very wide table.
-private final class SheetLayout: UICollectionViewLayout {
-    var columns = 1
-    var rows = 0
-    var gutter: CGFloat = 48
-    var height: CGFloat = 44
-    var editing = false
-    var header: CGFloat { editing ? height + 10 : height }
-    var width: CGFloat {
-        let available = max(0, (collectionView?.bounds.width ?? 0) - gutter)
-        return max(editing ? 108 : 100, available / CGFloat(max(1, columns)))
-    }
-    override var collectionViewContentSize: CGSize {
-        CGSize(width: gutter + CGFloat(columns) * width, height: header + CGFloat(rows) * height)
-    }
-    override func shouldInvalidateLayout(forBoundsChange bounds: CGRect) -> Bool { true }
-    override func layoutAttributesForItem(at path: IndexPath) -> UICollectionViewLayoutAttributes? {
-        let r = path.section
-        let c = path.item
-        let attr = UICollectionViewLayoutAttributes(forCellWith: path)
-        let origin = collectionView?.bounds.origin ?? .zero
-        attr.frame = CGRect(
-            x: c == 0 ? max(0, origin.x) : gutter + CGFloat(c - 1) * width,
-            y: r == 0 ? max(0, origin.y) : header + CGFloat(r - 1) * height,
-            width: c == 0 ? gutter : width, height: r == 0 ? header : height)
-        attr.zIndex = (r == 0 ? 2 : 0) + (c == 0 ? 1 : 0)
-        return attr
-    }
-    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
-        func span(_ lower: CGFloat, _ upper: CGFloat, length: CGFloat, count: Int, first: Bool) -> [Int] {
-            let start = max(0, min(count, Int(floor(lower / length))))
-            let end = min(count, max(start, Int(ceil(upper / length))))
-            return (first ? [0] : []) + (start..<end).map { $0 + 1 }
-        }
-        let rr = span(rect.minY - header, rect.maxY - header, length: height, count: rows, first: true)
-        let cc = span(rect.minX - gutter, rect.maxX - gutter, length: width, count: columns, first: gutter > 0)
-        return rr.flatMap { r in
-            cc.compactMap { c in layoutAttributesForItem(at: IndexPath(item: c, section: r)) }
-        }
-    }
-}
-
 private final class SheetCell: UICollectionViewCell {
     private let value = UILabel()
     private let address = UILabel()
     private let tint = UIView()
+    private let grip = UIView()
+    private var isColumn = false
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.addSubview(tint)
         contentView.addSubview(value)
         contentView.addSubview(address)
+        contentView.addSubview(grip)
+        grip.backgroundColor = .tertiaryLabel
+        grip.layer.cornerRadius = 1
+        grip.isUserInteractionEnabled = false
         layer.borderWidth = 0.25
         isAccessibilityElement = true
         address.textAlignment = .center
-        address.font = .preferredFont(forTextStyle: .caption2)
         address.textColor = .secondaryLabel
-        value.minimumScaleFactor = 0.76
-        value.adjustsFontSizeToFitWidth = true
+        value.numberOfLines = 0
+        value.lineBreakMode = .byWordWrapping
         value.textColor = .ink
         tint.isUserInteractionEnabled = false
         contentView.clipsToBounds = true
@@ -68,15 +30,25 @@ private final class SheetCell: UICollectionViewCell {
     required init?(coder: NSCoder) { nil }
     override func layoutSubviews() {
         super.layoutSubviews()
-        let top: CGFloat = address.isHidden ? 0 : min(19, bounds.height / 3)
+        let top: CGFloat = address.isHidden ? 0 : min(SheetMetrics.addressHeight, bounds.height / 3)
         address.frame = CGRect(x: 2, y: 3, width: max(0, bounds.width - 4), height: top)
-        value.frame = CGRect(x: 9, y: top, width: max(0, bounds.width - 18), height: bounds.height - top)
+        let inset = SheetMetrics.padding
+        value.frame = CGRect(x: inset, y: top, width: max(0, bounds.width - inset * 2), height: bounds.height - top)
         tint.frame = bounds
+        if !grip.isHidden {
+            grip.frame =
+                isColumn
+                ? CGRect(x: bounds.width - 3, y: bounds.midY - 7, width: 2, height: 14)
+                : CGRect(x: bounds.midX - 7, y: bounds.height - 3, width: 14, height: 2)
+        }
     }
-    func configure(_ sheet: Sheet, at index: IndexPath, selection: GridSelection?, editing: Bool) {
+    func configure(_ sheet: Sheet, at index: IndexPath, selection: GridSelection?, editing: Bool, metrics: SheetMetrics)
+    {
         let r = index.section - 1
         let c = index.item - 1
         let heading = r < 0 || c < 0
+        isColumn = r < 0
+        grip.isHidden = !editing || !heading || (r < 0 && c < 0)
         let chosen = selection?.contains(r, c) == true
         var color = UIColor.clear
         var name = ""
@@ -109,8 +81,8 @@ private final class SheetCell: UICollectionViewCell {
         }
         value.text = text
         value.textAlignment = align
-        let normal = UIFont.preferredFont(forTextStyle: .subheadline)
-        value.font = .monospacedDigitSystemFont(ofSize: normal.pointSize, weight: heading ? .semibold : .regular)
+        value.font = heading ? metrics.heading : metrics.body
+        address.font = metrics.address
         address.text = letter
         address.isHidden = letter.isEmpty
         accessibilityIdentifier = (editing ? "grid." : "inline.") + name
@@ -129,8 +101,10 @@ private final class SheetCell: UICollectionViewCell {
 struct TableSurface: UIViewRepresentable {
     let sheet: Sheet
     var editor: GridSession?
+    var sizing = TableSizing()
     var selection: GridSelection?
     var reveal = 0
+    var onResize: ((TableSizing) -> Void)?
     var open: ((Int, Int) -> Void)?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var style
@@ -143,12 +117,17 @@ struct TableSurface: UIViewRepresentable {
 
 final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICollectionViewDelegate {
     private let grid = SheetLayout()
+    private var metrics = SheetMetrics()
     private var data: TableSurface
     private var sheet: Sheet { data.sheet }
     private var editor: GridSession? { data.editor }
     private var lastReveal: Int?
     private var gridDrag: (row: Int, col: Int, move: Bool)?
     private var highlight: GridSelection?
+    private lazy var resizeGesture = UIPanGestureRecognizer(target: self, action: #selector(resize))
+    private lazy var fitGesture = UITapGestureRecognizer(target: self, action: #selector(fitBorder))
+    private var resizeStart: (edge: TableSizing.Edge, point: CGPoint, length: CGFloat)?
+    private let guide = UIView()
 
     init(_ data: TableSurface) {
         self.data = data
@@ -165,28 +144,39 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
         if editor != nil {
             let drag = UILongPressGestureRecognizer(target: self, action: #selector(track))
             drag.minimumPressDuration = 0.3
+            drag.delegate = self
             addGestureRecognizer(drag)
+        }
+        if editor != nil || data.onResize != nil {
+            fitGesture.numberOfTapsRequired = 2
+            fitGesture.delegate = self
+            addGestureRecognizer(fitGesture)
+            tap.require(toFail: fitGesture)
+            resizeGesture.maximumNumberOfTouches = 1
+            resizeGesture.delegate = self
+            addGestureRecognizer(resizeGesture)
+            panGestureRecognizer.require(toFail: resizeGesture)
+            guide.isUserInteractionEnabled = false
+            guide.backgroundColor = .azure
+            guide.layer.zPosition = 10
         }
         update(data)
     }
     required init?(coder: NSCoder) { nil }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        editor?.viewport = bounds.size
+    }
+
     func update(_ next: TableSurface) {
+        metrics = SheetMetrics()
         let changed = next.sheet.source != sheet.source
         data = next
-        let height = max(
-            editor == nil ? 40 : 44, ceil(UIFont.preferredFont(forTextStyle: .subheadline).lineHeight) + 17)
-        let needsLayout = grid.height != height
-        grid.height = height
-        grid.editing = editor != nil
-        grid.columns = sheet.headers.count
-        grid.rows = sheet.rows.count
-        let named = sheet.rowTitles.contains { !$0.isEmpty }
-        grid.gutter = named ? 95 : editor == nil ? 0 : 54
-        if changed || needsLayout {
-            grid.invalidateLayout()
-            reloadData()
-        }
+        grid.configure(
+            rows: sheet.rows.count, columns: sheet.headers.count, editing: editor != nil,
+            named: sheet.rowTitles.contains { !$0.isEmpty }, sizing: next.sizing)
+        if changed { reloadData() }
         refresh()
         if let editor, !editor.focus, window != nil, !isFirstResponder {
             DispatchQueue.main.async { [weak self] in
@@ -199,6 +189,17 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
             DispatchQueue.main.async { [weak self] in self?.revealSelection() }
         }
     }
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === resizeGesture, let start = resizeStart else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        let delta = resizeGesture.translation(in: window)
+        switch start.edge {
+        case .row: return abs(delta.y) >= abs(delta.x)
+        case .column: return abs(delta.x) >= abs(delta.y)
+        }
+    }
+
     override var canBecomeFirstResponder: Bool { editor != nil }
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -242,8 +243,10 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
         let r = editor?.cursor.row ?? chosen.row
         let c = editor?.cursor.col ?? chosen.col
         let frame = CGRect(
-            x: CGFloat(c) * grid.width, y: CGFloat(r) * grid.height,
-            width: grid.width + grid.gutter, height: grid.height + grid.header)
+            x: c < 0 ? bounds.minX : grid.horizontal.start(c),
+            y: r < 0 ? bounds.minY : grid.vertical.start(r),
+            width: grid.gutter + (c < 0 ? 0 : grid.horizontal.length(c)),
+            height: grid.header + (r < 0 ? 0 : grid.vertical.length(r)))
         scrollRectToVisible(frame, animated: window != nil && !UIAccessibility.isReduceMotionEnabled)
     }
     private func refresh() {
@@ -251,7 +254,8 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
             guard let path = indexPath(for: cell), path.section <= sheet.rows.count,
                 path.item <= sheet.headers.count
             else { continue }
-            cell.configure(sheet, at: path, selection: highlight ?? data.selection, editing: editor != nil)
+            cell.configure(
+                sheet, at: path, selection: highlight ?? data.selection, editing: editor != nil, metrics: metrics)
         }
     }
     func numberOfSections(in collectionView: UICollectionView) -> Int { sheet.rows.count + 1 }
@@ -260,14 +264,49 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
     }
     func collectionView(_ view: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
         let cell = view.dequeueReusableCell(withReuseIdentifier: "cell", for: path) as! SheetCell
-        cell.configure(sheet, at: path, selection: highlight ?? data.selection, editing: editor != nil)
+        cell.configure(
+            sheet, at: path, selection: highlight ?? data.selection, editing: editor != nil, metrics: metrics)
+        cell.accessibilityCustomActions = actions(for: path)
         return cell
     }
+
+    private func actions(for path: IndexPath) -> [UIAccessibilityCustomAction]? {
+        let column = path.section == 0
+        guard column != (path.item == 0) else { return nil }
+        let edge: TableSizing.Edge = column ? .column(path.item - 1) : .row(path.section - 1)
+        let fit = UIAccessibilityCustomAction(name: column ? "Fit Column to Contents" : "Fit Row to Contents") {
+            [weak self] _ in
+            guard let self else { return false }
+            self.fit(edge)
+            return true
+        }
+        func resize(_ name: String, _ change: CGFloat) -> UIAccessibilityCustomAction {
+            UIAccessibilityCustomAction(name: name) { [weak self] _ in
+                guard let self else { return false }
+                let original = self.grid.size(of: edge)
+                let size = SheetMetrics.constrained(original + change, edge: edge, viewport: self.bounds.size)
+                guard size != original else { return false }
+                var next = self.grid.sizing
+                next[edge] = size
+                self.apply(next)
+                return true
+            }
+        }
+        return [
+            fit, resize(column ? "Widen Column" : "Increase Row Height", 20),
+            resize(column ? "Narrow Column" : "Decrease Row Height", -20),
+        ]
+    }
+
+    private func apply(_ sizes: TableSizing) {
+        if let editor { editor.sizing = sizes } else { data.onResize?(sizes) }
+    }
+
     private func cell(at point: CGPoint) -> (row: Int, col: Int)? {
         let header = point.y < bounds.minY + grid.header
         let title = point.x < bounds.minX + grid.gutter
-        let r = header ? -1 : Int(floor((point.y - grid.header) / grid.height))
-        let c = title ? -1 : Int(floor((point.x - grid.gutter) / grid.width))
+        let r = header ? -1 : grid.vertical.index(at: point.y - grid.header)
+        let c = title ? -1 : grid.horizontal.index(at: point.x - grid.gutter)
         guard r < sheet.rows.count, c < sheet.headers.count, r >= 0 || c >= 0 else { return nil }
         return (r, c)
     }
@@ -345,6 +384,77 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
             highlight = nil
             refresh()
         default: break
+        }
+    }
+}
+
+extension SheetCollection: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        let edge = grid.border(at: touch.location(in: self), in: bounds, precise: touch.type != .direct)
+        if recognizer === fitGesture { return edge != nil }
+        if recognizer === resizeGesture {
+            // Use the initial touch. By the time UIKit recognizes a pan,
+            // the finger has usually left the divider.
+            resizeStart = edge.map { ($0, touch.location(in: window), grid.size(of: $0)) }
+            return edge != nil
+        }
+        if recognizer is UILongPressGestureRecognizer { return edge == nil }
+        return true
+    }
+
+    @objc private func fitBorder(_ gesture: UITapGestureRecognizer) {
+        guard let edge = grid.border(at: gesture.location(in: self), in: bounds, precise: false) else { return }
+        fit(edge)
+    }
+
+    private func fit(_ edge: TableSizing.Edge) {
+        if let editor {
+            editor.fit(edge)
+        } else {
+            let fitted = metrics.fitting(edge, in: sheet, sizing: data.sizing, viewport: bounds.size, editing: false)
+            data.onResize?(fitted)
+        }
+    }
+
+    @objc private func resize(_ gesture: UIPanGestureRecognizer) {
+        guard let start = resizeStart else { return }
+        switch gesture.state {
+        case .began:
+            guard editor?.commit() != false else {
+                resizeStart = nil
+                return
+            }
+            editor?.focus = false
+            addSubview(guide)
+        case .changed, .ended: break
+        case .cancelled, .failed:
+            grid.resize(start.edge, to: data.sizing[start.edge])
+            guide.removeFromSuperview()
+            resizeStart = nil
+            return
+        default: return
+        }
+        let point = gesture.location(in: window)
+        let delta: CGFloat
+        switch start.edge {
+        case .row: delta = point.y - start.point.y
+        case .column: delta = point.x - start.point.x
+        }
+        let size = SheetMetrics.constrained(start.length + delta, edge: start.edge, viewport: bounds.size)
+        grid.resize(start.edge, to: size)
+        layoutIfNeeded()
+        switch start.edge {
+        case .row(let r):
+            let bottom = r < 0 ? bounds.minY + grid.header : grid.header + grid.vertical.start(r + 1)
+            guide.frame = CGRect(x: bounds.minX, y: bottom - 1, width: bounds.width, height: 2)
+        case .column(let c):
+            let right = c < 0 ? bounds.minX + grid.gutter : grid.gutter + grid.horizontal.start(c + 1)
+            guide.frame = CGRect(x: right - 1, y: bounds.minY, width: 2, height: bounds.height)
+        }
+        if gesture.state == .ended {
+            apply(grid.sizing)
+            guide.removeFromSuperview()
+            resizeStart = nil
         }
     }
 }

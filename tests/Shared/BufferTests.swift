@@ -6,6 +6,29 @@ import ZirconiaShared
 
 @Suite("Source editing")
 struct BufferTests {
+    @Test func filenameAndInitialHeading() throws {
+        let rename = FileRename(Entry(path: "Notes/Untitled-3.MD"), to: "API-notes_v2")
+        #expect(rename.name == "API-notes_v2.MD")
+        #expect(rename.title == "API Notes V2")
+        let header = "---\ntags: [a]\n---\n"
+        for (source, expected) in [
+            ("# ", "# API Notes V2"), ("# \nBody\n", "# API Notes V2\nBody\n"),
+            ("", "# API Notes V2\n\n"), (header + "Body", header + "# API Notes V2\n\nBody"),
+        ] {
+            let patch = try #require(try rename.initialHeading(in: source))
+            #expect(source.replacing(patch.range, with: patch.text) == expected)
+        }
+        #expect(try rename.initialHeading(in: "# Existing\n") == nil)
+        #expect(try rename.initialHeading(in: "Body\n\n# Existing\n") == nil)
+        #expect(FileRename(Entry(path: "Draft.md"), to: "New").title == nil)
+        #expect(FileRename(Entry(path: "Untitled.md"), to: "Untitled-2").title == nil)
+        #expect(FileRename(Entry(path: "Untitled.md"), to: "Notes.txt").title == nil)
+        #expect(FileRename(Entry(path: "A.txt"), to: "B").name == "B.txt")
+        let folder = FileRename(Entry(path: "One.md", directory: true), to: "Two")
+        #expect(folder.name == "Two")
+        #expect(folder.title == nil)
+    }
+
     @Test func formatAndContinue() throws {
         let buffer = NoteBuffer("- [x] 💎", markdown: true)
         buffer.sourceSelection = buffer.source.ns.range(of: "💎")

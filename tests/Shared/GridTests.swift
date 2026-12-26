@@ -13,6 +13,27 @@ struct GridTests {
         | Mirror | 6 | =B2*2 |
         """
 
+    @Test func tableSizesFollowStructuralEdits() {
+        var sizes = TableSizing()
+        sizes[.column(-1)] = 95
+        sizes[.column(1)] = 143
+        sizes[.row(0)] = 66
+        sizes[.row(2)] = 85
+        sizes.update("insertColumn", row: 0, column: 1, target: nil)
+        #expect(sizes[.column(1)] == nil)
+        #expect(sizes[.column(2)] == 143)
+        sizes.update("moveColumn", row: 0, column: 2, target: 0)
+        #expect(sizes[.column(0)] == 143)
+        #expect(sizes[.column(-1)] == 95)
+        sizes.update("moveRow", row: 0, column: 0, target: 2)
+        #expect(sizes[.row(1)] == 85)
+        #expect(sizes[.row(2)] == 66)
+        sizes.update("deleteRow", row: 1, column: 0, target: nil)
+        #expect(sizes[.row(1)] == 66)
+        #expect(sizes[.row(2)] == nil)
+        #expect(sizes[.column(0)] == 143)
+    }
+
     @Test func copyAndPasteRectanglesAndHeadings() throws {
         let sheet = try Sheet.read(source).edit("rowTitle", row: 0, col: 0, value: "A")
         let cells = GridSelection.cells(GridArea(1, 2, to: 0, 1))

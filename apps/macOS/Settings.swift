@@ -5,10 +5,6 @@ extension UserDefaults {
         get { bool(forKey: "confirmTrash") }
         set { set(newValue, forKey: "confirmTrash") }
     }
-    var playAlertSounds: Bool {
-        get { !bool(forKey: "muteInvalidActions") }
-        set { set(!newValue, forKey: "muteInvalidActions") }
-    }
 }
 
 /// Unhandled keys reach the end of the AppKit responder chain here.

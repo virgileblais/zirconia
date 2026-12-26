@@ -123,7 +123,7 @@ let mobile = Target.target(
         ],
     ]),
     sources: ["apps/iOS/**/*.swift", "apps/Shared/*.swift"],
-    resources: ["apps/iOS/Assets.xcassets", .folderReference(path: "apps/iOS/Starter")],
+    resources: ["apps/iOS/Assets.xcassets", "apps/iOS/InvalidAction.wav", .folderReference(path: "apps/iOS/Starter")],
     scripts: [
         .post(
             script: """
