@@ -10,6 +10,7 @@ import simd
     static func main() throws {
         checkFocus()
         try testFrontmatter()
+        testLiveListFormatting()
         if CommandLine.arguments.contains("--sidebar-only") {
             try testSearch(sidebarOnly: true)
             checkFocus()
@@ -35,6 +36,29 @@ import simd
     private static func checkFocus() {
         precondition(!(NSApp?.isRunning ?? false))
         precondition(NSApp?.windows.allSatisfy { !$0.isVisible && !$0.isKeyWindow } ?? true)
+    }
+
+    private static func testLiveListFormatting() {
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 700, height: 480))
+        let plain = "- First\n- Second\n- Third"
+        editor.load(plain, path: "List.md", live: true)
+        editor.text.setSelectedRange(NSRange(location: 0, length: editor.text.string.units))
+        editor.wrap("~~")
+        precondition(editor.source == "- ~~First~~\n- ~~Second~~\n- ~~Third~~")
+        editor.focus(editor.sourceSelection, edit: false)
+        let value = editor.text.attributedString()
+        precondition(value.string == "• First\n• Second\n• Third", value.string)
+        for bullet in ["• First", "• Second", "• Third"] {
+            let start = value.string.ns.range(of: bullet).location
+            precondition(value.attribute(.strikethroughStyle, at: start, effectiveRange: nil) == nil)
+            precondition(value.attribute(.strikethroughStyle, at: start + 2, effectiveRange: nil) != nil)
+        }
+        editor.wrap("~~")
+        precondition(editor.source == plain)
+        editor.undo.undo()
+        precondition(editor.source == "- ~~First~~\n- ~~Second~~\n- ~~Third~~")
+        editor.undo.undo()
+        precondition(editor.source == plain)
     }
 
     private static func testFrontmatter() throws {

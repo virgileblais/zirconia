@@ -33,6 +33,47 @@ import ZirconiaStorage
         }
     }
 
+    private static func testListFormatting() {
+        let plain = "- First\n  - [ ] Green 🟢\n1. Third\n\n+ Last  \n"
+        for (opening, closing, apply) in [
+            ("**", "**", { (b: NoteBuffer) in b.wrap("**") }),
+            ("*", "*", { $0.wrap("*") }),
+            ("~~", "~~", { $0.wrap("~~") }),
+            ("<u>", "</u>", { $0.wrap("<u>", "</u>") }),
+            ("==blue:", "==", { $0.highlight("blue") }),
+            ("<span style=\"color:#ff1234\">", "</span>", { $0.textColor("#ff1234") }),
+            ("<span style=\"font-family:Menlo\">", "</span>", { $0.fontFace("Menlo") }),
+        ] as [(String, String, (NoteBuffer) -> Void)] {
+            let note = NoteBuffer(plain, markdown: true)
+            note.sourceSelection = NSRange(location: 0, length: plain.units)
+            apply(note)
+            let marked = ["First", "Green 🟢", "Third", "Last"].reduce(plain) {
+                $0.replacingOccurrences(of: $1, with: opening + $1 + closing)
+            }
+            precondition(note.source == marked && note.undoDepth == 1, note.source)
+            apply(note)
+            precondition(note.source == plain, note.source)
+            note.undo()
+            precondition(note.source == marked)
+            note.undo()
+            precondition(note.source == plain)
+        }
+        let partial = NoteBuffer("- First word\n- Last word", markdown: true)
+        partial.sourceSelection = partial.source.ns.range(of: "word\n- Last")
+        partial.wrap("**")
+        precondition(partial.source == "- First **word**\n- **Last** word")
+        partial.wrap("**")
+        precondition(partial.source == "- First word\n- Last word")
+        let mixed = NoteBuffer("- **A**\n- B", markdown: true)
+        mixed.sourceSelection = NSRange(location: 0, length: mixed.source.units)
+        mixed.wrap("**")
+        precondition(mixed.source == "- **A**\n- **B**")
+        mixed.wrap("**")
+        precondition(mixed.source == "- A\n- B")
+        precondition(mixed.surroundSelection(with: "*") && mixed.surroundSelection(with: "*"))
+        precondition(mixed.source == "- **A**\n- **B**")
+    }
+
     private static func testFormattingLayout() {
         let standard = FormattingTool.standard
         let wide = FormattingLayout(tools: standard)
@@ -216,6 +257,7 @@ import ZirconiaStorage
         testHistory()
         try TextKitChecks.run()
         testListPaste()
+        testListFormatting()
         testFormattingLayout()
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("ZirconiaCheck-\(UUID().uuidString)")
         let folder = path.appendingPathComponent("Workspace")

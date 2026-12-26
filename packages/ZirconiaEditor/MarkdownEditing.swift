@@ -5,6 +5,11 @@ import ZirconiaShared
 private let listMarker = try! NSRegularExpression(
     pattern: #"^([ \t]*)(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]+(?:\[[xX ]\](?:[ \t]+|$))?|$)"#)
 
+private let inlineKinds = [
+    "**": "bold", "*": "italic", "__": "bold", "_": "italic", "~~": "strike",
+    "^": "sup", "~": "sub", "<u>": "underline", "==": "highlight", "`": "code",
+]
+
 /// TextKit implementations supply source coordinates and one undoable edit.
 /// Markdown transformations stay identical across input devices.
 package protocol MarkdownEditing: AnyObject {
@@ -100,6 +105,7 @@ extension MarkdownEditing {
         }
         let range = wrappingSelection
         guard range.length > 0 else { return false }
+        if formatList(range, kind: inlineKinds[token] ?? "", left: token, right: closing, typing: true) { return true }
         edit(
             range, with: token + source.slice(range) + closing,
             select: NSRange(location: range.location + token.units, length: range.length))
@@ -173,6 +179,7 @@ extension MarkdownEditing {
 
     private func decorate(_ kind: String, prefix: String, suffix: String) {
         let selection = sourceSelection
+        if formatList(selection, kind: kind, left: prefix, right: suffix) { return }
         let current = commandModel
         if let mark = current.spans.filter({
             $0.kind == kind && $0.start <= selection.location && $0.end >= selection.end
@@ -183,9 +190,10 @@ extension MarkdownEditing {
         {
             let content = source.slice(NSRange(location: opening.end, length: closing.start - opening.end))
             let value = prefix.isEmpty ? content : prefix + content + suffix
-            if value == source.slice(mark.range) { return }
+            let remove = value == source.slice(mark.range)
             edit(
-                mark.range, with: value, select: NSRange(location: mark.start + prefix.units, length: content.units))
+                mark.range, with: remove ? content : value,
+                select: NSRange(location: mark.start + (remove ? 0 : prefix.units), length: content.units))
         } else if !prefix.isEmpty {
             wrap(prefix, suffix)
         }
@@ -194,6 +202,7 @@ extension MarkdownEditing {
     package func wrap(_ left: String, _ right: String? = nil, placeholder: String = "text") {
         let r = sourceSelection
         let end = right ?? left
+        if let kind = inlineKinds[left], formatList(r, kind: kind, left: left, right: end) { return }
         let value = r.length > 0 ? source.slice(r) : placeholder
         let start = r.location - left.units
         if start >= 0 && r.end + end.units <= source.units
@@ -208,6 +217,85 @@ extension MarkdownEditing {
                 r, with: left + value + end, select: NSRange(location: r.location + left.units, length: value.units))
         }
     }
+
+    /// Formatting cannot cross a Markdown list boundary. Transform the selected
+    /// part of each item, then publish the whole change as one undoable edit.
+    private func formatList(
+        _ selection: NSRange, kind: String, left: String, right: String, typing: Bool = false
+    ) -> Bool {
+        guard markdown, selection.length > 0 else { return false }
+        let text = source.ns
+        var offset = text.lineRange(for: selection).location
+        var slices = [NSRange]()
+        var containsList = false
+        while offset < selection.end {
+            var end = 0
+            var bodyEnd = 0
+            text.getLineStart(nil, end: &end, contentsEnd: &bodyEnd, for: .init(location: offset, length: 0))
+            defer { offset = end }
+            let line = text.substring(with: NSRange(location: offset, length: bodyEnd - offset))
+            let marker = listMarker.firstMatch(in: line, range: .init(location: 0, length: line.units))
+            if marker != nil { containsList = true }
+            var a = max(offset + (marker?.range.length ?? 0), selection.location)
+            var b = min(bodyEnd, selection.end)
+            while a < b && (text.character(at: a) == 32 || text.character(at: a) == 9) { a += 1 }
+            while a < b && (text.character(at: b - 1) == 32 || text.character(at: b - 1) == 9) { b -= 1 }
+            if b > a { slices.append(NSRange(location: a, length: b - a)) }
+        }
+        guard containsList else { return false }
+        let model = commandModel
+        // In Live view the first and last hidden delimiter can be just
+        // outside the selection. Recover their source ranges from the parser.
+        var opens = [Int: Int]()
+        var closes = [Int: Int]()
+        var marks = [Span]()
+        var excluded = model.blocks.filter { $0.kind == "meta" }.map(\.range)
+        for span in model.spans where span.end > selection.location || span.kind == "hide" {
+            if span.kind == "hide" {
+                opens[span.start] = span.end
+                closes[span.end] = span.start
+            } else if span.kind == kind {
+                marks.append(span)
+            } else if span.kind == "codeblock" {
+                excluded.append(span.range)
+            }
+        }
+        marks.sort { $0.start < $1.start }
+        var index = 0
+        var pieces = [(range: NSRange, body: String, matches: Bool)]()
+        for slice in slices {
+            if excluded.contains(where: { $0.includes(slice.location) }) { continue }
+            while index < marks.count && marks[index].end <= slice.location { index += 1 }
+            if index < marks.count, marks[index].start <= slice.location, marks[index].end >= slice.end,
+                let start = opens[marks[index].start], let end = closes[marks[index].end], end >= start,
+                slice.location <= start && slice.end >= end
+            {
+                let range = marks[index].range
+                let body = text.substring(with: .init(location: start, length: end - start))
+                let original = text.substring(with: range)
+                pieces.append((range, typing ? original : body, original == left + body + right))
+            } else {
+                pieces.append((slice, text.substring(with: slice), false))
+            }
+        }
+        guard let first = pieces.first, let last = pieces.last else { return true }
+        let remove = left.isEmpty || (!typing && pieces.allSatisfy(\.matches))
+        var result = ""
+        var cursor = first.range.location
+        for piece in pieces {
+            result += text.substring(with: .init(location: cursor, length: piece.range.location - cursor))
+            result += remove ? piece.body : left + piece.body + right
+            cursor = piece.range.end
+        }
+        let range = NSRange(location: first.range.location, length: last.range.end - first.range.location)
+        let start = range.location + (remove ? 0 : left.units)
+        let count = result.units - (remove ? 0 : left.units + right.units)
+        if result != text.substring(with: range) {
+            edit(range, with: result, select: NSRange(location: start, length: count))
+        }
+        return true
+    }
+
     package func prefix(_ marker: String) {
         let r = source.ns.lineRange(for: sourceSelection)
         let next = Markdown.applyingPrefix(marker, to: source.slice(r))
