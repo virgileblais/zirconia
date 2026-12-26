@@ -40,6 +40,7 @@ import ZirconiaStorage
         try wait(for: "the expanded folder") { self.tree.numberOfRows == 6 }
         try testDoubleClickRename()
         try testRangeSelection()
+        try testExternalDrag()
         try testMoves()
         try testClipboard()
         try testCreationHistory()
@@ -125,6 +126,29 @@ import ZirconiaStorage
         tree.keyDown(with: key)
         precondition(!exists("A") && !exists("B") && !exists("Added.md") && !exists("C.md"))
         precondition(exists("D.md") && exists("E.md") && app.current.isEmpty)
+    }
+
+    private func testExternalDrag() throws {
+        let pdf = "Proof #1 – 色.pdf"
+        let page = NSView(frame: NSRect(x: 0, y: 0, width: 72, height: 72))
+        let data = page.dataWithPDF(inside: page.bounds)
+        try data.write(to: url(pdf))
+        app.nav.refreshRoot()
+        try wait(for: "the PDF row") { self.app.nav.row(for: pdf) != nil }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        for paths in [[pdf], ["D.md", "E.md", pdf]] {
+            board.clearContents()
+            let writers = paths.compactMap { path in
+                app.nav.outlineView(tree, pasteboardWriterForItem: tree.item(atRow: app.nav.row(for: path)!)!)
+            }
+            precondition(board.writeObjects(writers))
+            let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+            precondition(urls?.map(\.path) == paths.map { url($0).standardizedFileURL.resolvingSymlinksInPath().path })
+            precondition((try? Data(contentsOf: urls!.last!)) == data && app.nav.dragSources(from: board) == paths)
+        }
+        board.clearContents()
+        precondition(board.writeObjects([url(pdf) as NSURL]) && app.nav.dragSources(from: board) == nil)
     }
 
     private func testMoves() throws {

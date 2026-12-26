@@ -269,7 +269,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         tree.delegate = self
         tree.registerForDraggedTypes([dragType])
         tree.setDraggingSourceOperationMask(.move, forLocal: true)
-        tree.setDraggingSourceOperationMask([], forLocal: false)
+        tree.setDraggingSourceOperationMask(.copy, forLocal: false)
         tree.target = self
         tree.action = #selector(pick)
         tree.context = { [weak self] in self?.context?($0) }
@@ -738,11 +738,14 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         }
     }
 
-    // Only accept local rows from this outline. File URLs from Finder belong
-    // to attachment import, and must never be treated as a move.
+    // Offer one standard file URL per row to other apps. Only this outline
+    // can use the private identifier to perform a move inside the vault.
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
-        guard !isRenaming, let node = item as? TreeNode, node !== root else { return nil }
+        guard !isRenaming, let vault, let node = item as? TreeNode, node !== root,
+            let source = FileTarget(node.entry, in: vault)
+        else { return nil }
         let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(source.url.absoluteString, forType: .fileURL)
         pasteboardItem.setString(node.entry.path, forType: dragType)
         return pasteboardItem
     }
