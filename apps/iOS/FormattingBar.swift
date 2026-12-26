@@ -5,16 +5,13 @@ import ZirconiaShared
 import ZirconiaStorage
 
 extension FormattingTool {
-    static var touchOrder: [Self] {
-        [
-            .text, .bold, .italic, .underline, .list, .link, .highlight, .attachment, .separator, .table, .quote,
-            .callout, .code,
-            .strike,
-            .font, .textColor, .subscriptText, .superscript, .divider, .mermaid, .codeBlock, .width,
-        ]
+    static var defaults: String { standard.map(\.rawValue).joined(separator: ",") }
+    static func decode(_ value: String) -> [Self] {
+        let previous =
+            "text,bold,italic,list,link,highlight,attachment,separator,table,quote,callout,code,strike,"
+            + "font,textColor,subscriptText,superscript,divider,mermaid,codeBlock,width"
+        return value == previous ? standard : restore(value.components(separatedBy: ","))
     }
-    static var defaults: String { touchOrder.map(\.rawValue).joined(separator: ",") }
-    static func decode(_ value: String) -> [Self] { restore(value.components(separatedBy: ",")) }
 }
 
 struct FormattingBar: View {
@@ -174,8 +171,7 @@ struct FormatMenu: View {
             ForEach(
                 [
                     FormattingTool.text, .list, .quote, .bold, .italic, .underline, .highlight, .strike, .code, .font,
-                    .textColor,
-                    .superscript, .subscriptText,
+                    .textColor, .superscript, .subscriptText, .width,
                 ], id: \.rawValue
             ) { item in
                 ToolButton(item: item, space: space, buffer: buffer, inMenu: true)
