@@ -109,6 +109,10 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
     private var lastReveal: Int?
     private var gridDrag: (row: Int, col: Int, move: Bool)?
     private var highlight: GridSelection?
+    private lazy var resizeGesture = UIPanGestureRecognizer(target: self, action: #selector(resize))
+    private lazy var fitGesture = UITapGestureRecognizer(target: self, action: #selector(fitBorder))
+    private var resizeStart: (edge: TableSizing.Edge, point: CGPoint, length: CGFloat)?
+    private let guide = UIView()
 
     init(_ data: TableSurface) {
         self.data = data
@@ -125,7 +129,19 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
         if editor != nil {
             let drag = UILongPressGestureRecognizer(target: self, action: #selector(track))
             drag.minimumPressDuration = 0.3
+            drag.delegate = self
             addGestureRecognizer(drag)
+            fitGesture.numberOfTapsRequired = 2
+            fitGesture.delegate = self
+            addGestureRecognizer(fitGesture)
+            tap.require(toFail: fitGesture)
+            resizeGesture.maximumNumberOfTouches = 1
+            resizeGesture.delegate = self
+            addGestureRecognizer(resizeGesture)
+            panGestureRecognizer.require(toFail: resizeGesture)
+            guide.isUserInteractionEnabled = false
+            guide.backgroundColor = .azure
+            guide.layer.zPosition = 10
         }
         update(data)
     }
@@ -156,6 +172,17 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
             DispatchQueue.main.async { [weak self] in self?.revealSelection() }
         }
     }
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === resizeGesture, let start = resizeStart else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        let delta = resizeGesture.translation(in: window)
+        switch start.edge {
+        case .row: return abs(delta.y) >= abs(delta.x)
+        case .column: return abs(delta.x) >= abs(delta.y)
+        }
+    }
+
     override var canBecomeFirstResponder: Bool { editor != nil }
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -306,6 +333,68 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
             highlight = nil
             refresh()
         default: break
+        }
+    }
+}
+
+extension SheetCollection: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        let edge = grid.border(at: touch.location(in: self), in: bounds, precise: touch.type != .direct)
+        if recognizer === fitGesture { return edge != nil }
+        if recognizer === resizeGesture {
+            // Use the initial touch. By the time UIKit recognizes a pan,
+            // the finger has usually left the divider.
+            resizeStart = edge.map { ($0, touch.location(in: window), grid.size(of: $0)) }
+            return edge != nil
+        }
+        if recognizer is UILongPressGestureRecognizer { return edge == nil }
+        return true
+    }
+
+    @objc private func fitBorder(_ gesture: UITapGestureRecognizer) {
+        guard let edge = grid.border(at: gesture.location(in: self), in: bounds, precise: false) else { return }
+        editor?.fit(edge)
+    }
+
+    @objc private func resize(_ gesture: UIPanGestureRecognizer) {
+        guard let editor, let start = resizeStart else { return }
+        switch gesture.state {
+        case .began:
+            guard editor.commit() else {
+                resizeStart = nil
+                return
+            }
+            editor.focus = false
+            addSubview(guide)
+        case .changed, .ended: break
+        case .cancelled, .failed:
+            grid.resize(start.edge, to: editor.sizing[start.edge])
+            guide.removeFromSuperview()
+            resizeStart = nil
+            return
+        default: return
+        }
+        let point = gesture.location(in: window)
+        let delta: CGFloat
+        switch start.edge {
+        case .row: delta = point.y - start.point.y
+        case .column: delta = point.x - start.point.x
+        }
+        let size = SheetMetrics.constrained(start.length + delta, edge: start.edge, viewport: bounds.size)
+        grid.resize(start.edge, to: size)
+        layoutIfNeeded()
+        switch start.edge {
+        case .row(let r):
+            let bottom = r < 0 ? bounds.minY + grid.header : grid.header + grid.vertical.start(r + 1)
+            guide.frame = CGRect(x: bounds.minX, y: bottom - 1, width: bounds.width, height: 2)
+        case .column(let c):
+            let right = c < 0 ? bounds.minX + grid.gutter : grid.gutter + grid.horizontal.start(c + 1)
+            guide.frame = CGRect(x: right - 1, y: bounds.minY, width: 2, height: bounds.height)
+        }
+        if gesture.state == .ended {
+            editor.sizing[start.edge] = size
+            guide.removeFromSuperview()
+            resizeStart = nil
         }
     }
 }

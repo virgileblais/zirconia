@@ -129,3 +129,46 @@ final class SheetLayout: UICollectionViewLayout {
         }
     }
 }
+
+extension SheetLayout {
+    func border(at point: CGPoint, in bounds: CGRect, precise: Bool) -> TableSizing.Edge? {
+        let left = max(0, bounds.minX) + gutter
+        let top = max(0, bounds.minY) + header
+        let radius: CGFloat = precise ? 5 : 10
+        guard point.x <= horizontal.total + gutter + radius, point.y <= vertical.total + header + radius else {
+            return nil
+        }
+        func closest(_ p: CGFloat, _ axis: SheetAxis, _ inset: CGFloat, _ pinned: CGFloat) -> (Int, CGFloat) {
+            var result = (-1, abs(p - pinned))
+            let index = axis.index(at: p - inset)
+            for cell in [index - 1, index] where cell >= 0 && cell < axis.count {
+                let end = inset + axis.start(cell + 1)
+                if end > pinned, abs(end - p) < result.1 { result = (cell, abs(end - p)) }
+            }
+            return result
+        }
+        let (column, dx) = closest(point.x, horizontal, gutter, left)
+        let (row, dy) = closest(point.y, vertical, header, top)
+        // Wider handles in the headers. Leave most of each data cell for
+        // selecting, moving ranges and scrolling with a finger.
+        let body: CGFloat = precise ? 3 : 4
+        let x = dx <= (point.y <= top ? radius : body)
+        let y = dy <= (point.x <= left ? radius : body)
+        if x && (!y || dx <= dy) { return .column(column) }
+        return y ? .row(row) : nil
+    }
+
+    func size(of edge: TableSizing.Edge) -> CGFloat {
+        switch edge {
+        case .column(let c): return c < 0 ? gutter : horizontal.length(c)
+        case .row(let r): return r < 0 ? header : vertical.length(r)
+        }
+    }
+
+    func resize(_ edge: TableSizing.Edge, to length: CGFloat?) {
+        guard sizing[edge] != length else { return }
+        sizing[edge] = length
+        preparedWidth = nil
+        invalidateLayout()
+    }
+}

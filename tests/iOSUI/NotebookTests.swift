@@ -411,6 +411,28 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(element("grid.B1").waitForExistence(timeout: 7))
     }
 
+    func testDragAndFitTableDividers() {
+        openTable()
+        let first = element("grid.A1")
+        let before = first.frame.size
+        let column = element("grid.Column A")
+        let row = element("grid.Row 1")
+        let right = column.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5))
+        let bottom = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))
+        right.press(forDuration: 0.08, thenDragTo: right.withOffset(CGVector(dx: 35, dy: 0)))
+        bottom.press(forDuration: 0.08, thenDragTo: bottom.withOffset(CGVector(dx: 0, dy: 35)))
+        XCTAssertEqual(first.frame.width, before.width + 35, accuracy: 4)
+        XCTAssertEqual(first.frame.height, before.height + 35, accuracy: 4)
+        XCTAssertEqual(element("grid.B1").frame.height, first.frame.height, accuracy: 1)
+        XCTAssertEqual(element("grid.A2").frame.width, first.frame.width, accuracy: 1)
+        column.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).doubleTap()
+        XCTAssertLessThan(first.frame.width, before.width)
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)).doubleTap()
+        XCTAssertEqual(first.frame.height, before.height, accuracy: 1)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertFalse(button("grid.undo").isEnabled)
+    }
+
     func testFitTablePersistsInTheOpenNote() {
         openTable()
         let first = element("grid.A1")
