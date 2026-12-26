@@ -183,7 +183,13 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
     }
     private(set) var projection = Projection(source: "", model: Markdown(), live: false, active: nil, folded: [])
     private(set) var folds = Set<Int>()
-    private(set) var large = false
+    private(set) var large = false {
+        didSet {
+            // Estimated line heights make the document grow during momentum
+            // scrolling. Reserve lazy layout for oversized source-only files.
+            if large != oldValue { text.layoutManager?.allowsNonContiguousLayout = large }
+        }
+    }
     var fontSize: CGFloat = 16.5
     var fullWidth = false { didSet { if oldValue != fullWidth { needsLayout = true } } }
     var sourceSelection: NSRange {
@@ -225,7 +231,7 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         let container = NSTextContainer(containerSize: NSSize(width: 640, height: CGFloat.greatestFiniteMagnitude))
         storage.addLayoutManager(layout)
         layout.addTextContainer(container)
-        layout.allowsNonContiguousLayout = true
+        layout.allowsNonContiguousLayout = false
         layout.usesFontLeading = true
         container.widthTracksTextView = true
         container.lineFragmentPadding = 0
@@ -336,6 +342,9 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         super.layout()
         guard bounds.width > 0, !updating else { return }
         let changed = setInsets()
+        if changed, !large, let container = text.textContainer {
+            text.layoutManager?.ensureLayout(for: container)
+        }
         let resizedMedia = abs(lastMediaHeight - viewportHeight) > 1 && embeds.contains { $0 is EmbedWidget }
         if (changed && !activeBlocks.isEmpty) || resizedMedia {
             repaint?.cancel()
@@ -388,7 +397,8 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         let w = max(100, scroll.contentSize.width)
         let horizontal = fullWidth ? 22 : max(w < 560 ? 22 : 42, (w - (live ? 760 : 980)) / 2)
         let next = max(60, w - 2 * horizontal)
-        text.textContainerInset = NSSize(width: floor(horizontal), height: live ? 23 : 19)
+        let inset = NSSize(width: floor(horizontal), height: live ? 23 : 19)
+        if text.textContainerInset != inset { text.textContainerInset = inset }
         let changed = abs(lastWidth - next) > 1
         lastWidth = next
         return changed
@@ -560,14 +570,15 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         let shown = projection.visibleRange(raw).clamped(to: attributed.length)
         text.setSelectedRange(shown)
         setTypingStyle(at: raw.location)
-        // TextKit can lay out ordinary documents incrementally. Embedded views
-        // need actual glyph positions, so complete layout only in that case.
-        if !large, !placements.isEmpty, let manager = text.layoutManager, let container = text.textContainer {
+        // Establish the full scroll range before the first scroll event.
+        if !large, let manager = text.layoutManager, let container = text.textContainer {
             manager.ensureLayout(for: container)
             timing.mark("Layout text")
-            let height = ceil(manager.usedRect(for: container).maxY + 2 * text.textContainerInset.height + 44)
-            text.setFrameSize(
-                NSSize(width: max(1, scroll.contentSize.width), height: max(height, viewportHeight)))
+            if !placements.isEmpty {
+                let height = ceil(manager.usedRect(for: container).maxY + 2 * text.textContainerInset.height + 44)
+                text.setFrameSize(
+                    NSSize(width: max(1, scroll.contentSize.width), height: max(height, viewportHeight)))
+            }
             for (i, widget, size) in placements {
                 let glyph = manager.glyphIndexForCharacter(at: i)
                 let rect = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)

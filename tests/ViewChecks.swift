@@ -27,6 +27,7 @@ import simd
         try testTableInput()
         try testTableInsideNote()
         testCaret()
+        testStableScrolling()
         testHeadingTransitions()
         testWorkspace()
         try FileTreeChecks().run()
@@ -770,6 +771,31 @@ import simd
         RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         precondition(editor.suggestions.answer == nil && editor.source == "2*3=")
         checkFocus()
+    }
+
+    private static func testStableScrolling() {
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 800, height: 610))
+        let source = (0..<130).map {
+            "## Section \($0)\n\n- One\n- Two\n- Three\n\n" + String(repeating: "wrapped text ", count: 13) + "\n\n"
+        }.joined()
+        editor.load(source, path: "Scrolling.md", live: true)
+        let scroll = editor.scroll
+        let text = editor.text
+        let clip = scroll.contentView
+        for width: CGFloat in [800, 540] {
+            editor.setFrameSize(NSSize(width: width, height: 610))
+            editor.layoutSubtreeIfNeeded()
+            let height = text.frame.height
+            precondition(height > 10000)
+            for fraction in [0, 0.25, 0.73, 0.93, 0.97, 0.99, 0.999, 1, 0.3, 0] {
+                let target = (height - clip.frame.height) * fraction
+                clip.scroll(to: NSPoint(x: 0, y: target))
+                scroll.reflectScrolledClipView(clip)
+                text.layoutManager!.ensureLayout(forBoundingRect: scroll.documentVisibleRect, in: text.textContainer!)
+                precondition(text.frame.height == height, "Scroll range changed while decelerating")
+                precondition(abs(scroll.documentVisibleRect.minY - target) <= 1)
+            }
+        }
     }
 
     private static func testCaret() {
