@@ -57,6 +57,30 @@ final class WritingTests: XCTestCase {
         return editor
     }
 
+    func testInvalidActionFeedbackRespectsTheSetting() async throws {
+        let name = "ZirconiaTest." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let view = try await open("Unchanged")
+        var count = 0
+        view.invalidAction = InvalidAction(preferences: defaults) { _ in count += 1 }
+        view.selectedRange = NSRange(location: 0, length: 0)
+        XCTAssertTrue(defaults.playAlertSounds)
+        view.deleteBackward()
+        view.copy(nil)
+        XCTAssertFalse(view.textView(view, shouldChangeTextIn: view.selectedRange, replacementText: "\0"))
+        XCTAssertEqual(count, 3)
+        defaults.playAlertSounds = false
+        view.deleteBackward()
+        view.cut(nil)
+        XCTAssertFalse(view.textView(view, shouldChangeTextIn: view.selectedRange, replacementText: "\0"))
+        XCTAssertEqual(count, 3)
+        XCTAssertEqual(tab.buffer?.source, "Unchanged")
+        defaults.playAlertSounds = true
+        view.deleteBackward()
+        XCTAssertEqual(count, 4)
+    }
+
     func testTableSizingIsLocalAndTracksUndoOfStructuralEdits() async throws {
         let source = "| Color | Value |\n| --- | ---: |\n| Red | 650 |\n| Blue | 470 |\n"
         _ = try await open(source)

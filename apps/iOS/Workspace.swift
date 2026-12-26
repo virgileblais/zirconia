@@ -18,7 +18,7 @@ enum Panel: Identifiable {
     var id: String { String(describing: self) }
     var isLarge: Bool {
         switch self {
-        case .table, .replaceFolder, .customize, .font, .callout, .diagram, .icon, .info: return true
+        case .table, .replaceFolder, .customize, .font, .callout, .diagram, .icon, .info, .settings: return true
         default: return false
         }
     }

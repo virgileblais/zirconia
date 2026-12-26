@@ -740,6 +740,28 @@ final class NotebookTests: XCTestCase {
         waitForText("tags: [optics, light]")
     }
 
+    func testInvalidActionSoundPersists() {
+        func setting() -> XCUIElement {
+            button("document.more").tap()
+            button("Settings").tap()
+            let toggle = app.switches["settings.invalidActionSound"].firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 6))
+            return toggle
+        }
+        let toggle = setting()
+        let original = toggle.value as? String
+        XCTAssertTrue(original == "0" || original == "1")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertNotEqual(toggle.value as? String, original)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(editor.waitForExistence(timeout: 16))
+        let restored = setting()
+        XCTAssertEqual(restored.value as? String, original == "0" ? "1" : "0")
+        restored.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(restored.value as? String, original)
+    }
+
     func testPropertiesAndPath() {
         button("document.menu").tap()
         button("File Details").tap()

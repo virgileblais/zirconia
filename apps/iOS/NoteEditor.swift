@@ -37,6 +37,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     private(set) weak var space: Workspace?
     private(set) weak var tab: NoteTab?
     private(set) var buffer: NoteBuffer!
+    var invalidAction = InvalidAction()
     private var projection = Projection(source: "", model: Markdown(), live: false, active: nil, folded: [])
     private var style = EditorStyle(size: 17, live: false)
     private var wide = false
@@ -348,7 +349,8 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         }
         let shift = key.modifierFlags.contains(.shift)
         switch key.input {
-        case "z": space.undo(redo: shift)
+        case "z":
+            if shift ? tab.hasRedo : tab.hasUndo { space.undo(redo: shift) } else { invalidAction.signal() }
         case "b": space.format(.bold)
         case "i": space.format(.italic)
         case "u": space.format(.underline)
@@ -362,6 +364,24 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
             if !buffer.indentList(outdent: shift), !shift { insertText("\t") }
         default: break
         }
+    }
+
+    override func deleteBackward() {
+        if markedTextRange == nil && selectedRange == NSRange(location: 0, length: 0) {
+            invalidAction.signal()
+            return
+        }
+        super.deleteBackward()
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.count == 1, presses.first?.key?.keyCode == .keyboardDeleteForward,
+            markedTextRange == nil, selectedRange.location == textStorage.length
+        {
+            invalidAction.signal()
+            return
+        }
+        super.pressesBegan(presses, with: event)
     }
 
     override var undoManager: UndoManager? { nil }
@@ -383,7 +403,10 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     }
 
     override func copy(_ sender: Any?) {
-        guard let buffer, selectedRange.length > 0 else { return }
+        guard let buffer, selectedRange.length > 0 else {
+            invalidAction.signal()
+            return
+        }
         let range = copyRange()
         UIPasteboard.general.string = buffer.source.slice(range)
     }
@@ -392,7 +415,10 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         return style.live ? buffer.commandModel.includingFormatting(exact) : exact
     }
     override func cut(_ sender: Any?) {
-        guard selectedRange.length > 0 else { return }
+        guard selectedRange.length > 0 else {
+            invalidAction.signal()
+            return
+        }
         let range = copyRange()
         copy(sender)
         buffer.replace(range, with: "")
@@ -418,7 +444,10 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         guard let buffer, !rendering else { return true }
         requested = nil
-        guard !text.utf8.contains(0) else { return false }
+        guard !text.utf8.contains(0) else {
+            invalidAction.signal()
+            return false
+        }
         guard markedTextRange == nil else { return true }
         if range == selectedRange {
             if text == "\n" || text == "\t", tab?.suggestions.accept(buffer) == true { return false }
@@ -445,6 +474,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         guard !rendering, let buffer else { return }
         defer { requested = nil }
         if patches.contains(where: { $0.text.utf8.contains(0) }) {
+            invalidAction.signal()
             patches.removeAll(keepingCapacity: true)
             buffer.finishParsing()
             render(scroll: false)

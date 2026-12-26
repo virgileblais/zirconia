@@ -480,6 +480,7 @@ struct Preferences: View {
     @AppStorage("appearance") var appearance = 0
     @AppStorage("pointSize") var pointSize = 17.0
     @AppStorage("confirmTrash") var confirmTrash = false
+    @AppStorage(UserDefaults.muteInvalidActionsKey) private var muteInvalidActions = false
     var body: some View {
         Form {
             Section("Reading") {
@@ -491,8 +492,15 @@ struct Preferences: View {
                 Stepper("Text Size · \(Int(pointSize))", value: $pointSize, in: 13...28)
                 Text("The quick brown fox jumps over the lazy dog.").font(.system(size: pointSize))
             }
-            Section("Files") {
+            Section("Actions") {
                 Toggle("Ask Before Moving to Trash", isOn: $confirmTrash)
+                Toggle(
+                    "Play a sound for invalid actions",
+                    isOn: Binding(
+                        get: { !muteInvalidActions }, set: { muteInvalidActions = !$0 }
+                    )
+                )
+                .accessibilityIdentifier("settings.invalidActionSound")
             }
         }.navigationTitle("Settings")
     }
