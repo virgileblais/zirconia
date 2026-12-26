@@ -19,6 +19,43 @@ private struct ListPiece {
     var after = ""
 }
 
+extension SelectionFormatting {
+    /// A selection can start inside one style and end outside it. Leave
+    /// the unpaired delimiter between runs, just like the list markers.
+    fileprivate func listSlices(_ lines: [NSRange], in text: NSString, applying kind: String) -> [NSRange] {
+        var gaps = [NSRange]()
+        for span in wrappers where span.kind != kind {
+            if span.start < range.location, span.end <= range.end, let end = closes[span.end] {
+                gaps.append(NSRange(location: end, length: span.end - end))
+            }
+            if span.start >= range.location, span.end > range.end, let start = opens[span.start] {
+                gaps.append(NSRange(location: span.start, length: start - span.start))
+            }
+        }
+        gaps.sort { $0.location < $1.location }
+        var slices = [NSRange]()
+        func append(_ start: Int, _ end: Int) {
+            var a = start
+            var b = end
+            while a < b && (text.character(at: a) == 32 || text.character(at: a) == 9) { a += 1 }
+            while a < b && (text.character(at: b - 1) == 32 || text.character(at: b - 1) == 9) { b -= 1 }
+            if b > a { slices.append(NSRange(location: a, length: b - a)) }
+        }
+        var gap = 0
+        for line in lines {
+            var start = max(line.location, range.location)
+            let end = min(line.end, range.end)
+            while gap < gaps.count && gaps[gap].location < end {
+                append(start, gaps[gap].location)
+                start = max(start, gaps[gap].end)
+                gap += 1
+            }
+            append(start, end)
+        }
+        return slices
+    }
+}
+
 /// TextKit implementations supply source coordinates and one undoable edit.
 /// Markdown transformations stay identical across input devices.
 package protocol MarkdownEditing: AnyObject {
@@ -253,32 +290,13 @@ extension MarkdownEditing {
         // The visible selection may leave only the outermost opening and
         // closing delimiters behind. Include complete inline runs so a new
         // style nests around them on every line instead of crossing them.
-        let selected = model.includingFormatting(selection, inlineOnly: true)
-        var slices = [NSRange]()
-        for line in lines {
-            var a = max(line.location, selected.location)
-            var b = min(line.end, selected.end)
-            while a < b && (text.character(at: a) == 32 || text.character(at: a) == 9) { a += 1 }
-            while a < b && (text.character(at: b - 1) == 32 || text.character(at: b - 1) == 9) { b -= 1 }
-            if b > a { slices.append(NSRange(location: a, length: b - a)) }
-        }
-        // In Live view the first and last hidden delimiter can be just
-        // outside the selection. Recover their source ranges from the parser.
-        var opens = [Int: Int]()
-        var closes = [Int: Int]()
-        var marks = [Span]()
+        let selectionInfo = SelectionFormatting(selection, in: model, inlineOnly: true)
+        let slices = selectionInfo.listSlices(lines, in: text, applying: kind)
+        let opens = selectionInfo.opens
+        let closes = selectionInfo.closes
+        let marks = selectionInfo.wrappers.filter { $0.kind == kind }.sorted { $0.start < $1.start }
         var excluded = model.blocks.filter { $0.kind == "meta" }.map(\.range)
-        for span in model.spans where span.end > selected.location || span.kind == "hide" {
-            if span.kind == "hide" {
-                opens[span.start] = span.end
-                closes[span.end] = span.start
-            } else if span.kind == kind {
-                marks.append(span)
-            } else if span.kind == "codeblock" {
-                excluded.append(span.range)
-            }
-        }
-        marks.sort { $0.start < $1.start }
+        excluded += model.spans.compactMap { $0.kind == "codeblock" ? $0.range : nil }
         excluded.sort { $0.location < $1.location }
         var index = 0
         var skip = 0

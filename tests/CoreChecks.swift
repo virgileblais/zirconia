@@ -90,21 +90,39 @@ import ZirconiaStorage
             // Reuse the selection left by the first action. Its two outer
             // delimiters are hidden in Live view, but still part of the item.
             for (other, _, _, combine) in styles where kind != other {
-                let list = NoteBuffer("- One\n- Two\n- Three", markdown: true)
+                let list = NoteBuffer("- One two\n- Three\n- Four five", markdown: true)
                 list.sourceSelection = NSRange(location: 0, length: list.source.units)
                 apply(list)
                 let first = list.source
-                combine(list)
-                let model = list.commandModel
-                let view = Projection(source: list.source, model: model, live: true, active: nil, folded: [])
-                precondition(view.display == "• One\n• Two\n• Three", list.source)
-                for name in [kind, other] {
-                    precondition(model.spans.filter { $0.kind == name }.count == 3, list.source)
+                for partial in [false, true] {
+                    if partial {
+                        list.sourceSelection = NSUnionRange(first.ns.range(of: "two"), first.ns.range(of: "Four"))
+                    }
+                    combine(list)
+                    let model = list.commandModel
+                    let view = Projection(source: list.source, model: model, live: true, active: nil, folded: [])
+                    precondition(view.display == "• One two\n• Three\n• Four five", list.source)
+                    for name in [kind, other] {
+                        precondition(model.spans.filter { $0.kind == name }.count == 3, list.source)
+                    }
+                    let start = list.source.ns.range(of: "One").location
+                    let end = list.source.ns.range(of: "five").location
+                    for offset in [start, end] {
+                        precondition(model.spans.contains { $0.kind == other && $0.range.includes(offset) } == !partial)
+                    }
+                    combine(list)
+                    precondition(list.source == first, list.source)
                 }
-                combine(list)
-                precondition(list.source == first, list.source)
             }
         }
+        let crossing = "- **One two** plain\n- plain **Three four**"
+        let selection = NoteBuffer(crossing, markdown: true)
+        selection.sourceSelection = crossing.ns.range(of: "two** plain\n- plain **Three")
+        selection.wrap("~~")
+        precondition(
+            selection.source == "- **One ~~two~~** ~~plain~~\n- ~~plain~~ **~~Three~~ four**", selection.source)
+        selection.wrap("~~")
+        precondition(selection.source == crossing)
         let partial = NoteBuffer("- First word\n- Last word", markdown: true)
         partial.sourceSelection = partial.source.ns.range(of: "word\n- Last")
         partial.wrap("**")
