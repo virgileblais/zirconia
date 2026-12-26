@@ -116,8 +116,7 @@ package struct Projection {
                 switch span.kind {
                 case "hide", "blockID", "mathMarker": replacement = ""
                 case "bullet": replacement = "•"
-                case "task": replacement = "\u{fffc}"
-                case "rule": replacement = "───────────────────────────"
+                case "task", "rule": replacement = "\u{fffc}"
                 default: continue
                 }
                 edits.append(Change(span.range, replacement, span.kind))

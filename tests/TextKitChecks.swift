@@ -11,6 +11,7 @@ enum TextKitChecks {
         for size: CGFloat in [13, 16.5, 24] {
             let style = EditorStyle(size: size, live: true)
             try checkTasks(style)
+            try checkRules(style)
             try checkStyles(style)
             for source in ["# Test\n\n\n\nBody", "Body\n\n\n", "\n\n# To Do", "- Test\n\nBody", "\n\n\n"] {
                 let model = try Markdown.parse(source)
@@ -36,6 +37,30 @@ enum TextKitChecks {
         }
         precondition(NSApp == nil)
         print("TextKit checks passed without a window")
+    }
+
+    private static func checkRules(_ style: EditorStyle) throws {
+        let source = "Above\n\n---\n\nBelow"
+        let model = try Markdown.parse(source)
+        let projected = Projection(source: source, model: model, live: true, active: nil, folded: [])
+        let rule = projected.changes.first { $0.kind == "rule" }!
+        precondition(rule.visible.length == 1 && source.slice(projected.rawRange(rule.visible)) == "---")
+        let value = style.styled(projection: projected, model: model, active: nil, markdown: true, ext: "md")
+        let storage = NSTextStorage(attributedString: value)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer()
+        container.lineFragmentPadding = 0
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        for width: CGFloat in [175, 730, 420] {
+            container.containerSize = NSSize(width: width, height: 2000)
+            layout.ensureLayout(for: container)
+            let glyph = layout.glyphIndexForCharacter(at: rule.visible.location)
+            let rect = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+            guard abs(rect.width - width) <= 1 else { throw AppError("Rule uses \(rect.width) of \(width) points") }
+        }
+        let editing = Projection(source: source, model: model, live: true, active: rule.raw, folded: [])
+        precondition(editing.display == source)
     }
 
     private static func checkStyles(_ style: EditorStyle) throws {
