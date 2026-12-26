@@ -409,7 +409,14 @@ import simd
             tree.mouseDown(with: event(center, .command))
             precondition(opened.last == path)
             tree.selectRowIndexes([nav.row(for: "Color.md")!], byExtendingSelection: false)
-            for x in [cell.minX - 1, cell.maxX + 1] {
+            for x in [CGFloat(11), cell.minX - 1, cell.maxX + 1, tree.bounds.maxX - 11] {
+                let padding = NSPoint(x: x, y: cell.midY)
+                _ = tree.menu(for: event(padding))
+                precondition(targets == [path])
+                tree.mouseDown(with: event(padding, .command))
+                precondition(opened.last == path)
+            }
+            for x in [CGFloat(2), 9, tree.bounds.maxX - 9, tree.bounds.maxX - 2] {
                 let outside = NSPoint(x: x, y: cell.midY)
                 precondition(tree.row(at: outside) == row)
                 _ = tree.menu(for: event(outside))
@@ -420,7 +427,7 @@ import simd
                 precondition(nav.selectedEntries.map(\.path) == ["Color.md"])
             }
         }
-        precondition(opened == ["Light.md", "One/Two/Deep.md"])
+        precondition(opened == Array(repeating: "Light.md", count: 5) + Array(repeating: "One/Two/Deep.md", count: 5))
 
         let last = tree.frameOfCell(atColumn: 0, row: nav.row(for: "Light.md")!)
         let inside = NSPoint(x: last.midX, y: last.midY)
@@ -447,7 +454,7 @@ import simd
         let other = tree.frameOfCell(atColumn: 0, row: nav.row(for: "One/Two/Deep.md")!)
         let anotherNode = NSPoint(x: other.midX, y: other.midY)
         for point in [
-            NSPoint(x: last.minX - 1, y: last.midY), NSPoint(x: last.maxX + 1, y: last.midY),
+            NSPoint(x: 9, y: last.midY), NSPoint(x: tree.bounds.maxX - 9, y: last.midY),
             NSPoint(x: last.midX, y: last.maxY + 10), NSPoint(x: tree.bounds.maxX + 120, y: last.midY),
             NSPoint(x: last.midX, y: -40), anotherNode,
         ] {

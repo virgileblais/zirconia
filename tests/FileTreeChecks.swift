@@ -38,12 +38,34 @@ import ZirconiaStorage
         try wait(for: "the file tree") { self.tree.numberOfRows == 5 }
         app.nav.expandFolders(["A"])
         try wait(for: "the expanded folder") { self.tree.numberOfRows == 6 }
+        try testDoubleClickRename()
         try testRangeSelection()
         try testMoves()
         try testClipboard()
         try testCreationHistory()
         try testCreationSafety()
         print("File tree checks passed")
+    }
+
+    private func testDoubleClickRename() throws {
+        for path in ["A/Child.md", "A", "C.md"] {
+            let row = app.nav.row(for: path)!
+            let cell = tree.view(atColumn: 0, row: row, makeIfNecessary: true) as! FileRow
+            cell.layoutSubtreeIfNeeded()
+            let point = NSPoint(x: cell.name.frame.minX + 3, y: cell.name.frame.midY)
+            let doubleClick = NSEvent.mouseEvent(
+                with: .leftMouseDown, location: cell.convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: app.window.windowNumber,
+                context: nil, eventNumber: 2, clickCount: 2, pressure: 1)!
+            tree.mouseDown(with: doubleClick)
+            guard app.nav.renamingPath == path, let editor = app.window.firstResponder as? NSTextView,
+                editor.isFieldEditor
+            else { throw AppError("Double-click did not edit \(path)") }
+            precondition(
+                editor.string.slice(editor.selectedRange()) == path.ns.lastPathComponent.ns.deletingPathExtension)
+            app.nav.cancelRename()
+            precondition(!app.nav.isRenaming && exists(path))
+        }
     }
 
     private func mouse(_ type: NSEvent.EventType, at path: String, shift: Bool = false) -> NSEvent {
