@@ -295,8 +295,16 @@ final class NotebookTests: XCTestCase {
         seek(to: 0.65, expected: "0:02")
         seek(to: 0.98, expected: "0:03")
         seek(to: 0.02, expected: "0:01")
-        editor.swipeUp()
-        XCTAssertTrue(button("web.load").isHittable)
+        // A swipe through the center can scroll the PDF instead of the note.
+        // Start in the text margin and wait for the consent control to settle.
+        let load = app.buttons["web.load"].firstMatch
+        if !load.exists || !load.isHittable {
+            let edge = 1 - 12 / editor.frame.width
+            let start = editor.coordinate(withNormalizedOffset: CGVector(dx: edge, dy: 0.88))
+            let end = editor.coordinate(withNormalizedOffset: CGVector(dx: edge, dy: 0.14))
+            start.press(forDuration: 0.06, thenDragTo: end)
+        }
+        XCTAssertEqual(visibleButton("web.load").label, "Load Website")
         screenshot("Web consent")
     }
 
@@ -452,9 +460,52 @@ final class NotebookTests: XCTestCase {
         waitForText("**text**")
         shortcut("t")
         XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+        _ = visibleButton("New Note")
         shortcut("[", shift: true)
         waitForText("Violet")
         shortcut("p")
+        XCTAssertTrue(app.textFields["quick.input"].firstMatch.waitForExistence(timeout: 7))
+    }
+
+    func testSwitchTabsWhileTyping() {
+        // Start with touch to isolate tab switching from the launch-time
+        // New Note shortcut exercised by testKeyboardShortcuts.
+        visibleButton("new.note").tap()
+        waitForText("# ")
+        XCTAssertTrue(app.buttons["writing.done"].waitForExistence(timeout: 6))
+        // Check the exact draft, including the ordinary t characters.
+        let draft = "Blue\n\nLapis test."
+        editor.typeText(draft)
+        waitForValue(draft, of: editor)
+        XCTAssertTrue(app.buttons["writing.done"].exists)
+
+        if #available(iOS 27, *) {
+            XCUIElement.perform(withKeyModifiers: .command) {
+                editor.typeKey("t", modifierFlags: [])
+            }
+            XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+            shortcut("[", shift: true)
+            waitForValue(draft, of: editor)
+            shortcut("p")
+        } else {
+            // While the keyboard is up, XCUITest on 26.5 delivers a plain t
+            // even with Command held. Exercise the touch route here. The
+            // hosted test dispatches both shortcuts after typing on every OS.
+            button("document.more").tap()
+            button("New Tab").tap()
+            XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+            // A compact blank tab shows Files. A wide one shows the reader.
+            let tabs = app.buttons["tabs"].firstMatch
+            if tabs.exists && tabs.isHittable {
+                tabs.tap()
+            } else {
+                visibleButton("Tabs").tap()
+            }
+            XCTAssertTrue(button("tab.1").isSelected)
+            button("tab.0").tap()
+            waitForValue(draft, of: editor)
+            visibleButton("quick.open").tap()
+        }
         XCTAssertTrue(app.textFields["quick.input"].firstMatch.waitForExistence(timeout: 7))
     }
 
@@ -518,6 +569,7 @@ final class NotebookTests: XCTestCase {
         button("new.note").tap()
         waitForText("# ")
         editor.typeText("Twin\n\nOriginal")
+        waitForText("Original")
         button("writing.done").tap()
         XCTAssertTrue(title.wait(for: \.label, toEqual: "twin", timeout: 8))
         button("document.menu").tap()

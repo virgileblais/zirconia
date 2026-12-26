@@ -158,6 +158,10 @@ enum Panel: Identifiable {
             collapsed.removeAll()
         }
         let previous = active
+        // Release the outgoing editor before installing the next tab's
+        // commands. A compact navigation pop otherwise keeps the old text
+        // view focused until the transition has finished.
+        if previous !== tab { previous?.focus?(false) }
         active = tab
         tab.remember?()
         compact = tab.path.isEmpty ? .sidebar : .detail

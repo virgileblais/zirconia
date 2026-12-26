@@ -3,8 +3,49 @@ import ZirconiaCore
 import ZirconiaEditor
 import ZirconiaShared
 
-/// The root controller belongs to a single UIWindow. Attach commands there
-/// so reading, typing, and split-view browsing all have the same responder.
+extension Workspace {
+    var commandTab: NoteTab? {
+        guard let tab = active, panel == nil, !importing, !files.naming,
+            files.pendingTrash == nil, !tab.conflict || tab.kept
+        else { return nil }
+        return tab
+    }
+}
+
+/// Register each shortcut once, on the text view while editing and
+/// on the window controller while reading or browsing.
+enum TabShortcut: String, CaseIterable {
+    case new = "t"
+    case close = "w"
+    case previous = "["
+    case next = "]"
+
+    var title: String {
+        switch self {
+        case .new: "New Tab"
+        case .close: "Close Tab"
+        case .previous: "Previous Tab"
+        case .next: "Next Tab"
+        }
+    }
+
+    var modifiers: UIKeyModifierFlags {
+        switch self {
+        case .new, .close: .command
+        case .previous, .next: [.command, .shift]
+        }
+    }
+
+    @MainActor func perform(in space: Workspace, from tab: NoteTab) {
+        guard space.commandTab === tab else { return }
+        switch self {
+        case .new: space.newTab()
+        case .close: Task { await space.close(tab) }
+        case .previous: space.cycle(-1)
+        case .next: space.cycle(1)
+        }
+    }
+}
 struct NotebookCommands: UIViewRepresentable {
     let space: Workspace
     let zoom: (Double) -> Void
@@ -26,24 +67,25 @@ struct NotebookCommands: UIViewRepresentable {
             items.append(.init(title: name, input: key, flags: flags, action: action))
         }
         defer { view.set(items) }
-        guard let tab = space.active, space.panel == nil, !space.importing, !space.files.naming,
-            space.files.pendingTrash == nil, !tab.conflict || tab.kept
-        else { return }
+        guard let tab = space.commandTab else { return }
         let shift: UIKeyModifierFlags = [.command, .shift]
         let option: UIKeyModifierFlags = [.command, .alternate]
         let both: UIKeyModifierFlags = [.command, .alternate, .shift]
         bind("New Note", "n") { Task { await space.createNote() } }
-        bind("New Tab", "t") { space.newTab() }
+        if !tab.editing {
+            for shortcut in TabShortcut.allCases {
+                bind(shortcut.title, shortcut.rawValue, shortcut.modifiers) {
+                    shortcut.perform(in: space, from: tab)
+                }
+            }
+        }
         if multiple {
             bind("New Window", "n", option) { space.presentWindow(open: openWindow) }
         }
-        bind("Close Tab", "w") { Task { await space.close(tab) } }
         bind("Open Folder", "o") { space.choose(folder: true) }
         bind("Open File", "o", shift) { space.choose(folder: false) }
         bind("Settings", ",") { space.panel = .settings }
         bind("Toggle Sidebar", "s", option) { space.toggleSidebar() }
-        bind("Previous Tab", "[", shift) { space.cycle(-1) }
-        bind("Next Tab", "]", shift) { space.cycle(1) }
         bind("Back", "[") { Task { await tab.navigate(back: true) } }
         bind("Forward", "]") { Task { await tab.navigate(back: false) } }
         if tab.book.vault != nil {
