@@ -1,13 +1,20 @@
-import AppKit
 import WebKit
 import ZirconiaCore
 import ZirconiaEditor
 
+#if os(macOS)
+    import AppKit
+    typealias DiagramImage = NSImage
+#else
+    import UIKit
+    typealias DiagramImage = UIImage
+#endif
+
 /// One offscreen, offline WebKit process performs layout and rasterization on
-/// demand. The editor only hosts NSImageViews, including during scrolling.
+/// demand. The editor only hosts raster images, including during scrolling.
 final class DiagramRenderer: NSObject, WKNavigationDelegate {
     static let shared = DiagramRenderer()
-    typealias Completion = (Result<NSImage, Error>) -> Void
+    typealias Completion = (Result<DiagramImage, Error>) -> Void
     private struct Request {
         let id: UUID
         let source: String
@@ -15,7 +22,7 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
         let complete: Completion
         var key: NSString { (dark ? "D" + source : "L" + source) as NSString }
     }
-    private let cache = NSCache<NSString, NSImage>()
+    private let cache = NSCache<NSString, DiagramImage>()
     private var pending: [Request] = []
     private var active: Request?
     private var browser: WKWebView?
@@ -51,7 +58,7 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
             return
         }
         if job.source.utf8.count > 100_000 {
-            finish(.failure(AppError("Diagram exceeds the 100 KB preview limit. Click to edit its source.")))
+            finish(.failure(AppError("Diagram exceeds the 100 KB preview limit. Edit its source to shorten it.")))
             return
         }
         let timer = DispatchWorkItem { [weak self] in
@@ -82,7 +89,7 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
                 WKUserScript(
                     source: try String(contentsOf: runtime, encoding: .utf8),
                     injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
-            let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), configuration: config)
+            let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 900, height: 600), configuration: config)
             browser = web
             web.navigationDelegate = self
             web.loadHTMLString(
@@ -103,18 +110,22 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
                 let output = try result.get() as? [String: Any]
                 if let error = output?["error"] as? String { throw AppError(error) }
                 guard let value = output?["png"] as? String, let data = Data(base64Encoded: value),
-                    let image = NSImage(data: data), let width = output?["width"] as? Double,
+                    let image = DiagramImage(data: data), let width = output?["width"] as? Double,
                     let height = output?["height"] as? Double, let cost = output?["cost"] as? Int
                 else {
                     throw AppError("Mermaid could not draw the diagram.")
                 }
-                image.size = NSSize(width: width, height: height)
+                #if os(macOS)
+                    image.size = NSSize(width: width, height: height)
+                #else
+                    guard width > 0, height > 0 else { throw AppError("Empty diagram.") }
+                #endif
                 self.cache.setObject(image, forKey: job.key, cost: cost)
                 self.finish(.success(image))
             } catch { self.finish(.failure(error)) }
         }
     }
-    private func finish(_ result: Result<NSImage, Error>) {
+    private func finish(_ result: Result<DiagramImage, Error>) {
         timeout?.cancel()
         timeout = nil
         let job = active

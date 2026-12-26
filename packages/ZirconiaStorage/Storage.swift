@@ -187,8 +187,13 @@ package final class OpenFile: @unchecked Sendable {
     }
     package func checkExternalChange(_ completion: @escaping (Bool) -> Void) {
         io.async {
-            let changed = (try? Data(contentsOf: self.url)) != self.lastWritten
-            DispatchQueue.main.async { completion(changed) }
+            var error: NSError?
+            var changed = true
+            NSFileCoordinator().coordinate(readingItemAt: self.url, options: [], error: &error) { item in
+                changed = (try? Data(contentsOf: item)) != self.lastWritten
+            }
+            let result = changed || error != nil
+            DispatchQueue.main.async { completion(result) }
         }
     }
 }

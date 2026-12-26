@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="440" viewBox="0 0 1500 440">
+<defs>
+ <linearGradient id="night" x1="0" y1="0" x2="1" y2="0.3">
+  <stop stop-color="#141432"/><stop offset=".45" stop-color="#262452"/><stop offset="1" stop-color="#10152e"/>
+ </linearGradient>
+ <radialGradient id="aura">
+  <stop stop-color="#8b8cff" stop-opacity=".72"/><stop offset=".38" stop-color="#4d62d9" stop-opacity=".29"/><stop offset="1" stop-color="#5143be" stop-opacity="0"/>
+ </radialGradient>
+ <linearGradient id="face" x1=".3" y1="0" x2=".65" y2="1">
+  <stop stop-color="#d7f7ff" stop-opacity=".87"/><stop offset=".22" stop-color="#817ffe" stop-opacity=".4"/>
+  <stop offset=".6" stop-color="#5662ca" stop-opacity=".06"/><stop offset="1" stop-color="#92c5ff" stop-opacity=".52"/>
+ </linearGradient>
+ <linearGradient id="plane" x1=".82" y1=".33" x2=".25" y2=".78">
+  <stop stop-color="#87a2ff" stop-opacity=".14"/><stop offset=".66" stop-color="#b0acff" stop-opacity=".35"/>
+  <stop offset="1" stop-color="#ddfdff" stop-opacity=".82"/>
+ </linearGradient>
+ <linearGradient id="floor" x1=".5" y1="0" x2=".5" y2="1">
+  <stop stop-color="#8883ee" stop-opacity=".04"/><stop offset="1" stop-color="#cdcfff" stop-opacity=".81"/>
+ </linearGradient>
+ <linearGradient id="spectrum" x1=".5" y1="0" x2=".5" y2="1">
+  <stop stop-color="#ff5269"/><stop offset=".16" stop-color="#ff8957"/><stop offset=".3" stop-color="#ffe37b"/>
+  <stop offset=".48" stop-color="#83f4ad"/><stop offset=".61" stop-color="#6cf2ff"/>
+  <stop offset=".76" stop-color="#57a7ff"/><stop offset=".94" stop-color="#a773ff"/><stop offset="1" stop-color="#cd83ff"/>
+ </linearGradient>
+ <radialGradient id="glint"><stop stop-color="white"/><stop offset=".17" stop-color="#b6e2ff" stop-opacity=".9"/><stop offset="1" stop-color="#7cbbff" stop-opacity="0"/></radialGradient>
+ <linearGradient id="whitebeam" x1=".5" y1="0" x2=".5" y2="1">
+  <stop stop-color="#9ac6ff" stop-opacity="0"/><stop offset=".44" stop-color="#aaceff" stop-opacity=".56"/><stop offset=".5" stop-color="#fff"/><stop offset=".56" stop-color="#aaceff" stop-opacity=".56"/><stop offset="1" stop-color="#9ac6ff" stop-opacity="0"/>
+ </linearGradient>
+ <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="#cecdff" opacity=".24"/></pattern>
+</defs>
+<rect width="1500" height="440" fill="url(#night)"/>
+<ellipse cx="682" cy="290" rx="650" ry="450" fill="url(#aura)"/>
+<rect width="1500" height="440" fill="url(#grid)"/>
+<g fill="none" stroke="#adb2ff" stroke-width="1.4" opacity=".15">
+ <circle cx="712" cy="210" r="270"/><circle cx="712" cy="210" r="375"/><circle cx="712" cy="210" r="527"/>
+ <path d="M110 383H1372 M712 0V440" stroke-dasharray="6 10"/>
+</g>
+<ellipse cx="699" cy="400" rx="423" ry="46" fill="url(#aura)"/>
+<path d="M479 378L675 35L838 93L1046 317L874 384Z" fill="#171e54" opacity=".66"/>
+<path d="M479 378L675 35L838 93L648 324Z" fill="url(#plane)" stroke="#c5efff" stroke-width="2.5"/>
+<path d="M675 35L838 93L1046 317L874 384Z" fill="url(#face)" stroke="#d1e1ff" stroke-width="2"/>
+<path d="M479 378L648 324L1046 317L874 384Z" fill="url(#floor)" stroke="#cafaff" stroke-width="2"/>
+<path d="M479 378L675 35L874 384Z" fill="url(#face)" stroke="#e2ffff" stroke-width="3"/>
+<path d="M606 173L675 35L746 158L684 64ZM489 373L868 378L711 354Z" fill="#c8f2ff" opacity=".3"/>
+<path d="M573 211L777 203L813 277Z" fill="url(#spectrum)" opacity=".37"/>
+<path d="M573 211L777 203L812 277Z" fill="#fff" opacity=".24"/>
+<g fill="none" stroke-width="2">
+ <path d="M573 211L777 203" stroke="#ffa2a9"/><path d="M573 211L791 228" stroke="#fff6ab"/>
+ <path d="M573 211L798 242" stroke="#a5fff0"/><path d="M573 211L812 277" stroke="#c2beff"/>
+</g>
+<g transform="rotate(-8.5 573 211)">
+ <rect x="-100" y="171" width="675" height="80" fill="url(#whitebeam)"/>
+ <path d="M-100 211H573" stroke="white" stroke-width="6"/>
+</g>
+<path d="M771 201L1500 94V419L813 278Z" fill="url(#spectrum)" opacity=".4"/>
+<path d="M771 201L1500 94V145L778 212Z" fill="#FF596B" opacity=".81"/>
+<path d="M778 212L1500 145V193L785 223Z" fill="#FFA35B" opacity=".84"/>
+<path d="M785 223L1500 193V235L791 234Z" fill="#FFE581" opacity=".9"/>
+<path d="M791 234L1500 235V274L797 245Z" fill="#81F7AE" opacity=".88"/>
+<path d="M797 245L1500 274V312L803 256Z" fill="#6ADEFF" opacity=".92"/>
+<path d="M803 256L1500 312V367L809 267Z" fill="#568DFF" opacity=".88"/>
+<path d="M809 267L1500 367V419L815 278Z" fill="#AD6AFF" opacity=".86"/>
+<path d="M776 202L1500 94M785 223L1500 193M797 245L1500 274M815 278L1500 419" stroke="#fff" opacity=".46" stroke-width="2"/>
+<circle cx="573" cy="211" r="57" fill="url(#glint)"/>
+<circle cx="675" cy="35" r="37" fill="url(#glint)"/>
+<circle cx="480" cy="378" r="29" fill="url(#glint)"/>
+<circle cx="794" cy="237" r="70" fill="url(#glint)" opacity=".75"/>
+<path d="M537 211H615 M573 180V242 M653 35H695 M675 16V57" stroke="#f5ffff" stroke-width="2" opacity=".8"/>
+</svg>

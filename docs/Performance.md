@@ -1,6 +1,29 @@
 # Zirconia performance checks
 
-Both tests use optimized arm64 builds on an Apple silicon Mac running macOS 27.2.1. They create 100,000 local Markdown files and a fresh SQLite index. The OS may still have the newly written files in cache. All timings exclude generating and deleting the test data.
+The Mac benchmarks use optimized arm64 builds on an Apple silicon Mac running macOS 27.2.1. They create 100,000 local Markdown files and a fresh SQLite index. The OS may still have the newly written files in cache. All timings exclude generating and deleting the test data.
+
+## iOS Simulator with 100,000 local files
+
+Run `make bench-ios` to create a disposable notebook inside the simulator. The [scale test](../tests/Shared/ScaleTests.swift) writes 1,000 short Markdown files in each of 100 subfolders and uses the same security scope, file coordination, Rust engine and SQLite index as the iOS app. It verifies the file count, search results and saved text, then deletes the test notebook and index.
+
+A Release run on the arm64 iPhone 17 simulator with iOS 27.0, Xcode 27.3 and macOS 27.2.1 produced the following timings. Creating the test files took 11.19 seconds before the initial scan. The files may still have been in the host's disk cache.
+
+| Operation | Result |
+| --- | ---: |
+| Build the initial index, zero deferred or failed files | 4.57 s |
+| Rescan without changes | 148 ms |
+| Expand a folder and reveal a specific note | 5.64 ms |
+| Search for a unique term inside a note, 60 queries | 0.49 ms median, 0.66 ms p95 |
+| Read, decode and parse a short note, 60 opens | 1.10 ms median, 1.25 ms p95 |
+| Save and refresh a single file | 3.93 ms |
+
+These measurements cover local file access and processing. They exclude UI drawing, search debounce, software keyboard latency, physical device storage and provider downloads. The [sidebar tests](../tests/Shared/FolderTreeTests.swift) separately exercise paging and jumping to a distant row in a single directory of 100,000 in-memory entries.
+
+### Large folder navigation
+
+A separate iPhone simulator check put all 100,000 Markdown files in one folder and started the app with a fresh index. Quick Open found a unique phrase in the last file alphabetically. **Show in Files** brought that file into view. It stayed visible after **Refresh Index**, and a text edit survived relaunch. The check also verified the saved bytes and file count on disk.
+
+For a faster regression check, `testFilePageAfterRefresh` in the [UI suite](../tests/iOSUI/NotebookTests.swift) uses 321 extra files to exercise the same page boundary. The timing table above uses the 100-subfolder layout.
 
 ## Inline link lookup in 4.0.0
 

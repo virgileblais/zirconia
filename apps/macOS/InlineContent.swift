@@ -328,16 +328,11 @@ final class EmbedWidget: InlineContent {
         else { return }
         var destination = block.target
         if timed {
-            let start = MediaTarget.seconds(input[2])
-            let stop = MediaTarget.seconds(input[3])
-            if (!input[2].isEmpty && start == nil) || (!input[3].isEmpty && (stop ?? 0) <= (start ?? 0)) {
-                onNotice?("Enter a valid start and a later end time.")
+            do {
+                destination = try EmbedMarkup(block: block, original: raw).clippedTarget(start: input[2], end: input[3])
+            } catch {
+                onNotice?(error.localizedDescription)
                 return
-            }
-            destination = target.file
-            if start != nil || stop != nil {
-                destination += "#t=\(start ?? 0)"
-                if let stop { destination += ",\(stop)" }
             }
         }
         let width = min(9999, max(0, Int(input[0]) ?? 0))
@@ -346,15 +341,8 @@ final class EmbedWidget: InlineContent {
     }
 
     private func persist(width: Int, height: Int, destination: String) {
-        let size = width > 0 || height > 0 ? "|\(width)" + (height > 0 ? "x\(height)" : "") : ""
-        if raw.hasPrefix("![[") {
-            onChange?("![[\(destination)\(size)]]")
-        } else {
-            let caption = block.label.replacingOccurrences(
-                of: #"(^|\|)\d+(x\d+)?$"#, with: "", options: .regularExpression)
-            let url = destination.replacingOccurrences(of: " ", with: "%20")
-            onChange?("![\(caption)\(size)](\(url))")
-        }
+        let markup = EmbedMarkup(block: block, original: raw)
+        onChange?(markup.resized(width: width, height: height, destination: destination))
     }
 }
 

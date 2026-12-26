@@ -151,7 +151,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
     private let scroll = NSScrollView()
     private let grid = GridTable()
     private static let rowType = NSPasteboard.PasteboardType("com.virgileblais.Zirconia.table-row")
-    private static let cellsType = NSPasteboard.PasteboardType("com.virgileblais.Zirconia.cells")
+    private static let cellsType = NSPasteboard.PasteboardType(GridSelection.type)
     private let input = NSTextField()
     private let editorBox = Panel(fill: .textBackgroundColor, stroke: .keyboardFocusIndicatorColor)
     private enum Selection { case cell, row, column }
@@ -568,27 +568,21 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         }
     }
 
-    var selectedValues: String { selectedText(sheet.values) }
-
-    private func selectedText(_ values: [[String]]) -> String {
+    private var gridSelection: GridSelection? {
         switch selection {
-        case .row where values.indices.contains(row):
-            return ([sheet.rowTitles[row]] + values[row]).joined(separator: "\t")
-        case .column:
-            return ([sheet.headers[col]] + values.map { $0[col] }).joined(separator: "\n")
-        case .cell:
-            guard let area else { return "" }
-            return values[area.top...area.bottom].map { $0[area.left...area.right].joined(separator: "\t") }
-                .joined(separator: "\n")
-        default: return ""
+        case .row: return .row(row)
+        case .column: return .column(col)
+        case .cell: return area.map(GridSelection.cells)
+        default: return nil
         }
     }
+    var selectedValues: String { gridSelection?.text(in: sheet, formulas: false) ?? "" }
 
     func writeSelection(to board: NSPasteboard, cut: Bool) {
-        guard let selection, selection == .column || !sheet.rows.isEmpty else { return }
-        let kind = selection == .column ? "column" : selection == .row ? "row" : "cells"
+        guard let gridSelection, selection == .column || !sheet.rows.isEmpty else { return }
+        let kind = gridSelection.kind
         let item = NSPasteboardItem()
-        let raw = selectedText(sheet.rows)
+        let raw = gridSelection.text(in: sheet, formulas: true)
         if cut && raw.utf8.count > 1_048_576 {
             onNotice?("Cut a smaller selection so it can be pasted back into the table.")
             return

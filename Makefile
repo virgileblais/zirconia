@@ -12,7 +12,7 @@ DMG := $(OUTPUT)/$(APP_NAME)-$(VERSION).dmg
 EXE := $(APP)/Contents/MacOS/$(APP_NAME)
 LIB := target/$(CONFIG)/libzirconia.a
 SHARED := $(wildcard packages/*/*.swift)
-SWIFT := $(wildcard apps/macOS/*.swift)
+SWIFT := $(wildcard apps/macOS/*.swift apps/Shared/*.swift)
 SWIFT_FLAGS := -target $(TARGET) -sdk $(SDK) -swift-version 5 -module-cache-path build/ModuleCache -package-name Zirconia -I crates/zirconia-engine/include -I $(OUTPUT)/modules
 MODULES := $(OUTPUT)/modules
 SWIFT_LIBS := $(addprefix $(MODULES)/libZirconia,Editor.a Storage.a Core.a Shared.a)
@@ -33,8 +33,8 @@ all: $(EXE)
 debug:
 	$(MAKE) CONFIG=debug all
 
-$(LIB): $(wildcard crates/zirconia-engine/src/*.rs) Cargo.lock Cargo.toml rust-toolchain.toml crates/zirconia-engine/Cargo.toml
-	cargo build --locked --lib $(CARGO_FLAGS)
+$(LIB): $(wildcard crates/zirconia-engine/src/*.rs) Cargo.lock Cargo.toml rust-toolchain.toml scripts/cargo.sh crates/zirconia-engine/Cargo.toml
+	scripts/cargo.sh build --locked --lib $(CARGO_FLAGS)
 
 # Use the same module boundaries in headless checks and Xcode.
 $(MODULES)/libZirconiaShared.a: $(wildcard packages/ZirconiaShared/*.swift)
@@ -61,9 +61,9 @@ $(EXE): $(LIB) $(SWIFT_LIBS) $(SWIFT) apps/macOS/Info.plist crates/zirconia-engi
 	codesign --force --sign - "$(APP)"
 
 check: $(SWIFT_LIBS)
-	cargo fmt --check
-	xcrun swift-format lint --strict --configuration .swift-format apps/macOS/*.swift $(SHARED) tests/*.swift tests/Shared/*.swift Project.swift Tuist.swift Workspace.swift
-	cargo clippy --locked --all-targets -- -D warnings
+	scripts/cargo.sh fmt --check
+	xcrun swift-format lint --strict --configuration .swift-format apps/macOS/*.swift apps/iOS/*.swift apps/Shared/*.swift $(SHARED) tests/*.swift tests/Shared/*.swift tests/iOS/*.swift tests/iOSUI/*.swift Project.swift Tuist.swift Workspace.swift
+	scripts/cargo.sh clippy --locked --all-targets -- -D warnings
 	swiftc $(SWIFT_FLAGS) -typecheck $(SWIFT)
 
 .PHONY: screenshots
@@ -78,7 +78,7 @@ run: all
 	open "$(APP)"
 
 test-headless:
-	cargo test --locked
+	scripts/cargo.sh test --locked
 	$(MAKE) core-test CONFIG=debug
 
 .PHONY: test-views test-sidebar
@@ -123,12 +123,12 @@ verify: all
 	$(call check-result,$(OUTPUT)/verification)
 
 bench:
-	cargo run --release --locked --example benchmark -- 100000
+	scripts/cargo.sh run --release --locked --example benchmark -- 100000
 
 .PHONY: core-test
 core-test: $(LIB) $(SWIFT_LIBS)
 	mkdir -p $(OUTPUT)
-	swiftc $(SWIFT_FLAGS) apps/macOS/VaultWatcher.swift apps/macOS/Theme.swift apps/macOS/Styles.swift apps/macOS/TaskCheckbox.swift tests/TextKitChecks.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
+	swiftc $(SWIFT_FLAGS) apps/macOS/VaultWatcher.swift apps/macOS/Theme.swift apps/Shared/*.swift apps/macOS/TaskCheckbox.swift tests/TextKitChecks.swift tests/CoreChecks.swift $(LIB) $(LINK_FLAGS) -o $(OUTPUT)/CoreChecks
 	$(OUTPUT)/CoreChecks
 
 # Instantiate real AppKit controls in memory. Do not link the entry point
@@ -179,3 +179,33 @@ xcode-mac: workspace
 test-shared: workspace
 	xcodebuild -workspace Zirconia.xcworkspace -scheme SharedTests -configuration Debug \
 		-destination 'platform=macOS,arch=$(shell uname -m)' -derivedDataPath build/DerivedData test
+
+# Override with a UDID, e.g. IOS_DESTINATION='platform=iOS Simulator,id=...'.
+IOS_DESTINATION ?= platform=iOS Simulator,name=iPhone 17
+.PHONY: test-shared-ios
+test-shared-ios: workspace
+	xcodebuild -workspace Zirconia.xcworkspace -scheme SharedTests -configuration Debug \
+		-destination '$(IOS_DESTINATION)' -derivedDataPath build/DerivedData test
+
+.PHONY: bench-ios
+bench-ios: workspace
+	xcodebuild -workspace Zirconia.xcworkspace -scheme SharedTests -configuration Release \
+		-destination '$(IOS_DESTINATION)' -derivedDataPath build/DerivedData \
+		SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) ZIRCONIA_STRESS' \
+		-parallel-testing-enabled NO -only-testing:ZirconiaSharedTests/ScaleTests test
+
+IOS_CONFIGURATION ?= Debug
+IOS_XCODE := xcodebuild -workspace Zirconia.xcworkspace -scheme ZirconiaIOS -derivedDataPath build/DerivedData
+.PHONY: ios ios-device
+ios: workspace
+	$(IOS_XCODE) -configuration $(IOS_CONFIGURATION) -destination '$(IOS_DESTINATION)' build
+
+# Compile the device slice without requiring a local signing identity.
+ios-device: workspace
+	$(IOS_XCODE) -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+
+.PHONY: test-ios
+test-ios: workspace
+	xcodebuild -workspace Zirconia.xcworkspace -scheme MobileTests -configuration Debug \
+		-destination '$(IOS_DESTINATION)' -derivedDataPath build/DerivedData \
+		-parallel-testing-enabled NO $(IOS_TEST_FILTER) test
