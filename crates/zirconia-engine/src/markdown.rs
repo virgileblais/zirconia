@@ -168,10 +168,32 @@ fn frontmatter_end(text: &str) -> Option<usize> {
         if matches!(line, "---" | "...") {
             return property.then_some(end);
         }
-        // Existing notebooks also use assignment-style metadata (key=value).
-        if !line.starts_with([' ', '\t', '#', '-']) && line.contains([':', '=']) {
-            property = true;
+        if line.is_empty() || line.starts_with('#') {
+            continue;
         }
+        if property && (line.starts_with([' ', '\t']) || line.starts_with("- ")) {
+            continue;
+        }
+        // A colon in a URL or a time, or an equals sign in prose, cannot
+        // turn an entire section between rules into invisible metadata.
+        let mapping = line.split_once(':').is_some_and(|(key, value)| {
+            !key.trim().is_empty()
+                && !key.starts_with([' ', '\t', '-'])
+                && (value.is_empty() || value.starts_with(char::is_whitespace))
+        });
+        // Existing notebooks also use assignment-style metadata (key=value).
+        let assignment = line.split_once('=').is_some_and(|(key, value)| {
+            !key.trim().is_empty()
+                && !value.trim().is_empty()
+                && key
+                    .trim()
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        });
+        if !mapping && !assignment {
+            return None;
+        }
+        property = true;
     }
     None
 }
@@ -944,6 +966,21 @@ mod tests {
             );
         }
         assert_eq!(parse("---\n## Section\n\n---\n").headings.len(), 1);
+        for section in [
+            "https://example.org/wiki?a=b",
+            "# Calendar\n\nMeet at 12:30.",
+            "Paragraph\n\nNote: text",
+            "Important: read this\n\n- **One**\n- **Two**\n\nEnd",
+        ] {
+            let source = format!("---\n{section}\n\n---\n");
+            let doc = parse(&source);
+            assert!(!doc.blocks.iter().any(|b| b.kind == "meta"), "{section}");
+            assert!(catalog(&source).properties.is_empty());
+            assert_eq!(doc.spans.iter().filter(|s| s.kind == "rule").count(), 2);
+        }
+        let metadata = "---\n# comment\nname: Démo\ntags:\n- alpha\n- beta\n---\n# Title";
+        assert_eq!(parse(metadata).fields.len(), 2);
+        assert_eq!(note_title(metadata).as_deref(), Some("Title"));
     }
     #[test]
     fn note_name_uses_the_first_document_heading() {
