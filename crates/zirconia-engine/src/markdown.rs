@@ -479,6 +479,20 @@ fn text_style(tag: &str) -> Option<(&'static str, &str)> {
     }
 }
 
+fn coverage(mut ranges: Vec<Range<usize>>) -> impl Fn(usize) -> bool {
+    ranges.sort_unstable_by_key(|r| r.start);
+    // Closing a nested span must not end the surrounding exclusion.
+    let mut covered_end = 0;
+    for range in &mut ranges {
+        covered_end = covered_end.max(range.end);
+        range.end = covered_end;
+    }
+    move |start| {
+        let i = ranges.partition_point(|r| r.start <= start);
+        i > 0 && start < ranges[i - 1].end
+    }
+}
+
 pub fn parse(text: &str) -> Document {
     let pos = Positions::new(text);
     let mut doc = Document::default();
@@ -494,6 +508,7 @@ pub fn parse(text: &str) -> Document {
         }
     };
     let mut excluded: Vec<Range<usize>> = vec![];
+    let mut struck = Vec::new();
     let mut sections: Vec<usize> = vec![];
     let mut list_depth = 0;
     let mut open_spans = Vec::new();
@@ -726,7 +741,9 @@ pub fn parse(text: &str) -> Document {
                 };
                 if b >= a + 2 * size {
                     emphasis.push((style, a, b, size));
-                    if matches!(style, "sub" | "sup" | "strike") {
+                    if style == "strike" {
+                        struck.push(range);
+                    } else if matches!(style, "sub" | "sup") {
                         excluded.push(range);
                     }
                 }
@@ -796,18 +813,11 @@ pub fn parse(text: &str) -> Document {
             _ => (),
         }
     }
-    excluded.sort_unstable_by_key(|r| r.start);
-    // Flatten nested exclusions so a closing inline span doesn't prematurely
-    // end a containing block's exclusion.
-    let mut covered_end = 0;
-    for range in &mut excluded {
-        covered_end = covered_end.max(range.end);
-        range.end = covered_end;
-    }
-    let allowed = |start| {
-        let i = excluded.partition_point(|r| r.start <= start);
-        i == 0 || excluded[i - 1].end <= start
-    };
+    // A highlight can be nested inside a strike. Continue to skip
+    // calculations, script notation and tags in struck text.
+    let excluded = coverage(excluded);
+    let struck = coverage(struck);
+    let allowed = |start| !excluded(start) && !struck(start);
     let arithmetic = crate::math::annotate(text, allowed, &mut span);
     let operator = |i| {
         let n = arithmetic.partition_point(|r| r.start <= i);
@@ -842,7 +852,7 @@ pub fn parse(text: &str) -> Document {
     // literal spans, escaped markers, and Setext heading underlines.
     let mut opening = None;
     for (i, _) in text.match_indices("==") {
-        if !allowed(i)
+        if excluded(i)
             || (i > 0 && matches!(text.as_bytes()[i - 1], b'=' | b'\\'))
             || text.as_bytes().get(i + 2) == Some(&b'=')
         {
@@ -1107,6 +1117,18 @@ mod tests {
         assert_eq!(marks.len(), 1);
         assert_eq!(marks[0].arg, "green");
         assert_eq!(marks[0].start, source.find("==green").unwrap());
+    }
+    #[test]
+    fn highlight_and_strike_nest_in_either_order_but_code_stays_literal() {
+        let doc = parse("- ~~==blue:One==~~\n- ==pink:~~Two~~==\n- ~~`==literal==`~~");
+        let colors: Vec<_> = doc
+            .spans
+            .iter()
+            .filter(|s| s.kind == "highlight")
+            .map(|s| s.arg.as_str())
+            .collect();
+        assert_eq!(colors, ["blue", "pink"]);
+        assert_eq!(doc.spans.iter().filter(|s| s.kind == "strike").count(), 3);
     }
     #[test]
     fn highlights_can_include_line_breaks_and_equations() {
