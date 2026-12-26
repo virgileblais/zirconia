@@ -10,6 +10,10 @@ Open **View → Customize Toolbar…** and drag buttons, dividers or spacers fro
 
 ## New in 4.3.0
 
+- Drag a selection from **Files** into another app to share it. To open a folder during a move, pause over it until it blinks.
+- Right-click a file or folder and choose **Duplicate** to make a copy beside it.
+- **Quick Open** and sidebar **Search** now find folders, including empty ones. Right-click a result to reveal it in Finder or the file tree, copy its path or open its folder in Terminal.
+- In **Live**, hover just left of a heading and click the caret to collapse or expand its section.
 - Double-click a name or value in **Properties** to edit front matter in Live. Double-click a file or folder name in the sidebar to rename it. Renaming a new untitled note also gives it a heading.
 - Underline text with **⌘U**. Select several list items to apply or remove a style in one step. Bullets and checkboxes stay clear of strikethrough.
 - Drag a table border to resize a row or column. Double-click a border to fit its contents.
