@@ -69,7 +69,7 @@ let mobile = Target.target(
     bundleId: "com.virgileblais.Zirconia.ios", deploymentTargets: .iOS("26.0"),
     infoPlist: .extendingDefault(with: [
         "CFBundleDisplayName": "Zirconia",
-        "CFBundleShortVersionString": "4.2.1", "CFBundleVersion": "40201",
+        "CFBundleShortVersionString": "4.3.0", "CFBundleVersion": "40300",
         "UILaunchScreen": [:],
         "UIApplicationShortcutItems": [
             [

@@ -7,8 +7,8 @@
   <key>CFBundleIconFile</key><string>Zirconia-4.icns</string>
   <key>CFBundleName</key><string>Zirconia</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>40201</string>
-  <key>CFBundleShortVersionString</key><string>4.2.1</string>
+  <key>CFBundleVersion</key><string>40300</string>
+  <key>CFBundleShortVersionString</key><string>4.3.0</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSPrincipalClass</key><string>ZirconiaApplication</string>
   <key>NSHighResolutionCapable</key><true/>
