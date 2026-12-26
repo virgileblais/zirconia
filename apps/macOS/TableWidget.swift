@@ -38,12 +38,25 @@ private final class GridHeader: NSTableHeaderCell {
 private final class GridHeaderView: NSTableHeaderView {
     var menuForColumn: ((Int) -> NSMenu?)?
     var selectColumn: ((Int, Bool) -> Void)?
+    private var widget: TableWidget? { (tableView as? GridTable)?.widget }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        widget?.addResizeCursors(to: self)
+    }
+    override func mouseDragged(with event: NSEvent) {
+        if widget?.trackResize(event) != true { super.mouseDragged(with: event) }
+    }
+    override func mouseUp(with event: NSEvent) {
+        if widget?.trackResize(event) != true { super.mouseUp(with: event) }
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let i = column(at: convert(event.locationInWindow, from: nil))
         return i > 0 ? menuForColumn?(i - 1) : nil
     }
     override func mouseDown(with event: NSEvent) {
+        if widget?.beginResize(event, in: self) == true { return }
         let point = convert(event.locationInWindow, from: nil)
         let i = column(at: point)
         if i > 0 && headerRect(ofColumn: i).insetBy(dx: 4, dy: 0).contains(point) {
@@ -63,6 +76,10 @@ private final class GridTable: NSTableView {
     var menuFor: ((Int, Int) -> NSMenu?)?
     var onBlur: (() -> Void)?
     override var acceptsFirstResponder: Bool { true }
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        widget?.addResizeCursors(to: self)
+    }
     // Row views and their labels are presentation-only. Even a hit directly
     // on the rendered value must go through the same selection/edit path.
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
@@ -72,6 +89,7 @@ private final class GridTable: NSTableView {
         return true
     }
     override func mouseDown(with event: NSEvent) {
+        if widget?.beginResize(event, in: self) == true { return }
         let p = convert(event.locationInWindow, from: nil)
         let row = row(at: p)
         let col = column(at: p)
@@ -88,12 +106,14 @@ private final class GridTable: NSTableView {
         }
     }
     override func mouseDragged(with event: NSEvent) {
+        if widget?.trackResize(event) == true { return }
         guard let widget, widget.trackingCells else { return super.mouseDragged(with: event) }
         autoscroll(with: event)
         let p = convert(event.locationInWindow, from: nil)
         widget.drag(to: row(at: p), column(at: p) - 1)
     }
     override func mouseUp(with event: NSEvent) {
+        if widget?.trackResize(event) == true { return }
         guard let widget, widget.trackingCells else { return super.mouseUp(with: event) }
         let p = convert(event.locationInWindow, from: nil)
         widget.endDrag(at: row(at: p), column(at: p) - 1)
@@ -178,6 +198,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
     var onNotice: ((String) -> Void)?
     private var gridWidth: CGFloat = 0
     private var sizing = TableSizing()
+    private var resizing: (edge: TableSizing.Edge, start: NSPoint, size: CGFloat, fitted: Bool)?
     private var applying = false
 
     init(raw: String) throws {
@@ -296,6 +317,70 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
     func numberOfRows(in tableView: NSTableView) -> Int { sheet.rows.count }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { sizing[.row(row)] ?? 30 }
+
+    /// Share geometry between hit testing and cursor feedback. Include the
+    /// cells as well as the header, even when the table has scrolled.
+    private func borders(in view: NSView) -> [(TableSizing.Edge, NSRect)] {
+        var borders: [(TableSizing.Edge, NSRect)] = []
+        let visible = view.visibleRect
+        let header = view as? NSTableHeaderView
+        for i in grid.tableColumns.indices {
+            let rect = header?.headerRect(ofColumn: i) ?? grid.rect(ofColumn: i)
+            let edge = NSRect(x: rect.maxX - 4, y: visible.minY, width: 8, height: visible.height)
+            if edge.intersects(visible) { borders.append((.column(i - 1), edge.intersection(visible))) }
+        }
+        if header == nil {
+            let rows = grid.rows(in: visible)
+            for i in rows.location..<rows.end {
+                let rect = grid.rect(ofRow: i)
+                let edge = NSRect(x: visible.minX, y: rect.maxY - 4, width: visible.width, height: 8)
+                if edge.intersects(visible) { borders.append((.row(i), edge.intersection(visible))) }
+            }
+        }
+        return borders
+    }
+
+    fileprivate func addResizeCursors(to view: NSView) {
+        for (edge, rect) in borders(in: view) {
+            switch edge {
+            case .column: view.addCursorRect(rect, cursor: .columnResize)
+            case .row: view.addCursorRect(rect, cursor: .rowResize)
+            }
+        }
+    }
+
+    fileprivate func beginResize(_ event: NSEvent, in view: NSView) -> Bool {
+        resizing = nil
+        let point = view.convert(event.locationInWindow, from: nil)
+        guard let (edge, _) = borders(in: view).first(where: { $0.1.contains(point) }) else { return false }
+        if editing != nil && window?.makeFirstResponder(grid) == false { return true }
+        tracking = nil
+        let size: CGFloat
+        switch edge {
+        case .column(let c): size = grid.tableColumns[c + 1].width
+        case .row(let r): size = grid.rect(ofRow: r).height
+        }
+        resizing = (edge, event.locationInWindow, size, event.clickCount == 2)
+        if event.clickCount == 2 { fit(edge) }
+        return true
+    }
+
+    fileprivate func trackResize(_ event: NSEvent) -> Bool {
+        guard let drag = resizing else { return false }
+        let released = event.type == .leftMouseUp
+        if released { resizing = nil }
+        guard !drag.fitted else { return true }
+        // Window coordinates remain stable as row views are retiled.
+        let delta: CGFloat
+        switch drag.edge {
+        case .column: delta = event.locationInWindow.x - drag.start.x
+        case .row: delta = drag.start.y - event.locationInWindow.y
+        }
+        if !released || delta != 0 || sizing[drag.edge] != nil {
+            resize(drag.edge, to: drag.size + delta, final: released)
+        }
+        return true
+    }
 
     private func refreshSizes(rows: IndexSet) {
         if !rows.isEmpty {

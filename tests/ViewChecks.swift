@@ -852,6 +852,39 @@ import simd
         host.contentView = table
         table.layoutSubtreeIfNeeded()
         let grid = table.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSTableView }.first!
+        func border(_ view: NSView, at position: NSPoint, drag: NSPoint? = nil) {
+            func event(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+                NSEvent.mouseEvent(
+                    with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 1,
+                    windowNumber: 0, context: nil, eventNumber: 1, clickCount: drag == nil ? 2 : 1, pressure: 1)!
+            }
+            view.mouseDown(with: event(.leftMouseDown, position))
+            if let drag { view.mouseDragged(with: event(.leftMouseDragged, drag)) }
+            view.mouseUp(with: event(.leftMouseUp, drag ?? position))
+            table.layoutSubtreeIfNeeded()
+        }
+        let header = grid.headerView!
+        let first = header.headerRect(ofColumn: 1)
+        let width = grid.tableColumns[1].width
+        border(header, at: NSPoint(x: first.maxX - 1, y: first.midY), drag: NSPoint(x: first.maxX - 36, y: first.midY))
+        precondition(grid.tableColumns[1].width == width - 35 && !table.isActive)
+        var cell = grid.frameOfCell(atColumn: 1, row: 0)
+        border(grid, at: NSPoint(x: cell.maxX + 1, y: cell.midY), drag: NSPoint(x: cell.maxX + 36, y: cell.midY))
+        precondition(grid.tableColumns[1].width == width)
+        cell = grid.frameOfCell(atColumn: 1, row: 0)
+        let rowEdge = NSPoint(x: cell.midX, y: cell.maxY - 1)
+        border(grid, at: rowEdge, drag: NSPoint(x: rowEdge.x, y: rowEdge.y + 95))
+        let tall = grid.rect(ofRow: 0)
+        precondition(tall.height == 125 && !table.isActive)
+        border(grid, at: NSPoint(x: 30, y: tall.maxY - 1))
+        precondition(grid.rect(ofRow: 0).height > 40 && grid.rect(ofRow: 0).height < 125)
+        let second = header.headerRect(ofColumn: 2)
+        border(header, at: NSPoint(x: second.maxX - 2, y: second.midY))
+        precondition(grid.tableColumns[2].width < 100 && !table.isActive)
+        let current = grid.rect(ofRow: 0)
+        border(grid, at: NSPoint(x: 30, y: current.maxY - 1), drag: NSPoint(x: 30, y: 29))
+        precondition(grid.rect(ofRow: 0).height == 30)
+        precondition(table.sheet.source == original)
         func run(_ title: String) {
             let menu = table.menuForSelection()
             let index = menu.indexOfItem(withTitle: title)
