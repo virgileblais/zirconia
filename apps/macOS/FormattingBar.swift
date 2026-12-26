@@ -285,6 +285,7 @@ final class FormattingBar: Panel {
             return button
         }
         let tips: [FormattingTool: String] = [
+            .underline: "Underline (⌘U)",
             .bold: "Bold (⌘B)", .italic: "Italic (⌘I)", .code: "Inline code (⌘E)", .link: "Insert link (⌘K)",
             .highlight: "Highlight yellow (⇧⌘H). Right-click for colors.", .strike: "Strikethrough (⇧⌘X)",
             .attachment: "Embed a file or website", .list: "Bullet, numbered or checkbox list",
@@ -340,6 +341,7 @@ final class FormattingBar: Panel {
         case .font: chooseFont()
         case .bold: editor.wrap("**")
         case .italic: editor.wrap("*")
+        case .underline: editor.wrap("<u>", "</u>")
         case .highlight: editor.highlight()
         case .strike: editor.wrap("~~")
         case .code: editor.wrap("`")

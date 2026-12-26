@@ -475,6 +475,7 @@ pub fn parse(text: &str) -> Document {
     let mut sections: Vec<usize> = vec![];
     let mut list_depth = 0;
     let mut open_spans = Vec::new();
+    let mut underlines = Vec::new();
     let mut styles = Vec::new();
     let mut emphasis = Vec::new();
     let mut heading = FirstHeading::default();
@@ -490,6 +491,18 @@ pub fn parse(text: &str) -> Document {
             ..Default::default()
         };
         match event {
+            Event::InlineHtml(_) if raw.eq_ignore_ascii_case("<u>") => {
+                underlines.push((a, b));
+                excluded.push(range);
+            }
+            Event::InlineHtml(_) if raw.eq_ignore_ascii_case("</u>") => {
+                if let Some((start, body)) = underlines.pop()
+                    && body < a
+                {
+                    styles.push((start, body, a, b, "underline", ""));
+                }
+                excluded.push(range);
+            }
             Event::InlineHtml(_) if raw.starts_with("<span ") || raw == "<span>" => {
                 // Even an unstyled span must consume its own closing tag.
                 open_spans.push((a, b, text_style(raw)));
@@ -860,6 +873,14 @@ pub fn parse(text: &str) -> Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inline_underline_keeps_offsets_and_ignores_literals() {
+        let doc = parse("🪴 <u>**one**</u> and <U>two</U> \x60<u>literal</u>\x60 <u>unfinished");
+        let marks: Vec<_> = doc.spans.iter().filter(|s| s.kind == "underline").collect();
+        assert_eq!(marks.len(), 2);
+        assert_eq!((marks[0].start, marks[0].end), (3, 17));
+        assert!(doc.spans.iter().any(|s| s.kind == "bold"));
+    }
     #[test]
     fn inline_text_styles_are_balanced_and_portable() {
         let s = "# <span style=\"color:#18ADf0\"><span style=\"font-family:'Avenir Next'\">**💎 Stone**</span></span>\n";

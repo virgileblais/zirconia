@@ -37,7 +37,7 @@ import ZirconiaStorage
         let standard = FormattingTool.standard
         let wide = FormattingLayout(tools: standard)
         precondition(wide.slots.map(\.tool) == standard)
-        precondition(wide.overflow == [.callout, .codeBlock, .divider])
+        precondition(wide.overflow == [.underline, .callout, .codeBlock, .divider])
         let first = wide.destination(at: CGPoint(x: 2, y: 10))
         let end = wide.destination(at: CGPoint(x: wide.width - 1, y: 12))
         let outside = wide.destination(at: CGPoint(x: 42, y: 80))

@@ -168,6 +168,7 @@ struct EditorStyle {
                 if editing { ink(.secondaryLabelColor) }
             case "italic": trait(.italicFontMask)
             case "bold": trait(.boldFontMask)
+            case "underline": t.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
             case "strike": t.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
             case "checked" where live:
                 ink(.secondaryLabelColor)

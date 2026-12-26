@@ -7,7 +7,8 @@ import ZirconiaStorage
 extension FormattingTool {
     static var touchOrder: [Self] {
         [
-            .text, .bold, .italic, .list, .link, .highlight, .attachment, .separator, .table, .quote, .callout, .code,
+            .text, .bold, .italic, .underline, .list, .link, .highlight, .attachment, .separator, .table, .quote,
+            .callout, .code,
             .strike,
             .font, .textColor, .subscriptText, .superscript, .divider, .mermaid, .codeBlock, .width,
         ]
@@ -167,7 +168,8 @@ struct FormatMenu: View {
         Section {
             ForEach(
                 [
-                    FormattingTool.text, .list, .quote, .bold, .italic, .highlight, .strike, .code, .font, .textColor,
+                    FormattingTool.text, .list, .quote, .bold, .italic, .underline, .highlight, .strike, .code, .font,
+                    .textColor,
                     .superscript, .subscriptText,
                 ], id: \.rawValue
             ) { item in

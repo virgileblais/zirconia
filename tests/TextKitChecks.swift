@@ -39,7 +39,7 @@ enum TextKitChecks {
     }
 
     private static func checkStyles(_ style: EditorStyle) throws {
-        let source = "Use <span style=\"font-family:Menlo\"><span style=\"color:#198ACB\">**ink**</span></span>."
+        let source = "Use <span style=\"font-family:Menlo\"><span style=\"color:#198ACB\"><u>**ink**</u></span></span>."
         let model = try Markdown.parse(source)
         let projection = Projection(source: source, model: model, live: true, active: nil, folded: [])
         let t = style.styled(projection: projection, model: model, active: nil, markdown: true, ext: "md")
@@ -47,6 +47,7 @@ enum TextKitChecks {
         let font = t.attribute(.font, at: 5, effectiveRange: nil) as? NSFont
         precondition(font?.familyName == "Menlo" && font?.pointSize == style.size)
         precondition(NSFontManager.shared.traits(of: font!).contains(.boldFontMask))
+        precondition(t.attribute(.underlineStyle, at: 5, effectiveRange: nil) != nil)
         precondition(t.attribute(.foregroundColor, at: 4, effectiveRange: nil) as? NSColor == .hex(0x198ACB))
         let selection = source.ns.range(of: "ink")
         precondition(source.slice(model.includingFormatting(selection)) == String(source.dropFirst(4).dropLast()))

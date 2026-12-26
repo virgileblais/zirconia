@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 package enum FormattingTool: String, CaseIterable {
-    case text, font, bold, italic, textColor, highlight, strike, code, superscript, subscriptText
+    case text, font, bold, italic, underline, textColor, highlight, strike, code, superscript, subscriptText
     case link, quote, list, table, mermaid, attachment, width
     case callout, codeBlock, divider
     case separator, spacer
@@ -53,6 +53,7 @@ package enum FormattingTool: String, CaseIterable {
         case .textColor: return "Text Color"
         case .bold: return "Bold"
         case .italic: return "Italic"
+        case .underline: return "Underline"
         case .highlight: return "Highlight"
         case .strike: return "Strikethrough"
         case .code: return "Inline Code"
@@ -80,6 +81,7 @@ package enum FormattingTool: String, CaseIterable {
         case .textColor: return "paintpalette"
         case .bold: return "bold"
         case .italic: return "italic"
+        case .underline: return "underline"
         case .highlight: return "highlighter"
         case .strike: return "strikethrough"
         case .code: return "chevron.left.forwardslash.chevron.right"

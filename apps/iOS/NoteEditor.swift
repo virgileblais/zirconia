@@ -302,7 +302,8 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
             }
         }
         if buffer.markdown {
-            commands += [key("b", .command), key("i", .command), key("e", .command), key("\t"), key("\t", .shift)]
+            commands += [key("b", .command), key("i", .command), key("u", .command), key("e", .command)]
+            commands += [key("\t"), key("\t", .shift)]
         }
         if !tab.suggestions.entries.isEmpty {
             commands += [key(UIKeyCommand.inputUpArrow), key(UIKeyCommand.inputDownArrow), key("\r")]
@@ -316,6 +317,9 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     }
     override func toggleItalics(_ sender: Any?) {
         if buffer?.markdown == true { space?.format(.italic) } else { super.toggleItalics(sender) }
+    }
+    override func toggleUnderline(_ sender: Any?) {
+        if buffer?.markdown == true { space?.format(.underline) } else { super.toggleUnderline(sender) }
     }
 
     @objc private func handleKey(_ key: UIKeyCommand) {
@@ -331,6 +335,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         case "z": space.undo(redo: shift)
         case "b": space.format(.bold)
         case "i": space.format(.italic)
+        case "u": space.format(.underline)
         case "e": space.format(.code)
         case UIKeyCommand.inputUpArrow: tab.suggestions.move(-1)
         case UIKeyCommand.inputDownArrow: tab.suggestions.move(1)
