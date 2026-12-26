@@ -18,6 +18,7 @@ import simd
             return
         }
         try testToolbar()
+        testLiveListPaste()
         try testPropertyInput()
         try testSearch()
         testImageFit()
@@ -40,6 +41,32 @@ import simd
     private static func checkFocus() {
         precondition(!(NSApp?.isRunning ?? false))
         precondition(NSApp?.windows.allSatisfy { !$0.isVisible && !$0.isKeyWindow } ?? true)
+    }
+
+    private static func testLiveListPaste() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 700, height: 480))
+        editor.load("- **some item**", path: "Copy.md", live: true)
+        let text = editor.text
+        precondition(text.string == "• some item")
+        text.setSelectedRange(NSRange(location: 0, length: text.string.units))
+        editor.transferSelection(to: board, cut: false)
+        precondition(board.string(forType: .string) == "- **some item**")
+        for live in [true, false] {
+            for prefix in ["-", "- ", "- [ ] "] {
+                let before = "- Existing\n" + prefix
+                editor.load(before, path: "Destination.md", live: live)
+                editor.focus(NSRange(location: before.units, length: 0))
+                precondition(text.pasteText(from: board))
+                precondition(editor.source == "- Existing\n- **some item**", editor.source)
+                editor.undo.undo()
+                precondition(editor.source == before)
+            }
+        }
+        editor.load("Ordinary ", path: "Plain.md", live: true)
+        editor.focus(NSRange(location: editor.source.units, length: 0))
+        precondition(text.pasteText(from: board) && editor.source == "Ordinary - **some item**")
     }
 
     private static func testLiveListFormatting() {

@@ -108,13 +108,17 @@ final class NoteTextView: NSTextView {
         {
             return
         }
-        if let string = NSPasteboard.general.string(forType: .string) {
-            let text = string.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\0", with: "")
-            if isEditable, let editor, editor.pasteListItem(text, replacing: editor.sourceSelection) { return }
-            super.insertText(text, replacementRange: selectedRange())
-        } else {
-            super.pasteAsPlainText(sender)
-        }
+        pasteAsPlainText(sender)
+    }
+    override func pasteAsPlainText(_ sender: Any?) {
+        if !pasteText(from: .general) { super.pasteAsPlainText(sender) }
+    }
+    func pasteText(from board: NSPasteboard) -> Bool {
+        guard let string = board.string(forType: .string) else { return false }
+        let text = string.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\0", with: "")
+        if isEditable, let editor, editor.pasteListItem(text, replacing: editor.sourceSelection) { return true }
+        super.insertText(text, replacementRange: selectedRange())
+        return true
     }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         if editor?.markdown == true && sender.draggingPasteboard.availableType(from: Self.attachmentTypes) != nil {
