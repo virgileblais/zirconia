@@ -17,7 +17,7 @@ package struct TableSizing: Equatable {
         }
     }
 
-    private var overrides: [Edge: CGFloat] = [:]
+    package private(set) var overrides: [Edge: CGFloat] = [:]
     package subscript(edge: Edge) -> CGFloat? {
         get { overrides[edge] }
         set { overrides[edge] = newValue.map(edge.constrained) }

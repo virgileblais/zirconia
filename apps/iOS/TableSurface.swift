@@ -2,49 +2,6 @@ import SwiftUI
 import ZirconiaCore
 import ZirconiaEditor
 
-/// Geometry is arithmetic. Only the visible rectangle and the pinned
-/// headers need layout attributes, even for a very wide table.
-private final class SheetLayout: UICollectionViewLayout {
-    var columns = 1
-    var rows = 0
-    var gutter: CGFloat = 48
-    var height: CGFloat = 44
-    var editing = false
-    var header: CGFloat { editing ? height + 10 : height }
-    var width: CGFloat {
-        let available = max(0, (collectionView?.bounds.width ?? 0) - gutter)
-        return max(editing ? 108 : 100, available / CGFloat(max(1, columns)))
-    }
-    override var collectionViewContentSize: CGSize {
-        CGSize(width: gutter + CGFloat(columns) * width, height: header + CGFloat(rows) * height)
-    }
-    override func shouldInvalidateLayout(forBoundsChange bounds: CGRect) -> Bool { true }
-    override func layoutAttributesForItem(at path: IndexPath) -> UICollectionViewLayoutAttributes? {
-        let r = path.section
-        let c = path.item
-        let attr = UICollectionViewLayoutAttributes(forCellWith: path)
-        let origin = collectionView?.bounds.origin ?? .zero
-        attr.frame = CGRect(
-            x: c == 0 ? max(0, origin.x) : gutter + CGFloat(c - 1) * width,
-            y: r == 0 ? max(0, origin.y) : header + CGFloat(r - 1) * height,
-            width: c == 0 ? gutter : width, height: r == 0 ? header : height)
-        attr.zIndex = (r == 0 ? 2 : 0) + (c == 0 ? 1 : 0)
-        return attr
-    }
-    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
-        func span(_ lower: CGFloat, _ upper: CGFloat, length: CGFloat, count: Int, first: Bool) -> [Int] {
-            let start = max(0, min(count, Int(floor(lower / length))))
-            let end = min(count, max(start, Int(ceil(upper / length))))
-            return (first ? [0] : []) + (start..<end).map { $0 + 1 }
-        }
-        let rr = span(rect.minY - header, rect.maxY - header, length: height, count: rows, first: true)
-        let cc = span(rect.minX - gutter, rect.maxX - gutter, length: width, count: columns, first: gutter > 0)
-        return rr.flatMap { r in
-            cc.compactMap { c in layoutAttributesForItem(at: IndexPath(item: c, section: r)) }
-        }
-    }
-}
-
 private final class SheetCell: UICollectionViewCell {
     private let value = UILabel()
     private let address = UILabel()
@@ -129,6 +86,7 @@ private final class SheetCell: UICollectionViewCell {
 struct TableSurface: UIViewRepresentable {
     let sheet: Sheet
     var editor: GridSession?
+    var sizing = TableSizing()
     var selection: GridSelection?
     var reveal = 0
     var open: ((Int, Int) -> Void)?
@@ -174,19 +132,10 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
     func update(_ next: TableSurface) {
         let changed = next.sheet.source != sheet.source
         data = next
-        let height = max(
-            editor == nil ? 40 : 44, ceil(UIFont.preferredFont(forTextStyle: .subheadline).lineHeight) + 17)
-        let needsLayout = grid.height != height
-        grid.height = height
-        grid.editing = editor != nil
-        grid.columns = sheet.headers.count
-        grid.rows = sheet.rows.count
-        let named = sheet.rowTitles.contains { !$0.isEmpty }
-        grid.gutter = named ? 95 : editor == nil ? 0 : 54
-        if changed || needsLayout {
-            grid.invalidateLayout()
-            reloadData()
-        }
+        grid.configure(
+            rows: sheet.rows.count, columns: sheet.headers.count, editing: editor != nil,
+            named: sheet.rowTitles.contains { !$0.isEmpty }, sizing: next.sizing)
+        if changed { reloadData() }
         refresh()
         if let editor, !editor.focus, window != nil, !isFirstResponder {
             DispatchQueue.main.async { [weak self] in
@@ -242,8 +191,10 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
         let r = editor?.cursor.row ?? chosen.row
         let c = editor?.cursor.col ?? chosen.col
         let frame = CGRect(
-            x: CGFloat(c) * grid.width, y: CGFloat(r) * grid.height,
-            width: grid.width + grid.gutter, height: grid.height + grid.header)
+            x: c < 0 ? bounds.minX : grid.horizontal.start(c),
+            y: r < 0 ? bounds.minY : grid.vertical.start(r),
+            width: grid.gutter + (c < 0 ? 0 : grid.horizontal.length(c)),
+            height: grid.header + (r < 0 ? 0 : grid.vertical.length(r)))
         scrollRectToVisible(frame, animated: window != nil && !UIAccessibility.isReduceMotionEnabled)
     }
     private func refresh() {
@@ -266,8 +217,8 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
     private func cell(at point: CGPoint) -> (row: Int, col: Int)? {
         let header = point.y < bounds.minY + grid.header
         let title = point.x < bounds.minX + grid.gutter
-        let r = header ? -1 : Int(floor((point.y - grid.header) / grid.height))
-        let c = title ? -1 : Int(floor((point.x - grid.gutter) / grid.width))
+        let r = header ? -1 : grid.vertical.index(at: point.y - grid.header)
+        let c = title ? -1 : grid.horizontal.index(at: point.x - grid.gutter)
         guard r < sheet.rows.count, c < sheet.headers.count, r >= 0 || c >= 0 else { return nil }
         return (r, c)
     }
