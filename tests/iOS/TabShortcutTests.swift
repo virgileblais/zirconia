@@ -19,9 +19,7 @@ final class TabShortcutTests: XCTestCase {
         XCTAssertTrue(UIApplication.shared.sendAction(action, to: nil, from: command, for: nil))
     }
 
-    // Look up the commands that UIKit actually exposes on each responder.
-    // Send actions without specifying a target so UIKit must route them.
-    func testNewTabFromFirstResponder() async throws {
+    private func notebook() async throws -> (CommandView, Workspace, NoteTab) {
         #if !targetEnvironment(simulator)
             throw XCTSkip("The disposable notebook is only available in Simulator.")
         #endif
@@ -35,6 +33,38 @@ final class TabShortcutTests: XCTestCase {
         let tab = try await ready { workspace.booting ? nil : workspace.active }
         XCTAssertTrue(tab.book.local)
         XCTAssertEqual(tab.book.scope.url.deletingLastPathComponent().lastPathComponent, identifier)
+        return (commands, workspace, tab)
+    }
+
+    func testBackToBackTabShortcutsInReader() async throws {
+        let (commands, workspace, original) = try await notebook()
+        let keys: [UIKeyCommand] = try await ready {
+            guard commands.isFirstResponder else { return nil }
+            return commands.window?.rootViewController?.keyCommands
+        }
+        let create = try XCTUnwrap(keys.first { $0.input == "t" && $0.modifierFlags == .command })
+        let back = try XCTUnwrap(keys.first { $0.input == "[" && $0.modifierFlags == [.command, .shift] })
+        let previous = try XCTUnwrap(workspace.tabs.last)
+        let count = workspace.tabs.count
+        try send(create)
+        let blank = try XCTUnwrap(workspace.active)
+        XCTAssertEqual(workspace.tabs.count, count + 1)
+        XCTAssertTrue(workspace.tabs.last === blank)
+        // A delayed key from the outgoing editor must not change the new tab.
+        TabShortcut.previous.perform(in: workspace, from: original)
+        XCTAssertTrue(workspace.active === blank)
+        // Deliver the next key before SwiftUI can refresh the window's commands.
+        try send(back)
+        XCTAssertTrue(workspace.active === previous)
+        await workspace.close(blank)
+        workspace.activate(original)
+        XCTAssertEqual(workspace.tabs.count, count)
+    }
+
+    // Look up the commands that UIKit actually exposes on each responder.
+    // Send actions without specifying a target so UIKit must route them.
+    func testNewTabFromFirstResponder() async throws {
+        let (commands, workspace, tab) = try await notebook()
         // A stopped test can leave the last selection on its blank tab.
         if tab.path.isEmpty { workspace.open(.init(path: Location.sample)) }
         let editor: WritingView = try await ready {
