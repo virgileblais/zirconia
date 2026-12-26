@@ -25,6 +25,7 @@ import simd
         testInlineDiagrams()
         testMathInput()
         try testTableInput()
+        try testTableSizing()
         try testTableInsideNote()
         testCaret()
         testStableScrolling()
@@ -838,6 +839,44 @@ import simd
             }
         }
         checkFocus()
+    }
+
+    private static func testTableSizing() throws {
+        let frame = NSRect(x: 0, y: 0, width: 610, height: 300)
+        let host = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        let description = "A long cell with enough words to wrap over two or more lines in the initial column."
+        let table = try TableWidget(raw: "| Label | Qty |\n| --- | --- |\n| \(description) | =3*2 |\n| B | 1 |")
+        let original = table.sheet.source
+        host.contentView = table
+        table.layoutSubtreeIfNeeded()
+        let grid = table.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSTableView }.first!
+        func run(_ title: String) {
+            let menu = table.menuForSelection()
+            let index = menu.indexOfItem(withTitle: title)
+            precondition(index >= 0)
+            menu.performActionForItem(at: index)
+            table.layoutSubtreeIfNeeded()
+        }
+        table.select(0, -1)
+        let start = table.preferredSize(width: frame.width)
+        run("Fit Row to Contents")
+        let wrapped = grid.rect(ofRow: 0).height
+        precondition(wrapped > 40 && table.preferredSize(width: frame.width).height > start.height)
+        table.select(-1, 0)
+        run("Fit Column to Contents")
+        let wide = grid.tableColumns[1].width
+        precondition(wide > 360 && grid.rect(ofRow: 0).height == wrapped)
+        run("Fit Table to Contents")
+        precondition(grid.rect(ofRow: 0).height <= 30 && grid.tableColumns[2].width < 100)
+        precondition(table.sheet.source == original)
+        precondition(table.apply("insertColumn", atColumn: 0))
+        table.layoutSubtreeIfNeeded()
+        precondition(grid.tableColumns[2].width == wide)
+        precondition(table.apply("deleteColumn", atColumn: 0))
+        table.layoutSubtreeIfNeeded()
+        precondition(grid.tableColumns[1].width == wide)
     }
 
     private static func testTableInput() throws {

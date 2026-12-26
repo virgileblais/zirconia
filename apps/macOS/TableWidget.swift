@@ -16,12 +16,12 @@ private final class GridHeader: NSTableHeaderCell {
         let p = NSMutableParagraphStyle()
         p.lineBreakMode = .byTruncatingTail
         let rect = NSRect(
-            x: frame.minX + 11, y: frame.midY - 8, width: max(0, frame.width - max(34, 22 + 7 * CGFloat(letter.count))),
+            x: frame.minX + 11, y: frame.midY - 8, width: max(0, frame.width - TableSizing.headerPadding(letter)),
             height: 17)
         stringValue.draw(
             in: rect,
             withAttributes: [
-                .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
+                .font: TableSizing.headerFont,
                 .foregroundColor: NSColor.ink, .paragraphStyle: p,
             ])
         let letters: [NSAttributedString.Key: Any] = [
@@ -137,12 +137,19 @@ private final class GridCell: Panel {
     }
     override init(frame: NSRect) {
         super.init(frame: frame)
+        value.usesSingleLineMode = false
+        value.maximumNumberOfLines = 0
+        value.cell?.wraps = true
+        value.lineBreakMode = .byWordWrapping
         addSubview(value)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
-        value.place(10, (bounds.height - 17) / 2, bounds.width - 20, 18)
+        guard header == nil else { return }
+        let width = max(1, bounds.width - 20)
+        let height = min(bounds.height - 4, ceil(value.sizeThatFits(NSSize(width: width, height: 4096)).height))
+        value.place(10, (bounds.height - height) / 2, width, height)
     }
 }
 
@@ -170,6 +177,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
     var tableLink = ""
     var onNotice: ((String) -> Void)?
     private var gridWidth: CGFloat = 0
+    private var sizing = TableSizing()
     private var applying = false
 
     init(raw: String) throws {
@@ -250,7 +258,8 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
             head.dataIndex = i
             head.letter = i < 0 ? "" : NoteAnchor.column(i)
             column.headerCell = head
-            column.minWidth = 95
+            column.minWidth = 48
+            column.maxWidth = 4096
             column.width = i < 0 ? 120 : 135
             grid.addTableColumn(column)
         }
@@ -258,7 +267,10 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
     }
 
     override func preferredSize(width: CGFloat) -> NSSize {
-        NSSize(width: width, height: CGFloat(max(1, min(sheet.rows.count, 9))) * 30 + 33)
+        let height = (0..<max(1, min(sheet.rows.count, 9))).reduce(CGFloat(33)) {
+            $0 + (sizing[.row($1)] ?? 30)
+        }
+        return NSSize(width: width, height: min(560, height))
     }
 
     override func layout() {
@@ -269,18 +281,70 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         if gridWidth != w {
             gridWidth = w
             let columns = CGFloat(sheet.headers.count)
-            let gutter = min(156, max(104, floor(w * 0.2)))
+            let gutter = sizing[.column(-1)] ?? min(156, max(104, floor(w * 0.2)))
             grid.tableColumns.first?.width = gutter
             let available = w - 2 - gutter
             let width = max(96, floor(available / columns))
             for (i, column) in grid.tableColumns.enumerated() where i > 0 {
-                column.width = i == grid.tableColumns.count - 1 ? max(96, available - width * (columns - 1)) : width
+                let standard = i == grid.tableColumns.count - 1 ? max(96, available - width * (columns - 1)) : width
+                column.width = sizing[.column(i - 1)] ?? standard
             }
         }
         positionInput()
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { sheet.rows.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { sizing[.row(row)] ?? 30 }
+
+    private func refreshSizes(rows: IndexSet) {
+        if !rows.isEmpty {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                context.allowsImplicitAnimation = false
+                grid.noteHeightOfRows(withIndexesChanged: rows)
+            }
+        }
+        grid.tile()
+        grid.headerView?.needsDisplay = true
+        positionInput()
+        window?.invalidateCursorRects(for: grid)
+        if let header = grid.headerView { window?.invalidateCursorRects(for: header) }
+    }
+
+    private func resize(_ edge: TableSizing.Edge, to value: CGFloat, final: Bool = true) {
+        sizing[edge] = value
+        switch edge {
+        case .column(let c):
+            grid.tableColumns[c + 1].width = sizing[edge]!
+            refreshSizes(rows: [])
+        case .row(let r):
+            refreshSizes(rows: IndexSet(integer: r))
+            if final { onHeightChange?() }
+        }
+    }
+
+    private func fit(_ edge: TableSizing.Edge) {
+        switch edge {
+        case .column(let c): resize(edge, to: TableSizing.fittedWidth(c, in: sheet))
+        case .row(let r):
+            resize(edge, to: TableSizing.fittedHeight(r, in: sheet, widths: grid.tableColumns.map(\.width)))
+        }
+    }
+
+    private func fitAll() {
+        for c in -1..<sheet.headers.count {
+            let width = TableSizing.fittedWidth(c, in: sheet)
+            sizing[.column(c)] = width
+            grid.tableColumns[c + 1].width = width
+        }
+        let widths = grid.tableColumns.map(\.width)
+        for r in sheet.rows.indices {
+            sizing[.row(r)] = TableSizing.fittedHeight(r, in: sheet, widths: widths)
+        }
+        refreshSizes(rows: IndexSet(integersIn: sheet.rows.indices))
+        onHeightChange?()
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row r: Int) -> NSView? {
         guard let c = (tableColumn?.headerCell as? GridHeader)?.dataIndex, c >= -1, c < sheet.headers.count,
@@ -311,8 +375,8 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         let value = sheet.values[r][c]
         cell.value.stringValue = value
         let mono = sheet.rows[r][c].hasPrefix("=")
-        cell.value.font =
-            mono ? .monospacedDigitSystemFont(ofSize: 13, weight: .medium) : .systemFont(ofSize: 13)
+        cell.value.font = TableSizing.valueFont(sheet.rows[r][c])
+        cell.needsLayout = true
         cell.value.textColor =
             !color.isEmpty ? .named(color) : value.hasPrefix("#") && mono ? .systemRed : mono ? .zircon : .ink
         let a = sheet.alignment[c]
@@ -719,6 +783,8 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         do {
             let next = try sheet.edit(
                 action, row: r ?? row, col: c ?? col, value: value, op: op, color: color, target: target, area: area)
+            sizing.update(action, row: r ?? row, column: c ?? col, target: target)
+            if action == "moveColumn" { gridWidth = 0 }
             if action == "moveRow", let target {
                 install(next, row: target, col: -1)
             } else if action == "moveColumn", let target {
@@ -799,6 +865,9 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
             menu.entry("Insert Row", "plus") { [weak self] in self?.apply("row") }
         } else if selection != .column {
             let rows = selection == .row ? menu : menu.branch("Row", "rectangle.split.1x2")
+            rows.entry("Fit Row to Contents", "arrow.up.and.down") { [weak self] in
+                if let self { self.fit(.row(self.row)) }
+            }
             rows.entry("Insert Row Above", "arrow.up") { [weak self] in self?.apply("insertRow") }
             rows.entry("Insert Row Below", "arrow.down") { [weak self] in
                 if let self { self.apply("insertRow", atRow: self.row + 1) }
@@ -807,6 +876,9 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         }
         if selection != .row {
             let columns = selection == .column ? menu : menu.branch("Column", "rectangle.split.2x1")
+            columns.entry("Fit Column to Contents", "arrow.left.and.right") { [weak self] in
+                if let self { self.fit(.column(self.col)) }
+            }
             if sheet.rows.count > 1 {
                 columns.entry("Sort Ascending", "arrow.up") { [weak self] in self?.apply("sort") }
                 columns.entry("Sort Descending", "arrow.down") { [weak self] in self?.apply("sort", value: "desc") }
@@ -830,6 +902,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
             }
         }
         menu.separator()
+        menu.entry("Fit Table to Contents", "arrow.up.left.and.arrow.down.right") { [weak self] in self?.fitAll() }
         menu.entry("Edit Markdown Source", "chevron.left.forwardslash.chevron.right") { [weak self] in
             self?.onSource?()
         }
