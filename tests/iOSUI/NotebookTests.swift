@@ -10,6 +10,10 @@ final class NotebookTests: XCTestCase {
             throw XCTSkip("UI journeys use disposable iOS Simulator notebooks.")
         #endif
         continueAfterFailure = false
+        // XCTest can interrupt a rotation test before its defer runs. A new
+        // runner still inherits the simulator's last orientation.
+        let device = XCUIDevice.shared
+        if device.orientation.isLandscape { device.orientation = .portrait }
         app = XCUIApplication()
         app.launchEnvironment["ZIRCONIA_TEST_NOTEBOOK"] = UUID().uuidString
         if name.contains("Media") { app.launchEnvironment["ZIRCONIA_TEST_FILES"] = try await MediaFixtures.files() }
@@ -218,6 +222,8 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(rename.waitForExistence(timeout: 6))
         rename.tap(withNumberOfTaps: 3, numberOfTouches: 1)
         rename.typeText("Study.md")
+        // The keyboard can move the whole alert while text entry completes.
+        waitForValue("Study.md", of: rename)
         app.alerts.buttons["Rename"].tap()
         XCTAssertTrue(title.wait(for: \.label, toEqual: "Study", timeout: 7))
         button("document.menu").tap()
@@ -651,11 +657,13 @@ final class NotebookTests: XCTestCase {
     }
 
     func testCleanTabFollowsSavedChanges() {
-        button("new.note").tap()
+        visibleButton("new.note").tap()
         waitForText("# ")
         editor.typeText("Twin\n\nOriginal")
         waitForText("Original")
-        button("writing.done").tap()
+        let done = button("writing.done")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 6))
         XCTAssertTrue(title.wait(for: \.label, toEqual: "twin", timeout: 8))
         button("document.menu").tap()
         button("Show in Files").tap()
@@ -771,6 +779,7 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(input.waitForExistence(timeout: 6))
         input.tap(withNumberOfTaps: 3, numberOfTouches: 1)
         input.typeText("Observation")
+        waitForValue("Observation", of: input)
         XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 6))
         save.tap()
         XCTAssertTrue(value.wait(for: \.label, toEqual: "Observation", timeout: 6))
