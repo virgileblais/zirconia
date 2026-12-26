@@ -1,0 +1,105 @@
+import UIKit
+import XCTest
+import ZirconiaCore
+import ZirconiaEditor
+import ZirconiaShared
+
+@testable import ZirconiaIOS
+
+@MainActor
+final class WritingTests: XCTestCase {
+    private var workspace: Workspace!
+    private var tab: NoteTab!
+    private var home: URL!
+
+    private func ready<T>(_ lookup: () -> T?) async throws -> T {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while ContinuousClock.now < deadline {
+            if let match = lookup() { return match }
+            try await Task.sleep(for: .milliseconds(45))
+        }
+        return try XCTUnwrap(lookup())
+    }
+
+    override func setUp() async throws {
+        #if !targetEnvironment(simulator)
+            throw XCTSkip("Use a dedicated simulator only")
+        #endif
+        continueAfterFailure = false
+        let identifier = try XCTUnwrap(ProcessInfo.processInfo.environment["ZIRCONIA_TEST_NOTEBOOK"])
+        let commands: CommandView = try await ready {
+            UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+                .compactMap { CommandView.windows.object(forKey: $0) }.first
+        }
+        workspace = try XCTUnwrap(commands.workspace)
+        tab = try await ready { self.workspace.booting ? nil : self.workspace.active }
+        XCTAssertTrue(tab.book.local)
+        home = tab.book.scope.url
+        XCTAssertEqual(home.deletingLastPathComponent().lastPathComponent, identifier)
+        XCTAssertEqual(home.lastPathComponent, "Notebook")
+    }
+
+    private func open(_ text: String) async throws -> WritingView {
+        let name = "Scratch-\(UUID().uuidString).md"
+        try Data(text.utf8).write(to: home.appending(path: name), options: .withoutOverwriting)
+        await tab.open(name)
+        XCTAssertEqual(tab.path, name)
+        XCTAssertEqual(tab.buffer?.source, text)
+        let editor: WritingView = try await ready {
+            guard let view = self.tab.editorView, view.window?.isKeyWindow == true, view.buffer === self.tab.buffer,
+                view.bounds.width > 0
+            else { return nil }
+            return view
+        }
+        _ = editor.resignFirstResponder()
+        editor.layoutIfNeeded()
+        tab.paint?(false)
+        return editor
+    }
+
+    func testStableLiveScrollRange() async throws {
+        let source = (0..<130).map {
+            "## Section \($0)\n\n- One\n- Two\n- Three\n\n" + String(repeating: "wrapped text ", count: 13) + "\n\n"
+        }.joined()
+        let editor = try await open(source)
+        XCTAssertFalse(editor.layoutManager.allowsNonContiguousLayout)
+        editor.layoutIfNeeded()
+        let height = editor.contentSize.height
+        XCTAssertGreaterThan(height, editor.bounds.height * 4)
+        let top = -editor.adjustedContentInset.top
+        let bottom = height - editor.bounds.height + editor.adjustedContentInset.bottom
+        for fraction: CGFloat in [0.25, 0.73, 0.99, 1, 0.3, 0] {
+            let target = top + fraction * (bottom - top)
+            editor.setContentOffset(.init(x: 0, y: target), animated: false)
+            editor.layoutIfNeeded()
+            editor.layoutManager.ensureLayout(forBoundingRect: editor.bounds, in: editor.textContainer)
+            XCTAssertEqual(editor.contentSize.height, height, accuracy: 1)
+            XCTAssertEqual(editor.contentOffset.y, target, accuracy: 1)
+        }
+    }
+
+    func testFencesKeepTheirFontUntilParsingFinishes() async throws {
+        for language in ["swift", "mermaid"] {
+            let source = "## Note\n\n~~~\(language)\nflowchart LR\n A[Idea] --> B[Note]\n~~~\n\n## End\n"
+            let editor = try await open(source)
+            let buffer = try XCTUnwrap(tab.buffer)
+            let caret = source.ns.range(of: "B[Note").end
+            tab.select(.init(location: caret, length: 0), edit: true)
+            let code: UIFont = try XCTUnwrap(
+                editor.textStorage.attribute(.font, at: editor.selectedRange.location - 1, effectiveRange: nil)
+                    as? UIFont)
+            XCTAssertTrue(code.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
+            for character in ["s", "!", "!"] {
+                XCTAssertEqual(editor.typingAttributes[.font] as? UIFont, code)
+                editor.insertText(character)
+                let last = editor.selectedRange.location - 1
+                XCTAssertEqual(editor.textStorage.attribute(.font, at: last, effectiveRange: nil) as? UIFont, code)
+            }
+            _ = try await ready { buffer.parsed == buffer.revision ? true : nil }
+            XCTAssertTrue(buffer.source.contains("B[Notes!!]"))
+            XCTAssertEqual(editor.typingAttributes[.font] as? UIFont, code)
+            tab.select(.init(location: 0, length: 0), edit: true)
+            XCTAssertNotEqual(editor.typingAttributes[.font] as? UIFont, code)
+        }
+    }
+}
