@@ -236,6 +236,22 @@ enum Panel: Identifiable {
             }
             return
         }
+        if newTab, let source = active, source.path == entry.path, source.dirty {
+            // Activating a blank tab starts an asynchronous save. Finish it first
+            // so the new reader sees the last edit and any heading-based rename.
+            let file = source.file
+            Task {
+                guard await source.save(), !source.dirty, active === source, source.file === file else { return }
+                var saved = entry
+                saved.path = source.path
+                openFile(saved, newTab: true, target: target)
+            }
+            return
+        }
+        openFile(entry, newTab: newTab, target: target)
+    }
+
+    private func openFile(_ entry: Entry, newTab: Bool, target: MediaTarget) {
         if newTab { self.newTab() }
         guard let tab = active else { return }
         panel = nil
