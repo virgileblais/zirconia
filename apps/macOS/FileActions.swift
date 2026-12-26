@@ -23,6 +23,48 @@ extension Workspace {
         if panel.runModal() == .OK, let url = panel.url { openURL(url) }
     }
 
+    func searchMenu(_ item: Entry, using system: NSWorkspace = .shared) -> NSMenu? {
+        guard let vault, let target = FileTarget(item, in: vault) else { return nil }
+        let menu = NSMenu()
+        func command(_ title: String, _ icon: String, action: @escaping (Workspace) -> Void) {
+            menu.entry(title, icon) { [weak self, weak vault] in
+                guard let self, let vault, self.vault === vault else { return }
+                guard target.isCurrent else {
+                    self.view.notice("This item has moved or is no longer available.")
+                    return
+                }
+                action(self)
+            }
+        }
+        command("Reveal in Finder", "magnifyingglass") { _ in
+            system.activateFileViewerSelecting([target.url])
+        }
+        command("Reveal in File Tree", "sidebar.left") { workspace in
+            workspace.quick.dismiss()
+            workspace.revealInTree(item.path)
+        }
+        command("Copy Path", "doc.on.doc") { workspace in
+            let board = workspace.manager.clipboard.board
+            board.clearContents()
+            board.setString(target.url.path, forType: .string)
+            workspace.view.notice("Path copied")
+        }
+        command("Open in Terminal", "terminal") { workspace in
+            guard let terminal = system.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
+                workspace.view.notice("Terminal could not be found.")
+                return
+            }
+            // Send a literal directory URL. No shell quoting or script execution.
+            let folder = target.directory ? target.url : target.url.deletingLastPathComponent()
+            system.open([folder], withApplicationAt: terminal, configuration: .init()) { [weak workspace] _, error in
+                if let error {
+                    DispatchQueue.main.async { workspace?.view.notice(error.localizedDescription) }
+                }
+            }
+        }
+        return menu
+    }
+
     func fileMenu(_ items: [Entry]) -> NSMenu {
         let menu = NSMenu()
         if items.count > 1 {

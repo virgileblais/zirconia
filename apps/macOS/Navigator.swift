@@ -154,7 +154,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         color: .mutedInk)
     private let tree = FileOutline()
     private let scroll = NSScrollView()
-    private let results = Results()
+    let results = Results()
     private let empty = label("", 12, .regular, .secondaryLabelColor)
     private let queue = DispatchQueue(label: "Zirconia.folders", qos: .userInitiated)
     private var root = TreeNode(Entry(path: "", directory: true))

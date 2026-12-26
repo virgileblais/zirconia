@@ -148,6 +148,8 @@ final class Workspace: NSObject, NSWindowDelegate {
             self.open(path, search: term.isEmpty ? nil : term)
         }
         nav.context = { [weak self] items in self?.fileMenu(items) }
+        nav.results.context = { [weak self] item in self?.searchMenu(item) }
+        quick.resultMenu = nav.results.context
         quick.revealFolder = { [weak self] path in self?.revealInTree(path) }
         nav.openTab = { [weak self] path in
             if let self { self.manager.newTab(from: self, path: path) }
