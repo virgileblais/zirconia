@@ -82,7 +82,7 @@ impl FirstHeading {
 /// Raw mode can use just the title without allocating the full span map.
 pub fn note_title(text: &str) -> Option<String> {
     let mut heading = FirstHeading::default();
-    for event in Parser::new_ext(text, options()) {
+    for (event, _) in events(text) {
         heading.push(&event);
         if heading.text.is_some() && !heading.active {
             break;
@@ -143,10 +143,52 @@ fn options() -> Options {
     Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
         | Options::ENABLE_SUBSCRIPT
         | Options::ENABLE_SUPERSCRIPT
         | Options::ENABLE_WIKILINKS
+}
+
+// pulldown-cmark recognizes YAML fences anywhere, including two ordinary
+// horizontal rules around an entire section. Only the document prefix may
+// contain metadata. Keep the rest in one parse for reference links and lists.
+fn frontmatter_end(text: &str) -> Option<usize> {
+    if !text.starts_with("---") {
+        return None;
+    }
+    let mut lines = text.split_inclusive('\n');
+    let first = lines.next()?;
+    if first.trim_end() != "---" {
+        return None;
+    }
+    let mut end = first.len();
+    let mut property = false;
+    for line in lines {
+        end += line.len();
+        let line = line.trim_end();
+        if matches!(line, "---" | "...") {
+            return property.then_some(end);
+        }
+        // Existing notebooks also use assignment-style metadata (key=value).
+        if !line.starts_with([' ', '\t', '#', '-']) && line.contains([':', '=']) {
+            property = true;
+        }
+    }
+    None
+}
+
+fn events(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
+    let offset = frontmatter_end(text).unwrap_or_default();
+    let metadata = (offset > 0).then(|| {
+        let kind = pulldown_cmark::MetadataBlockKind::YamlStyle;
+        [
+            (Event::Start(Tag::MetadataBlock(kind)), 0..offset),
+            (Event::End(TagEnd::MetadataBlock(kind)), 0..offset),
+        ]
+    });
+    let body = Parser::new_ext(&text[offset..], options())
+        .into_offset_iter()
+        .map(move |(event, range)| (event, range.start + offset..range.end + offset));
+    metadata.into_iter().flatten().chain(body)
 }
 
 struct Positions(Vec<usize>);
@@ -242,7 +284,7 @@ pub fn catalog(text: &str) -> Catalog {
         return result;
     }
     let mut skip_until = 0;
-    for (event, r) in Parser::new_ext(text, options()).into_offset_iter() {
+    for (event, r) in events(text) {
         if r.start < skip_until {
             continue;
         }
@@ -436,7 +478,7 @@ pub fn parse(text: &str) -> Document {
     let mut styles = Vec::new();
     let mut emphasis = Vec::new();
     let mut heading = FirstHeading::default();
-    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
+    for (event, range) in events(text) {
         heading.push(&event);
         let a = range.start;
         let b = trimmed_end(text, &range);
@@ -463,12 +505,7 @@ pub fn parse(text: &str) -> Document {
             Event::Start(Tag::List(_)) => list_depth += 1,
             Event::End(TagEnd::List(_)) => list_depth -= 1,
             Event::Start(Tag::MetadataBlock(_)) if a == 0 => {
-                let end = range.end
-                    + if text[range.end..].starts_with("\r\n") {
-                        2
-                    } else {
-                        usize::from(text[range.end..].starts_with('\n'))
-                    };
+                let end = range.end;
                 read_fields(&text[a..end], a, &pos, &mut doc);
                 doc.blocks.push(block("meta", end));
                 excluded.push(range);
@@ -855,6 +892,37 @@ mod tests {
                 "{raw}"
             );
         }
+    }
+    #[test]
+    fn horizontal_rules_inside_a_note_never_hide_markdown() {
+        for prefix in [
+            "",
+            "---\nemoji: 🪨\n---\n",
+            "---\r\nstatus: Open\r\n...\r\n",
+        ] {
+            let note =
+                format!("{prefix}Intro\n\n---\n# Section\n- **Item** [[Note]] #blue\n\n---\nEnd");
+            let doc = parse(&note);
+            assert_eq!(note_title(&note).as_deref(), Some("Section"));
+            assert_eq!(doc.title.as_deref(), Some("Section"));
+            assert_eq!(doc.fields.len(), usize::from(!prefix.is_empty()));
+            assert_eq!(doc.spans.iter().filter(|s| s.kind == "rule").count(), 2);
+            assert!(doc.spans.iter().any(|s| s.kind == "bold"));
+            assert_eq!(
+                doc.headings[0].start,
+                note[..note.find("# Section").unwrap()]
+                    .encode_utf16()
+                    .count()
+            );
+            let index = catalog(&note);
+            assert_eq!(index.links, ["Note"]);
+            assert!(
+                index
+                    .properties
+                    .contains(&(String::new(), "blue".to_owned()))
+            );
+        }
+        assert_eq!(parse("---\n## Section\n\n---\n").headings.len(), 1);
     }
     #[test]
     fn note_name_uses_the_first_document_heading() {
