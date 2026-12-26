@@ -2,7 +2,7 @@ import Foundation
 import ZirconiaCore
 import ZirconiaShared
 
-/// A display-only view of the top-level fields the Markdown parser found.
+/// A display view of the top-level fields the Markdown parser found.
 /// Keep the source slices for nested values that the search catalog flattens.
 package struct FrontmatterItem {
     package let key: String
@@ -42,7 +42,7 @@ package struct FrontmatterItem {
         }
     }
 
-    private static func unquote(_ value: String) -> String {
+    fileprivate static func unquote(_ value: String) -> String {
         if value.hasPrefix("\""), let text = try? JSONDecoder().decode(String.self, from: Data(value.utf8)) {
             return text
         }
@@ -92,5 +92,96 @@ package struct FrontmatterItem {
             let value = unquote(item)
             return tags && !value.isEmpty && !value.hasPrefix("#") ? "#" + value : value
         }.joined(separator: tags ? "  " : " · ")
+    }
+}
+
+/// Edit one source slice. A rendered list has already lost its delimiters
+/// and quoting, so never use the display string to reconstruct YAML.
+package struct FrontmatterEdit {
+    package let text: String
+    private let header: String
+    private let range: NSRange
+    private let isKey: Bool
+    private let quote: Character?
+
+    package init(header: String, field: Property, key: Bool) {
+        self.header = header
+        isKey = key
+        let raw = header.slice(field.range)
+        let colon = raw.ns.range(of: ":").location
+        if key {
+            range = NSRange(location: field.start, length: field.key.units)
+        } else {
+            var value = raw.ns.substring(from: colon + 1)
+            let gap = value.prefix { $0 == " " || $0 == "\t" }.count
+            value = String(value.dropFirst(gap))
+            if !field.complex { value = Self.beforeComment(value) }
+            range = NSRange(location: field.start + colon + 1 + gap, length: value.units)
+        }
+        let original = header.slice(range)
+        let plain = FrontmatterItem.unquote(original)
+        quote = plain != original ? original.first : nil
+        text = plain
+    }
+
+    private static func beforeComment(_ value: String) -> String {
+        var quote: Character?
+        var escaped = false
+        var afterSpace = true
+        for index in value.indices {
+            let character = value[index]
+            if escaped {
+                escaped = false
+            } else if let current = quote {
+                if current == character { quote = nil }
+                if current == "\"" && character == "\\" { escaped = true }
+            } else if character == "#", afterSpace {
+                return String(value[..<index]).trimmed
+            } else if (character == "'" || character == "\"") && (afterSpace || value.hasPrefix("[")) {
+                quote = character
+            }
+            afterSpace = character.isWhitespace
+        }
+        return value.trimmed
+    }
+
+    package func patch(_ input: String) throws -> TextPatch? {
+        guard !input.utf8.elementsEqual(text.utf8) else { return nil }
+        let invalid = AppError("Keep each property on its own line and indent any continuation lines.")
+        guard !input.utf8.contains(0) else { throw invalid }
+        if isKey && (input.trimmed.isEmpty || input.contains(":") || input.contains(where: \.isNewline)) {
+            throw AppError("Choose a nonempty property name without a colon or line break.")
+        }
+        var value = isKey ? input.trimmed : input
+        switch quote {
+        case "'": value = "'" + value.replacingOccurrences(of: "'", with: "''") + "'"
+        case "\"": value = String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
+        default:
+            let lines = value.components(separatedBy: .newlines)
+            guard
+                lines.dropFirst().allSatisfy({
+                    $0.isEmpty || $0.hasPrefix(" ") || $0.hasPrefix("\t") || $0.hasPrefix("- ")
+                })
+            else { throw invalid }
+            if header.contains("\r\n") {
+                value = value.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n")
+            }
+        }
+        if !isKey && !value.isEmpty {
+            if header.ns.character(at: range.location - 1) == 58 && value.first?.isNewline != true {
+                value = " " + value
+            }
+            if range.end < header.units && header.ns.character(at: range.end) == 35 { value += " " }
+        }
+        let next = header.replacing(range, with: value)
+        let original = try Markdown.parse(header)
+        let parsed = try Markdown.parse(next)
+        guard parsed.blocks.first?.kind == "meta", parsed.blocks.first?.end == next.units,
+            parsed.fields.count == original.fields.count
+        else { throw invalid }
+        if isKey && Set(parsed.fields.map(\.key)).count < Set(original.fields.map(\.key)).count {
+            throw AppError("That property name is already in use.")
+        }
+        return TextPatch(range, value)
     }
 }

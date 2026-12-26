@@ -44,6 +44,7 @@ enum Panel: Identifiable {
     var compact: NavigationSplitViewColumn = .detail
     var visibility = NavigationSplitViewVisibility.automatic
     var panel: Panel?
+    var lastTextColor: String? = "#E04343"
     var sheetLocked = false
     var folderFilter = ""
     func searchFolder(_ at: String = "") {

@@ -10,6 +10,7 @@ import simd
     static func main() throws {
         checkFocus()
         try testFrontmatter()
+        testLiveListFormatting()
         if CommandLine.arguments.contains("--sidebar-only") {
             try testSearch(sidebarOnly: true)
             checkFocus()
@@ -17,15 +18,20 @@ import simd
             return
         }
         try testToolbar()
+        testLiveListPaste()
+        try testPropertyInput()
         try testSearch()
         testImageFit()
         testCube()
         testInlineDiagrams()
         testMathInput()
         try testTableInput()
+        try testTableSizing()
         try testTableInsideNote()
         testCaret()
+        testStableScrolling()
         testHeadingTransitions()
+        testFencedTyping()
         testWorkspace()
         try FileTreeChecks().run()
         checkFocus()
@@ -35,6 +41,112 @@ import simd
     private static func checkFocus() {
         precondition(!(NSApp?.isRunning ?? false))
         precondition(NSApp?.windows.allSatisfy { !$0.isVisible && !$0.isKeyWindow } ?? true)
+    }
+
+    private static func testLiveListPaste() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 700, height: 480))
+        editor.load("- **some item**", path: "Copy.md", live: true)
+        let text = editor.text
+        precondition(text.string == "• some item")
+        text.setSelectedRange(NSRange(location: 0, length: text.string.units))
+        editor.transferSelection(to: board, cut: false)
+        precondition(board.string(forType: .string) == "- **some item**")
+        for live in [true, false] {
+            for prefix in ["-", "- ", "- [ ] "] {
+                let before = "- Existing\n" + prefix
+                editor.load(before, path: "Destination.md", live: live)
+                editor.focus(NSRange(location: before.units, length: 0))
+                precondition(text.pasteText(from: board))
+                precondition(editor.source == "- Existing\n- **some item**", editor.source)
+                editor.undo.undo()
+                precondition(editor.source == before)
+            }
+        }
+        editor.load("Ordinary ", path: "Plain.md", live: true)
+        editor.focus(NSRange(location: editor.source.units, length: 0))
+        precondition(text.pasteText(from: board) && editor.source == "Ordinary - **some item**")
+    }
+
+    private static func testLiveListFormatting() {
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 700, height: 480))
+        let plain = "- First\n- Second\n- Third"
+        editor.load(plain, path: "List.md", live: true)
+        editor.text.setSelectedRange(NSRange(location: 0, length: editor.text.string.units))
+        editor.wrap("~~")
+        precondition(editor.source == "- ~~First~~\n- ~~Second~~\n- ~~Third~~")
+        editor.focus(editor.sourceSelection, edit: false)
+        let value = editor.text.attributedString()
+        precondition(value.string == "• First\n• Second\n• Third", value.string)
+        for bullet in ["• First", "• Second", "• Third"] {
+            let start = value.string.ns.range(of: bullet).location
+            precondition(value.attribute(.strikethroughStyle, at: start, effectiveRange: nil) == nil)
+            precondition(value.attribute(.strikethroughStyle, at: start + 2, effectiveRange: nil) != nil)
+        }
+        editor.wrap("~~")
+        precondition(editor.source == plain)
+        editor.undo.undo()
+        precondition(editor.source == "- ~~First~~\n- ~~Second~~\n- ~~Third~~")
+        editor.undo.undo()
+        precondition(editor.source == plain)
+    }
+
+    static func editProperty(_ target: String, in editor: SourceEditor) throws -> NSTextView {
+        editor.layoutSubtreeIfNeeded()
+        guard let panel = editor.frontmatter, let layout = panel.values.layoutManager,
+            let container = panel.values.textContainer
+        else { throw AppError("No properties panel") }
+        let range = panel.values.string.ns.range(of: target)
+        precondition(range.location != NSNotFound)
+        let glyph = layout.glyphIndexForCharacter(at: range.location)
+        let box = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        let point = panel.values.convert(NSPoint(x: box.midX, y: box.midY), to: nil)
+        panel.values.mouseDown(
+            with: NSEvent.mouseEvent(
+                with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 1, windowNumber: 0,
+                context: nil, eventNumber: 1, clickCount: 2, pressure: 1)!)
+        guard let field = panel.input, let input = field.currentEditor() as? NSTextView else {
+            throw AppError("Double click didn't begin editing \(target)")
+        }
+        precondition(field.frame.width > 100 && field.frame.height >= 22 && panel.values.bounds.contains(field.frame))
+        return input
+    }
+
+    private static func testPropertyInput() throws {
+        let frame = NSRect(x: 0, y: 0, width: 920, height: 540)
+        let host = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        let editor = SourceEditor(frame: frame)
+        host.contentView = editor
+        let original = "---\nstatus: 'Draft' # comment\nempty:\ntags: [a, b]\n---\n# Heading\n\nBody"
+        editor.load(original, path: "Properties.md", live: true)
+        editor.focus(original.ns.range(of: "Body"), edit: false)
+        let field = try editProperty("Draft", in: editor)
+        precondition(field.string == "Draft" && field.selectedRange().length == 5)
+        field.insertText("Approved", replacementRange: field.selectedRange())
+        field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        let saved = original.replacingOccurrences(of: "'Draft'", with: "'Approved'")
+        precondition(editor.source == saved && editor.source.slice(editor.sourceSelection) == "Body")
+        precondition(editor.frontmatter?.input == nil && !editor.text.string.contains("---"))
+        editor.undo.undo()
+        precondition(editor.source == original)
+        editor.undo.redo()
+        precondition(editor.source == saved)
+        let empty = try editProperty("—", in: editor)
+        empty.insertText("Don't save", replacementRange: empty.selectedRange())
+        empty.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        precondition(editor.source == saved && editor.frontmatter?.input == nil)
+        let key = try editProperty("empty", in: editor)
+        key.insertText("owner", replacementRange: key.selectedRange())
+        host.makeFirstResponder(editor.text)
+        precondition(editor.source == saved.replacingOccurrences(of: "empty", with: "owner"))
+        let tags = try editProperty("#a", in: editor)
+        precondition(tags.string == "[a, b]")
+        tags.insertText("[a, c]", replacementRange: tags.selectedRange())
+        editor.setLive(false)
+        precondition(editor.text.string == editor.source && editor.source.contains("tags: [a, c]"))
     }
 
     private static func testFrontmatter() throws {
@@ -146,11 +258,18 @@ import simd
             throw AppError("Missing Customize Toolbar")
         }
         precondition(item.submenu == nil && item.action != nil)
-        precondition(toolbar.buttons[.mermaid]?.isHidden == false)
+        precondition(toolbar.buttons[.mermaid]?.isHidden == true)
+        precondition(toolbar.buttons[.underline]?.isHidden == false)
+        precondition(toolbar.buttons[.text]?.frame.midY == toolbar.buttons[.bold]?.frame.midY)
+        precondition(toolbar.buttons[.textColor]?.image?.isTemplate == false)
         let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
         editor.load("Sample", path: "Highlights.md", live: true)
         editor.focus(NSRange(location: 0, length: 6))
         toolbar.editor = editor
+        toolbar.buttons[.underline]?.run?()
+        precondition(editor.source == "<u>Sample</u>")
+        toolbar.buttons[.underline]?.run?()
+        precondition(editor.source == "Sample")
         toolbar.highlight.run?()
         precondition(editor.source == "==Sample==")
         let button = toolbar.highlight
@@ -166,8 +285,10 @@ import simd
         let foreground = toolbar.submenu(.textColor)!
         foreground.performActionForItem(at: foreground.indexOfItem(withTitle: "Red"))
         precondition(editor.source == "<span style=\"color:#E04343\">Sample</span>")
+        let redInk = toolbar.buttons[.textColor]!.image!.tiffRepresentation
         foreground.performActionForItem(at: foreground.indexOfItem(withTitle: "Blue"))
         precondition(editor.source == "<span style=\"color:#3478F6\">Sample</span>")
+        precondition(redInk != nil && toolbar.buttons[.textColor]!.image!.tiffRepresentation != redInk)
         foreground.performActionForItem(at: foreground.indexOfItem(withTitle: "Use Default Text Color"))
         precondition(editor.source == "Sample")
         let fonts = FontPicker()
@@ -378,7 +499,14 @@ import simd
             tree.mouseDown(with: event(center, .command))
             precondition(opened.last == path)
             tree.selectRowIndexes([nav.row(for: "Color.md")!], byExtendingSelection: false)
-            for x in [cell.minX - 1, cell.maxX + 1] {
+            for x in [CGFloat(11), cell.minX - 1, cell.maxX + 1, tree.bounds.maxX - 11] {
+                let padding = NSPoint(x: x, y: cell.midY)
+                _ = tree.menu(for: event(padding))
+                precondition(targets == [path])
+                tree.mouseDown(with: event(padding, .command))
+                precondition(opened.last == path)
+            }
+            for x in [CGFloat(2), 9, tree.bounds.maxX - 9, tree.bounds.maxX - 2] {
                 let outside = NSPoint(x: x, y: cell.midY)
                 precondition(tree.row(at: outside) == row)
                 _ = tree.menu(for: event(outside))
@@ -389,7 +517,7 @@ import simd
                 precondition(nav.selectedEntries.map(\.path) == ["Color.md"])
             }
         }
-        precondition(opened == ["Light.md", "One/Two/Deep.md"])
+        precondition(opened == Array(repeating: "Light.md", count: 5) + Array(repeating: "One/Two/Deep.md", count: 5))
 
         let last = tree.frameOfCell(atColumn: 0, row: nav.row(for: "Light.md")!)
         let inside = NSPoint(x: last.midX, y: last.midY)
@@ -416,7 +544,7 @@ import simd
         let other = tree.frameOfCell(atColumn: 0, row: nav.row(for: "One/Two/Deep.md")!)
         let anotherNode = NSPoint(x: other.midX, y: other.midY)
         for point in [
-            NSPoint(x: last.minX - 1, y: last.midY), NSPoint(x: last.maxX + 1, y: last.midY),
+            NSPoint(x: 9, y: last.midY), NSPoint(x: tree.bounds.maxX - 9, y: last.midY),
             NSPoint(x: last.midX, y: last.maxY + 10), NSPoint(x: tree.bounds.maxX + 120, y: last.midY),
             NSPoint(x: last.midX, y: -40), anotherNode,
         ] {
@@ -676,6 +804,31 @@ import simd
         checkFocus()
     }
 
+    private static func testStableScrolling() {
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 800, height: 610))
+        let source = (0..<130).map {
+            "## Section \($0)\n\n- One\n- Two\n- Three\n\n" + String(repeating: "wrapped text ", count: 13) + "\n\n"
+        }.joined()
+        editor.load(source, path: "Scrolling.md", live: true)
+        let scroll = editor.scroll
+        let text = editor.text
+        let clip = scroll.contentView
+        for width: CGFloat in [800, 540] {
+            editor.setFrameSize(NSSize(width: width, height: 610))
+            editor.layoutSubtreeIfNeeded()
+            let height = text.frame.height
+            precondition(height > 10000)
+            for fraction in [0, 0.25, 0.73, 0.93, 0.97, 0.99, 0.999, 1, 0.3, 0] {
+                let target = (height - clip.frame.height) * fraction
+                clip.scroll(to: NSPoint(x: 0, y: target))
+                scroll.reflectScrolledClipView(clip)
+                text.layoutManager!.ensureLayout(forBoundingRect: scroll.documentVisibleRect, in: text.textContainer!)
+                precondition(text.frame.height == height, "Scroll range changed while decelerating")
+                precondition(abs(scroll.documentVisibleRect.minY - target) <= 1)
+            }
+        }
+    }
+
     private static func testCaret() {
         let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 720, height: 600))
         editor.layoutSubtreeIfNeeded()
@@ -715,6 +868,77 @@ import simd
             }
         }
         checkFocus()
+    }
+
+    private static func testTableSizing() throws {
+        let frame = NSRect(x: 0, y: 0, width: 610, height: 300)
+        let host = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        let description = "A long cell with enough words to wrap over two or more lines in the initial column."
+        let table = try TableWidget(raw: "| Label | Qty |\n| --- | --- |\n| \(description) | =3*2 |\n| B | 1 |")
+        let original = table.sheet.source
+        host.contentView = table
+        table.layoutSubtreeIfNeeded()
+        let grid = table.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSTableView }.first!
+        func border(_ view: NSView, at position: NSPoint, drag: NSPoint? = nil) {
+            func event(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+                NSEvent.mouseEvent(
+                    with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 1,
+                    windowNumber: 0, context: nil, eventNumber: 1, clickCount: drag == nil ? 2 : 1, pressure: 1)!
+            }
+            view.mouseDown(with: event(.leftMouseDown, position))
+            if let drag { view.mouseDragged(with: event(.leftMouseDragged, drag)) }
+            view.mouseUp(with: event(.leftMouseUp, drag ?? position))
+            table.layoutSubtreeIfNeeded()
+        }
+        let header = grid.headerView!
+        let first = header.headerRect(ofColumn: 1)
+        let width = grid.tableColumns[1].width
+        border(header, at: NSPoint(x: first.maxX - 1, y: first.midY), drag: NSPoint(x: first.maxX - 36, y: first.midY))
+        precondition(grid.tableColumns[1].width == width - 35 && !table.isActive)
+        var cell = grid.frameOfCell(atColumn: 1, row: 0)
+        border(grid, at: NSPoint(x: cell.maxX + 1, y: cell.midY), drag: NSPoint(x: cell.maxX + 36, y: cell.midY))
+        precondition(grid.tableColumns[1].width == width)
+        cell = grid.frameOfCell(atColumn: 1, row: 0)
+        let rowEdge = NSPoint(x: cell.midX, y: cell.maxY - 1)
+        border(grid, at: rowEdge, drag: NSPoint(x: rowEdge.x, y: rowEdge.y + 95))
+        let tall = grid.rect(ofRow: 0)
+        precondition(tall.height == 125 && !table.isActive)
+        border(grid, at: NSPoint(x: 30, y: tall.maxY - 1))
+        precondition(grid.rect(ofRow: 0).height > 40 && grid.rect(ofRow: 0).height < 125)
+        let second = header.headerRect(ofColumn: 2)
+        border(header, at: NSPoint(x: second.maxX - 2, y: second.midY))
+        precondition(grid.tableColumns[2].width < 100 && !table.isActive)
+        let current = grid.rect(ofRow: 0)
+        border(grid, at: NSPoint(x: 30, y: current.maxY - 1), drag: NSPoint(x: 30, y: 29))
+        precondition(grid.rect(ofRow: 0).height == 30)
+        precondition(table.sheet.source == original)
+        func run(_ title: String) {
+            let menu = table.menuForSelection()
+            let index = menu.indexOfItem(withTitle: title)
+            precondition(index >= 0)
+            menu.performActionForItem(at: index)
+            table.layoutSubtreeIfNeeded()
+        }
+        table.select(0, -1)
+        let start = table.preferredSize(width: frame.width)
+        run("Fit Row to Contents")
+        let wrapped = grid.rect(ofRow: 0).height
+        precondition(wrapped > 40 && table.preferredSize(width: frame.width).height > start.height)
+        table.select(-1, 0)
+        run("Fit Column to Contents")
+        let wide = grid.tableColumns[1].width
+        precondition(wide > 360 && grid.rect(ofRow: 0).height == wrapped)
+        run("Fit Table to Contents")
+        precondition(grid.rect(ofRow: 0).height <= 30 && grid.tableColumns[2].width < 100)
+        precondition(table.sheet.source == original)
+        precondition(table.apply("insertColumn", atColumn: 0))
+        table.layoutSubtreeIfNeeded()
+        precondition(grid.tableColumns[2].width == wide)
+        precondition(table.apply("deleteColumn", atColumn: 0))
+        table.layoutSubtreeIfNeeded()
+        precondition(grid.tableColumns[1].width == wide)
     }
 
     private static func testTableInput() throws {
@@ -972,6 +1196,34 @@ import simd
         view.zoom(0)
         precondition(doc.frame.width == 250 && abs(view.contentView.bounds.midY - doc.frame.midY) < 1)
         precondition(ImageViewport.fitted(NSSize(width: 4000, height: 1000), within: view.contentSize).height == 62.5)
+    }
+
+    private static func testFencedTyping() {
+        let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 740, height: 600))
+        editor.layoutSubtreeIfNeeded()
+        let text = editor.text
+        let layout = text.layoutManager!
+        func metrics() -> [CGFloat] {
+            layout.ensureLayout(for: text.textContainer!)
+            let glyph = layout.glyphIndexForCharacter(at: text.selectedRange().location)
+            let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let heading = layout.glyphIndexForCharacter(at: text.string.ns.range(of: "Following").location)
+            let after = layout.lineFragmentRect(forGlyphAt: heading, effectiveRange: nil)
+            return [line.minY, line.height, layout.location(forGlyphAt: glyph).x, after.minY]
+        }
+        for language in ["mermaid", "swift"] {
+            let source = "## Example\n\n~~~\(language)\nflowchart LR\n A[Idea] --> B[Note]\n~~~\n\n## Following\n"
+            editor.load(source, path: "Diagram.md", live: true)
+            editor.focus(NSRange(location: source.ns.range(of: "Note").end, length: 0))
+            for key in ["T", "e", "s", "t", "\n", "# comment", "🙂"] {
+                let code = NSFont.monospacedSystemFont(ofSize: editor.fontSize - 2, weight: .regular)
+                precondition((text.typingAttributes[.font] as? NSFont) == code)
+                text.insertText(key, replacementRange: text.selectedRange())
+                let immediate = metrics()
+                editor.focus(editor.sourceSelection)
+                precondition(metrics() == immediate, "A \(language) source line moved after parsing \(key)")
+            }
+        }
     }
 
     private static func testHeadingTransitions() {

@@ -29,6 +29,22 @@ private final class ToolbarGap: Panel {
     }
 }
 
+func toolbarImage(_ tool: FormattingTool, size: CGFloat = 14, swatch: NSColor = .systemRed) -> NSImage? {
+    guard tool == .textColor else { return symbol(tool.symbol, size) }
+    let side = size + 4
+    return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+        let font = NSFont.systemFont(ofSize: size, weight: .semibold)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.ink]
+        let letter = "A" as NSString
+        let width = letter.size(withAttributes: attributes).width
+        letter.draw(at: NSPoint(x: (side - width) / 2, y: 4 + font.descender), withAttributes: attributes)
+        swatch.setFill()
+        NSBezierPath(roundedRect: NSRect(x: 1, y: 0, width: rect.width - 2, height: 2.5), xRadius: 1, yRadius: 1)
+            .fill()
+        return true
+    }
+}
+
 final class FormattingBar: Panel {
     private let glass = Glass(radius: FormattingLayout.height / 2)
     private let viewport = NSScrollView()
@@ -279,18 +295,30 @@ final class FormattingBar: Panel {
 
     private func makeButton(_ tool: FormattingTool) -> ActionButton {
         if tool == .text {
-            let button = ActionButton(title: "Text ", tip: tool.title, size: 12, weight: .medium)
-            button.imagePosition = .imageTrailing
-            button.image = symbol("chevron.down", 9, weight: .medium)
+            // Use the same centered image cell as the neighboring glyphs.
+            // A trailing-image button otherwise inherits the bezel's text inset.
+            let button = ActionButton(tip: tool.title, color: .ink)
+            let image = NSImage(size: NSSize(width: 42, height: 18), flipped: false) { rect in
+                let label = "Text" as NSString
+                let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium)]
+                let y = (rect.height - label.size(withAttributes: attributes).height) / 2
+                label.draw(at: NSPoint(x: 0, y: y), withAttributes: attributes)
+                symbol("chevron.down", 9, weight: .medium)?.draw(in: NSRect(x: 31, y: 6, width: 10, height: 6))
+                return true
+            }
+            image.isTemplate = true
+            button.image = image
             return button
         }
         let tips: [FormattingTool: String] = [
+            .underline: "Underline (⌘U)",
             .bold: "Bold (⌘B)", .italic: "Italic (⌘I)", .code: "Inline code (⌘E)", .link: "Insert link (⌘K)",
             .highlight: "Highlight yellow (⇧⌘H). Right-click for colors.", .strike: "Strikethrough (⇧⌘X)",
             .attachment: "Embed a file or website", .list: "Bullet, numbered or checkbox list",
             .mermaid: "Insert Mermaid Diagram",
         ]
         let button = ActionButton(tool.symbol, tip: tips[tool] ?? tool.title, size: 14, color: .ink)
+        if tool == .textColor { button.image = toolbarImage(tool) }
         if tool == .list, let list = button.image, let chevron = symbol("chevron.down", 8, weight: .medium) {
             let image = NSImage(size: NSSize(width: 31, height: 18), flipped: false) { _ in
                 list.draw(in: NSRect(x: 0, y: 2, width: 18, height: 14))
@@ -340,6 +368,7 @@ final class FormattingBar: Panel {
         case .font: chooseFont()
         case .bold: editor.wrap("**")
         case .italic: editor.wrap("*")
+        case .underline: editor.wrap("<u>", "</u>")
         case .highlight: editor.highlight()
         case .strike: editor.wrap("~~")
         case .code: editor.wrap("`")
@@ -377,12 +406,12 @@ final class FormattingBar: Panel {
                 ("Teal", "#128F97"), ("Blue", "#3478F6"), ("Purple", "#9856D4"), ("Pink", "#DF4C85"),
                 ("Gray", "#808080"),
             ] {
-                let entry = menu.entry(name) { [weak self] in self?.editor?.textColor(hex) }
+                let entry = menu.entry(name) { [weak self] in self?.applyTextColor(hex) }
                 entry.image = symbol("circle.fill", 13)?.withSymbolConfiguration(.init(paletteColors: [.named(hex)]))
             }
             menu.separator()
             menu.entry("Custom Color…", "eyedropper") { [weak self] in self?.chooseColor() }
-            menu.entry("Use Default Text Color", "eraser") { [weak self] in self?.editor?.textColor(nil) }
+            menu.entry("Use Default Text Color", "eraser") { [weak self] in self?.applyTextColor(nil) }
         case .attachment:
             menu.entry("Embed File…", "paperclip") { [weak self] in self?.onEmbed?() }
             menu.entry("Import and Embed…", "square.and.arrow.down") { [weak self] in self?.onImport?() }
@@ -422,6 +451,11 @@ final class FormattingBar: Panel {
         NSColorPanel.shared.orderFront(nil)
     }
 
+    private func applyTextColor(_ hex: String?) {
+        editor?.textColor(hex)
+        buttons[.textColor]?.image = toolbarImage(.textColor, swatch: hex.map { NSColor.named($0) } ?? .ink)
+    }
+
     @objc private func applyColor() {
         guard let request = colorRequest, let editor, editor.path == request.path, editor.revision == request.revision,
             editor.sourceSelection == request.selection, let color = textWell.color.usingColorSpace(.sRGB)
@@ -432,7 +466,7 @@ final class FormattingBar: Panel {
         let hex = [color.redComponent, color.greenComponent, color.blueComponent].map {
             String(format: "%02X", Int((min(1, max(0, $0)) * 255).rounded()))
         }.joined()
-        editor.textColor("#" + hex)
+        applyTextColor("#" + hex)
         colorRequest = (editor.revision, editor.sourceSelection, editor.path)
     }
 
@@ -454,7 +488,7 @@ final class FormattingBar: Panel {
             let title = tool == .width ? widthButton.toolTip ?? tool.title : tool.title
             if let nested = submenu(tool) {
                 let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
-                item.image = symbol(tool.symbol)
+                item.image = tool == .textColor ? buttons[tool]?.image : toolbarImage(tool)
                 item.submenu = nested
             } else {
                 menu.entry(title, tool.symbol) { [weak self] in self?.buttons[tool]?.run?() }

@@ -116,6 +116,7 @@ extension Workspace {
         switch tool {
         case .bold: buffer.wrap("**")
         case .italic: buffer.wrap("*")
+        case .underline: buffer.wrap("<u>", "</u>")
         case .strike: buffer.wrap("~~")
         case .code: buffer.wrap(tick, placeholder: "code")
         case .superscript: buffer.wrap("^")

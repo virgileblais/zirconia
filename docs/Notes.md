@@ -4,7 +4,9 @@ Choose **Open Folder** (⌘O) or **Open File** (⇧⌘O). You can use a local fo
 
 ## Names, folders and tabs
 
-**⌘N** creates `untitled-1.md` or the next available number and places the cursor after `# ` in the editor. Type a title, then press Return to continue writing. **⇧⌘N** creates a folder and selects its name in the file tree. Press Return to accept a folder name or Escape to keep the current one. To rename an existing item, use **Rename** in the context menu, **⌘R** for the current file, or **F2** on a selected row.
+**⌘N** creates `untitled-1.md` or the next available number and places the cursor after `# ` in the editor. Type a title, then press Return to continue writing. **⇧⌘N** creates a folder and selects its name in the file tree. Press Return to accept a folder name or Escape to keep the current one. Double-click a file or folder name to rename it. You can also use **Rename** in the context menu, **⌘R** for the current file, or **F2** on a selected row.
+
+Rename an untitled note in **Files** to fill in its first heading. For example, renaming `untitled-1.md` to `test.md` adds `# Test` after any front matter. Zirconia preserves an existing title.
 
 Use **Undo** (⌘Z) in the same tab to move a newly created note or empty folder to the Trash. Undo any later text edits first. Zirconia follows renames and moves inside the open folder and leaves replaced files, changed contents and nonempty folders alone. **Redo** (⇧⌘Z) recreates the item if its name is still available. Opening a different folder resets this history.
 
@@ -30,24 +32,28 @@ Right-click a file or folder and choose **Move to Trash** or press Delete on a s
 
 When two tabs show the same note, changes automatically appear in a clean tab. If there are competing changes, choose **Keep Editing**, **Reload from Disk** or **Replace on Disk**. Keep Editing preserves the version in your editor while you review it. Copy any material you want to keep before choosing which version to use.
 
+To mute invalid actions in Zirconia, open **Zirconia → Settings…** and turn off **Play a sound for invalid actions**.
+
 ## Editing
 
 **Live** shows formatted Markdown and reveals the source on the active line. **Raw** shows all the source, including YAML front matter. SVG, text OBJ, text STL and RTF files use the same switch between the rendered view and source. Binary files stay in Live. MDX components remain text. Documents above 1 MiB use Raw with visible-range coloring.
 
-When a note has YAML front matter, **Live** displays its fields in a Liquid Glass **Properties** panel on the right. Select a value to copy it or scroll through a long list without moving the note. Switch to **Raw** with **⌘⇧E** to edit the YAML. Viewing the panel leaves the original formatting and comments intact.
+When a note has YAML front matter, **Live** displays its fields in a Liquid Glass **Properties** panel on the right. Select a value to copy it or scroll through a long list without moving the note. Double-click a property name or value to edit it. Press Return or click away to save, and Escape to cancel. Lists and nested values open as YAML so you can preserve their structure. Use Option-Return to add an indented line. Switch to **Raw** with **⌘⇧E** to edit the whole header.
 
-The **Text** menu switches between a paragraph and six heading levels. Block Quote has its own button. The list menu offers bullet, numbered and checkbox lists. The toolbar also includes Font, Text Color, superscript, subscript and Mermaid. In Live, click a checkbox to toggle its Markdown marker.
+The default formatting bar shows **Text**, **Font**, **Bold**, **Italic**, **Underline**, **Text Color**, **Highlight** and **List** in that order. **Text** switches between a paragraph and six heading levels. **List** offers bullet, numbered and checkbox lists. Find other commands under **…**. In Live, click a checkbox to toggle its Markdown marker.
 
-Open **View → Customize Toolbar…** or **… → Customize Toolbar…** in a Markdown or MDX note. Drag a labeled button from the panel onto the formatting bar. The insertion line shows where it will go. Add **Divider** for a vertical line or **Spacer** for a gap. You can use either more than once. **Horizontal Rule** inserts `---` in the note.
+Open **View → Customize Toolbar…** or **… → Customize Toolbar…** in a Markdown or MDX note. Drag a labeled button from the panel onto the formatting bar. The insertion line shows where it will go. Add **Divider** for a vertical line or **Spacer** for a gap. You can use either more than once. **Horizontal Rule** inserts `---`. In Live the rule spans the available text width.
 
 Drag a button, divider or spacer along the bar to reposition it, or drag it off the bar to remove it. In a narrow window, move the drag to either end to scroll the strip. Choose **Restore Defaults** to reset the layout or **Done** to close the panel. Changes apply immediately across windows on this Mac. The **…** menu holds commands that no longer fit.
 
 - Copy or cut a complete formatted span in Live to include its delimiters. Selecting just part of a word copies that part. Select the `###` on an active line to copy the literal markers. Raw always copies the selected source.
 - Select text, then type `**`, `_`, `~~`, `==`, `^`, `~` or a backtick to wrap it. Write `H~2~O` for a subscript and `x^2^` for a superscript.
+- Press **⌘U** for underline. In Raw it appears as `<u>text</u>`.
+- Select text across list items and apply a style to format the text of each item. Apply the same style again to remove it. Pasting an item into an empty list marker replaces the marker.
 - Click the highlighter for yellow. Right-click for a different color or **Remove Highlight**. The same highlight can cross line breaks. Syntax includes `==yellow text==`, `==blue:words==` and `==#A3CEFF:words==`. Other colors include green, orange, pink and purple.
 - Use **Text Color** for the letters themselves. Choose a swatch or **Custom Color…** for the macOS color picker. Use **Font** to search the installed faces, preview them and apply one with Return. Each picker has a default option that removes its style.
 - In Raw, the markup is `<span style="color:#3478F6">blue</span>` or `<span style="font-family:Menlo-Regular">code</span>`. Styles can nest, and other Markdown inside them still works. If a font is missing on another Mac, Zirconia uses the usual note font.
-- Return continues a list. Tab and Shift-Tab change the nesting level. Click a task box to toggle it. Use the width button in the top row to expand the writing area.
+- Return continues a list. Tab and Shift-Tab change the nesting level. Click a task box to toggle it. Choose **… → Use full page width** to expand the writing area.
 - Use the toolbar arrows, the **Go** menu or your mouse’s Back and Forward buttons to revisit notes. Opening a different file after going back clears the forward history.
 
 | Action | Shortcut |
@@ -70,7 +76,7 @@ Drag a button, divider or spacer along the bar to reposition it, or drag it off 
 | Toggle the current section | ⌥⌘← |
 | Fold / unfold all | ⇧⌥⌘← / ⇧⌥⌘→ |
 | Toggle sidebar / formatting bar | ⌥⌘S / ⇧⌘T |
-| Bold / italic / inline code | ⌘B / ⌘I / ⌘E |
+| Bold / italic / underline / inline code | ⌘B / ⌘I / ⌘U / ⌘E |
 | Strikethrough / highlight | ⇧⌘X / ⇧⌘H |
 | Heading levels 1–6 | ⌘1 through ⌘6 |
 | Return to a paragraph | ⌥⌘0 |
@@ -139,7 +145,7 @@ Each write rechecks the on-disk bytes. This also applies to Undo. Conflicting fi
 
 ## Mermaid diagrams
 
-Click the **Mermaid Diagram** button on the formatting bar or choose **Format → Insert Mermaid Diagram** in Markdown or MDX. You can also write a fenced `mermaid` block.
+Choose **… → Mermaid Diagram** on the formatting bar or **Format → Insert Mermaid Diagram** in Markdown or MDX. You can also write a fenced `mermaid` block.
 
 ```mermaid
 flowchart LR
@@ -216,6 +222,7 @@ The optional fields after the type specify an SF Symbol or emoji, then a color. 
 
 Click a cell and type to replace it. Double-click or press **F2** to edit the contents. Formula cells show their expression while editing and their calculated value afterward. Double-click a column heading to rename it or a numbered row heading to give the row a title.
 
+- Drag a vertical border to change a column’s width or a horizontal border to change a row’s height. Double-click a border to fit the contents. To fit wrapped text, set the column width first, then fit the row. Right-click and choose **Fit Table to Contents** to size everything. Sizes apply to the current table view and leave the Markdown unchanged.
 - **Return** commits the edit and inserts a row below. **Tab** moves right and adds a column at the right edge. **Shift-Tab** moves back.
 - Drag across cells to select a rectangle. Shift-click or hold Shift with an arrow key to extend it. Drag inside a selected rectangle to move it. Overlapping moves preserve the source cells and update direct formula references.
 - Click a row or column heading and press Delete to remove it. Delete on a cell selection clears the values. Drag a row heading or column heading to reorder it.

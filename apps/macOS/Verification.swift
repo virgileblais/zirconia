@@ -216,6 +216,12 @@ final class Verification {
         let actions = app.fileMenu([Entry(path: app.current)])
         let settings = app.manager.settings
         check(
+            (NSApp as? ZirconiaApplication)?.preferences === app.prefs && settings.alertSounds.state == .on
+                && app.prefs.playAlertSounds, "Start with invalid-action sounds enabled")
+        settings.alertSounds.performClick(nil)
+        check(!app.editor.text.playAlertSounds && !app.prefs.playAlertSounds, "Mute invalid actions in the editor")
+        settings.alertSounds.performClick(nil)
+        check(
             NSApp.mainMenu?.items.first?.submenu?.item(withTitle: "Settings…")?.keyEquivalent == ","
                 && settings.confirmTrash.state == .off && !app.prefs.confirmTrash,
             "Offer Settings with deletion confirmation off by default")
@@ -240,7 +246,8 @@ final class Verification {
                 && !header.formatting.isHidden,
             "Toggle the formatting strip independently of Live and Raw")
         let inset = editor.text.textContainerInset.width
-        app.view.toolbar.widthButton.performClick(nil)
+        let overflow = app.view.toolbar.moreMenu()
+        overflow.performActionForItem(at: overflow.indexOfItem(withTitle: "Use full page width"))
         app.view.layoutSubtreeIfNeeded()
         check(
             editor.fullWidth && editor.text.textContainerInset.width < inset
@@ -257,8 +264,9 @@ final class Verification {
                 self.snapshot("compact")
                 self.checkHeader(in: self.app)
                 self.check(
-                    !self.app.view.toolbar.widthButton.isHidden && !self.app.view.toolbar.highlight.isHidden,
-                    "Prioritize width and highlighting on compact screens")
+                    !self.app.view.toolbar.highlight.isHidden
+                        && self.app.view.toolbar.moreMenu().indexOfItem(withTitle: "Use full page width") >= 0,
+                    "Keep highlighting visible and width accessible on compact screens")
                 self.check(self.editor.bounds.width > 440, "A compact window keeps a wide editor")
                 self.app.window.setContentSize(NSSize(width: 1300, height: 848))
                 self.after(0.25) { self.editing() }

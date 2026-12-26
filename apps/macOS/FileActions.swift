@@ -1,5 +1,6 @@
 import AppKit
 import ZirconiaCore
+import ZirconiaEditor
 import ZirconiaShared
 import ZirconiaStorage
 
@@ -182,7 +183,51 @@ extension Workspace {
             name += "." + item.name.ns.pathExtension
         }
         let path = item.path.parentPath.ns.appendingPathComponent(name)
-        relocate(item, to: path)
+        guard relocate(item, to: path), !item.directory, FileKind(item.name) == .markdown,
+            FileKind(name) == .markdown, let vault, let session
+        else { return }
+        let untitled = #"(?i)^untitled(?:-\d+)?$"#
+        let stem = name.ns.deletingPathExtension
+        guard item.name.ns.deletingPathExtension.range(of: untitled, options: .regularExpression) != nil,
+            stem.range(of: untitled, options: .regularExpression) == nil
+        else { return }
+        let title = stem.split { $0.isWhitespace || $0 == "-" || $0 == "_" }
+            .map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+        guard !title.isEmpty else { return }
+
+        // A tree rename can target a closed note, or one whose first read is
+        // still in flight. Use the live editor when possible to preserve undo.
+        do {
+            let open = session.workspaces.filter { $0.current == path }
+            if let workspace = open.first(where: { $0.loaded && $0.editor.markdown && $0.file != nil }) {
+                if let patch = try initialHeading(title, in: workspace.editor.source) {
+                    workspace.insertInitialHeading(patch)
+                }
+            } else {
+                let file = try OpenFile(url: vault.url(path), localOnly: true)
+                let source = file.decoded.content
+                guard file.canRoundTrip, let patch = try initialHeading(title, in: source) else { return }
+                try file.save(source.replacing(patch.range, with: patch.text))
+                for workspace in session.workspaces { workspace.creations.saved(path, in: vault) }
+                for workspace in open where !workspace.loaded { workspace.open(path, record: false, force: true) }
+                session.events([path])
+            }
+        } catch {
+            view.notice("The file was renamed, but its title could not be added. \(error.localizedDescription)")
+        }
+    }
+
+    private func initialHeading(_ title: String, in source: String) throws -> TextPatch? {
+        let model = try Markdown.parse(source)
+        guard model.title == nil, !model.headings.contains(where: { $0.level == 1 && !$0.title.trimmed.isEmpty })
+        else { return nil }
+        let start = model.blocks.first(where: { $0.kind == "meta" })?.end ?? 0
+        var end = start
+        source.ns.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: start, length: 0))
+        let first = NSRange(location: start, length: end - start)
+        if source.slice(first).trimmed == "#" { return TextPatch(first, "# \(title)") }
+        let newline = start > 0 && start == source.units && !source.hasSuffix("\n") ? "\n" : ""
+        return TextPatch(NSRange(location: start, length: 0), newline + "# \(title)\n\n")
     }
 
     private func move(_ items: [Entry]) {

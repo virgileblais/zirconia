@@ -16,12 +16,12 @@ private final class GridHeader: NSTableHeaderCell {
         let p = NSMutableParagraphStyle()
         p.lineBreakMode = .byTruncatingTail
         let rect = NSRect(
-            x: frame.minX + 11, y: frame.midY - 8, width: max(0, frame.width - max(34, 22 + 7 * CGFloat(letter.count))),
+            x: frame.minX + 11, y: frame.midY - 8, width: max(0, frame.width - TableSizing.headerPadding(letter)),
             height: 17)
         stringValue.draw(
             in: rect,
             withAttributes: [
-                .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
+                .font: TableSizing.headerFont,
                 .foregroundColor: NSColor.ink, .paragraphStyle: p,
             ])
         let letters: [NSAttributedString.Key: Any] = [
@@ -38,12 +38,25 @@ private final class GridHeader: NSTableHeaderCell {
 private final class GridHeaderView: NSTableHeaderView {
     var menuForColumn: ((Int) -> NSMenu?)?
     var selectColumn: ((Int, Bool) -> Void)?
+    private var widget: TableWidget? { (tableView as? GridTable)?.widget }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        widget?.addResizeCursors(to: self)
+    }
+    override func mouseDragged(with event: NSEvent) {
+        if widget?.trackResize(event) != true { super.mouseDragged(with: event) }
+    }
+    override func mouseUp(with event: NSEvent) {
+        if widget?.trackResize(event) != true { super.mouseUp(with: event) }
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let i = column(at: convert(event.locationInWindow, from: nil))
         return i > 0 ? menuForColumn?(i - 1) : nil
     }
     override func mouseDown(with event: NSEvent) {
+        if widget?.beginResize(event, in: self) == true { return }
         let point = convert(event.locationInWindow, from: nil)
         let i = column(at: point)
         if i > 0 && headerRect(ofColumn: i).insetBy(dx: 4, dy: 0).contains(point) {
@@ -63,6 +76,10 @@ private final class GridTable: NSTableView {
     var menuFor: ((Int, Int) -> NSMenu?)?
     var onBlur: (() -> Void)?
     override var acceptsFirstResponder: Bool { true }
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        widget?.addResizeCursors(to: self)
+    }
     // Row views and their labels are presentation-only. Even a hit directly
     // on the rendered value must go through the same selection/edit path.
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
@@ -72,6 +89,7 @@ private final class GridTable: NSTableView {
         return true
     }
     override func mouseDown(with event: NSEvent) {
+        if widget?.beginResize(event, in: self) == true { return }
         let p = convert(event.locationInWindow, from: nil)
         let row = row(at: p)
         let col = column(at: p)
@@ -88,12 +106,14 @@ private final class GridTable: NSTableView {
         }
     }
     override func mouseDragged(with event: NSEvent) {
+        if widget?.trackResize(event) == true { return }
         guard let widget, widget.trackingCells else { return super.mouseDragged(with: event) }
         autoscroll(with: event)
         let p = convert(event.locationInWindow, from: nil)
         widget.drag(to: row(at: p), column(at: p) - 1)
     }
     override func mouseUp(with event: NSEvent) {
+        if widget?.trackResize(event) == true { return }
         guard let widget, widget.trackingCells else { return super.mouseUp(with: event) }
         let p = convert(event.locationInWindow, from: nil)
         widget.endDrag(at: row(at: p), column(at: p) - 1)
@@ -137,12 +157,19 @@ private final class GridCell: Panel {
     }
     override init(frame: NSRect) {
         super.init(frame: frame)
+        value.usesSingleLineMode = false
+        value.maximumNumberOfLines = 0
+        value.cell?.wraps = true
+        value.lineBreakMode = .byWordWrapping
         addSubview(value)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
-        value.place(10, (bounds.height - 17) / 2, bounds.width - 20, 18)
+        guard header == nil else { return }
+        let width = max(1, bounds.width - 20)
+        let height = min(bounds.height - 4, ceil(value.sizeThatFits(NSSize(width: width, height: 4096)).height))
+        value.place(10, (bounds.height - height) / 2, width, height)
     }
 }
 
@@ -170,6 +197,8 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
     var tableLink = ""
     var onNotice: ((String) -> Void)?
     private var gridWidth: CGFloat = 0
+    private var sizing = TableSizing()
+    private var resizing: (edge: TableSizing.Edge, start: NSPoint, size: CGFloat, fitted: Bool)?
     private var applying = false
 
     init(raw: String) throws {
@@ -250,7 +279,8 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
             head.dataIndex = i
             head.letter = i < 0 ? "" : NoteAnchor.column(i)
             column.headerCell = head
-            column.minWidth = 95
+            column.minWidth = 48
+            column.maxWidth = 4096
             column.width = i < 0 ? 120 : 135
             grid.addTableColumn(column)
         }
@@ -258,7 +288,10 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
     }
 
     override func preferredSize(width: CGFloat) -> NSSize {
-        NSSize(width: width, height: CGFloat(max(1, min(sheet.rows.count, 9))) * 30 + 33)
+        let height = (0..<max(1, min(sheet.rows.count, 9))).reduce(CGFloat(33)) {
+            $0 + (sizing[.row($1)] ?? 30)
+        }
+        return NSSize(width: width, height: min(560, height))
     }
 
     override func layout() {
@@ -269,18 +302,134 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         if gridWidth != w {
             gridWidth = w
             let columns = CGFloat(sheet.headers.count)
-            let gutter = min(156, max(104, floor(w * 0.2)))
+            let gutter = sizing[.column(-1)] ?? min(156, max(104, floor(w * 0.2)))
             grid.tableColumns.first?.width = gutter
             let available = w - 2 - gutter
             let width = max(96, floor(available / columns))
             for (i, column) in grid.tableColumns.enumerated() where i > 0 {
-                column.width = i == grid.tableColumns.count - 1 ? max(96, available - width * (columns - 1)) : width
+                let standard = i == grid.tableColumns.count - 1 ? max(96, available - width * (columns - 1)) : width
+                column.width = sizing[.column(i - 1)] ?? standard
             }
         }
         positionInput()
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { sheet.rows.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { sizing[.row(row)] ?? 30 }
+
+    /// Share geometry between hit testing and cursor feedback. Include the
+    /// cells as well as the header, even when the table has scrolled.
+    private func borders(in view: NSView) -> [(TableSizing.Edge, NSRect)] {
+        var borders: [(TableSizing.Edge, NSRect)] = []
+        let visible = view.visibleRect
+        let header = view as? NSTableHeaderView
+        for i in grid.tableColumns.indices {
+            let rect = header?.headerRect(ofColumn: i) ?? grid.rect(ofColumn: i)
+            let edge = NSRect(x: rect.maxX - 4, y: visible.minY, width: 8, height: visible.height)
+            if edge.intersects(visible) { borders.append((.column(i - 1), edge.intersection(visible))) }
+        }
+        if header == nil {
+            let rows = grid.rows(in: visible)
+            for i in rows.location..<rows.end {
+                let rect = grid.rect(ofRow: i)
+                let edge = NSRect(x: visible.minX, y: rect.maxY - 4, width: visible.width, height: 8)
+                if edge.intersects(visible) { borders.append((.row(i), edge.intersection(visible))) }
+            }
+        }
+        return borders
+    }
+
+    fileprivate func addResizeCursors(to view: NSView) {
+        for (edge, rect) in borders(in: view) {
+            switch edge {
+            case .column: view.addCursorRect(rect, cursor: .columnResize)
+            case .row: view.addCursorRect(rect, cursor: .rowResize)
+            }
+        }
+    }
+
+    fileprivate func beginResize(_ event: NSEvent, in view: NSView) -> Bool {
+        resizing = nil
+        let point = view.convert(event.locationInWindow, from: nil)
+        guard let (edge, _) = borders(in: view).first(where: { $0.1.contains(point) }) else { return false }
+        if editing != nil && window?.makeFirstResponder(grid) == false { return true }
+        tracking = nil
+        let size: CGFloat
+        switch edge {
+        case .column(let c): size = grid.tableColumns[c + 1].width
+        case .row(let r): size = grid.rect(ofRow: r).height
+        }
+        resizing = (edge, event.locationInWindow, size, event.clickCount == 2)
+        if event.clickCount == 2 { fit(edge) }
+        return true
+    }
+
+    fileprivate func trackResize(_ event: NSEvent) -> Bool {
+        guard let drag = resizing else { return false }
+        let released = event.type == .leftMouseUp
+        if released { resizing = nil }
+        guard !drag.fitted else { return true }
+        // Window coordinates remain stable as row views are retiled.
+        let delta: CGFloat
+        switch drag.edge {
+        case .column: delta = event.locationInWindow.x - drag.start.x
+        case .row: delta = drag.start.y - event.locationInWindow.y
+        }
+        if !released || delta != 0 || sizing[drag.edge] != nil {
+            resize(drag.edge, to: drag.size + delta, final: released)
+        }
+        return true
+    }
+
+    private func refreshSizes(rows: IndexSet) {
+        if !rows.isEmpty {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                context.allowsImplicitAnimation = false
+                grid.noteHeightOfRows(withIndexesChanged: rows)
+            }
+        }
+        grid.tile()
+        grid.headerView?.needsDisplay = true
+        positionInput()
+        window?.invalidateCursorRects(for: grid)
+        if let header = grid.headerView { window?.invalidateCursorRects(for: header) }
+    }
+
+    private func resize(_ edge: TableSizing.Edge, to value: CGFloat, final: Bool = true) {
+        sizing[edge] = value
+        switch edge {
+        case .column(let c):
+            grid.tableColumns[c + 1].width = sizing[edge]!
+            refreshSizes(rows: [])
+        case .row(let r):
+            refreshSizes(rows: IndexSet(integer: r))
+            if final { onHeightChange?() }
+        }
+    }
+
+    private func fit(_ edge: TableSizing.Edge) {
+        switch edge {
+        case .column(let c): resize(edge, to: TableSizing.fittedWidth(c, in: sheet))
+        case .row(let r):
+            resize(edge, to: TableSizing.fittedHeight(r, in: sheet, widths: grid.tableColumns.map(\.width)))
+        }
+    }
+
+    private func fitAll() {
+        for c in -1..<sheet.headers.count {
+            let width = TableSizing.fittedWidth(c, in: sheet)
+            sizing[.column(c)] = width
+            grid.tableColumns[c + 1].width = width
+        }
+        let widths = grid.tableColumns.map(\.width)
+        for r in sheet.rows.indices {
+            sizing[.row(r)] = TableSizing.fittedHeight(r, in: sheet, widths: widths)
+        }
+        refreshSizes(rows: IndexSet(integersIn: sheet.rows.indices))
+        onHeightChange?()
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row r: Int) -> NSView? {
         guard let c = (tableColumn?.headerCell as? GridHeader)?.dataIndex, c >= -1, c < sheet.headers.count,
@@ -311,8 +460,8 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         let value = sheet.values[r][c]
         cell.value.stringValue = value
         let mono = sheet.rows[r][c].hasPrefix("=")
-        cell.value.font =
-            mono ? .monospacedDigitSystemFont(ofSize: 13, weight: .medium) : .systemFont(ofSize: 13)
+        cell.value.font = TableSizing.valueFont(sheet.rows[r][c])
+        cell.needsLayout = true
         cell.value.textColor =
             !color.isEmpty ? .named(color) : value.hasPrefix("#") && mono ? .systemRed : mono ? .zircon : .ink
         let a = sheet.alignment[c]
@@ -719,6 +868,8 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         do {
             let next = try sheet.edit(
                 action, row: r ?? row, col: c ?? col, value: value, op: op, color: color, target: target, area: area)
+            sizing.update(action, row: r ?? row, column: c ?? col, target: target)
+            if action == "moveColumn" { gridWidth = 0 }
             if action == "moveRow", let target {
                 install(next, row: target, col: -1)
             } else if action == "moveColumn", let target {
@@ -799,6 +950,9 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
             menu.entry("Insert Row", "plus") { [weak self] in self?.apply("row") }
         } else if selection != .column {
             let rows = selection == .row ? menu : menu.branch("Row", "rectangle.split.1x2")
+            rows.entry("Fit Row to Contents", "arrow.up.and.down") { [weak self] in
+                if let self { self.fit(.row(self.row)) }
+            }
             rows.entry("Insert Row Above", "arrow.up") { [weak self] in self?.apply("insertRow") }
             rows.entry("Insert Row Below", "arrow.down") { [weak self] in
                 if let self { self.apply("insertRow", atRow: self.row + 1) }
@@ -807,6 +961,9 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
         }
         if selection != .row {
             let columns = selection == .column ? menu : menu.branch("Column", "rectangle.split.2x1")
+            columns.entry("Fit Column to Contents", "arrow.left.and.right") { [weak self] in
+                if let self { self.fit(.column(self.col)) }
+            }
             if sheet.rows.count > 1 {
                 columns.entry("Sort Ascending", "arrow.up") { [weak self] in self?.apply("sort") }
                 columns.entry("Sort Descending", "arrow.down") { [weak self] in self?.apply("sort", value: "desc") }
@@ -830,6 +987,7 @@ final class TableWidget: InlineContent, NSTableViewDataSource, NSTableViewDelega
             }
         }
         menu.separator()
+        menu.entry("Fit Table to Contents", "arrow.up.left.and.arrow.down.right") { [weak self] in self?.fitAll() }
         menu.entry("Edit Markdown Source", "chevron.left.forwardslash.chevron.right") { [weak self] in
             self?.onSource?()
         }
