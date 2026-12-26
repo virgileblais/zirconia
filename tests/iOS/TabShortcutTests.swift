@@ -61,6 +61,34 @@ final class TabShortcutTests: XCTestCase {
         XCTAssertEqual(workspace.tabs.count, count)
     }
 
+    func testOpenInNewTabWaitsForSaveAndRename() async throws {
+        let (_, workspace, original) = try await notebook()
+        workspace.newTab()
+        let source = try XCTUnwrap(workspace.active)
+        await workspace.createNote()
+        let buffer = try XCTUnwrap(source.buffer)
+        let untitled = source.path
+        let heading = "Twin \(UUID().uuidString)"
+        let text = "# \(heading)\n\nOriginal"
+        buffer.replace(NSRange(location: 0, length: buffer.source.utf16.count), with: text)
+        XCTAssertTrue(source.dirty)
+        // Open the old path before autosave has run. The first read must see
+        // the finished write at the new path, without waiting for a file event.
+        workspace.open(.init(path: untitled), newTab: true)
+        let reader: NoteTab = try await ready {
+            guard let tab = workspace.active, tab !== source, tab.buffer != nil || tab.error != nil else { return nil }
+            return tab
+        }
+        XCTAssertNil(reader.error)
+        XCTAssertFalse(source.dirty)
+        XCTAssertNotEqual(source.path, untitled)
+        XCTAssertEqual(reader.path, source.path)
+        XCTAssertEqual(reader.buffer?.source, text)
+        await workspace.close(reader)
+        await workspace.close(source)
+        workspace.activate(original)
+    }
+
     // Look up the commands that UIKit actually exposes on each responder.
     // Send actions without specifying a target so UIKit must route them.
     func testNewTabFromFirstResponder() async throws {
