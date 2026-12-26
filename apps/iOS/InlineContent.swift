@@ -222,7 +222,14 @@ private struct InlineTable: View {
         ZStack {
             if let sheet {
                 let selected = destination(sheet)
-                TableSurface(sheet: sheet, selection: selected, reveal: selected == nil ? 0 : 1) { row, col in
+                TableSurface(
+                    sheet: sheet, sizing: tab.sizing(for: sheet, at: block.start),
+                    selection: selected, reveal: selected == nil ? 0 : 1,
+                    onResize: { sizing in
+                        guard tab.buffer?.source.slice(block.range) == sheet.source else { return }
+                        tab.tableSizes[block.start] = (sheet.source, sizing)
+                    }
+                ) { row, col in
                     guard let buffer = tab.buffer, buffer.source.slice(block.range) == sheet.source else { return }
                     tab.focus?(false)
                     space.panel = .table(

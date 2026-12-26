@@ -51,8 +51,9 @@ final class NotebookTests: XCTestCase {
         }
     }
 
-    private func screenshot(_ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
+    private func screenshot(_ name: String, landscape: Bool = false) {
+        // On rotation the application capture can still use the portrait crop.
+        let shot = XCTAttachment(screenshot: landscape ? XCUIScreen.main.screenshot() : app.screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
@@ -187,6 +188,25 @@ final class NotebookTests: XCTestCase {
         waitForText("# ")
         editor.typeText("Recreated")
         waitForText("Recreated")
+    }
+
+    func testRenameFromFileAndFolderLabels() {
+        button("document.menu").tap()
+        button("Show in Files").tap()
+        for (path, x, original) in [
+            ("Research", 97.0, "Research"), ("Research/Refraction.md", 112.0, "Refraction.md"),
+        ] {
+            let label = button("row." + path).coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                .withOffset(CGVector(dx: x, dy: 0))
+            label.doubleTap()
+            let name = app.alerts.textFields.firstMatch
+            XCTAssertTrue(name.waitForExistence(timeout: 5))
+            XCTAssertEqual(name.value as? String, original)
+            app.alerts.buttons["Cancel"].firstMatch.tap()
+        }
+        let row = button("row.Research/Refraction.md")
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 112, dy: 0)).tap()
+        waitForText("Light changes direction")
     }
 
     func testRenameFavoriteAndOpenInNewTab() {
@@ -390,6 +410,65 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(inline.waitForExistence(timeout: 12))
         inline.tap()
         XCTAssertTrue(element("grid.B1").waitForExistence(timeout: 7))
+    }
+
+    func testResizeInlineTableWithoutOpeningIt() {
+        let item = element("inline.A1")
+        if !item.exists || !item.isHittable { editor.swipeUp() }
+        XCTAssertTrue(item.waitForExistence(timeout: 12))
+        let header = element("inline.Column A")
+        let before = item.frame.width
+        let border = header.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5))
+        border.press(forDuration: 0.08, thenDragTo: border.withOffset(CGVector(dx: 30, dy: 0)))
+        XCTAssertEqual(item.frame.width, before + 30, accuracy: 4)
+        header.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).doubleTap()
+        XCTAssertLessThan(item.frame.width, before)
+        let fitted = item.frame.width
+        XCTAssertFalse(app.buttons["grid.done"].exists)
+        item.tap()
+        let enlarged = element("grid.A1")
+        XCTAssertTrue(enlarged.waitForExistence(timeout: 8))
+        XCTAssertEqual(enlarged.frame.width, fitted, accuracy: 1)
+    }
+
+    func testDragAndFitTableDividers() {
+        openTable()
+        let first = element("grid.A1")
+        let before = first.frame.size
+        let column = element("grid.Column A")
+        let row = element("grid.Row 1")
+        let right = column.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5))
+        let bottom = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))
+        right.press(forDuration: 0.08, thenDragTo: right.withOffset(CGVector(dx: 35, dy: 0)))
+        bottom.press(forDuration: 0.08, thenDragTo: bottom.withOffset(CGVector(dx: 0, dy: 35)))
+        XCTAssertEqual(first.frame.width, before.width + 35, accuracy: 4)
+        XCTAssertEqual(first.frame.height, before.height + 35, accuracy: 4)
+        XCTAssertEqual(element("grid.B1").frame.height, first.frame.height, accuracy: 1)
+        XCTAssertEqual(element("grid.A2").frame.width, first.frame.width, accuracy: 1)
+        column.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).doubleTap()
+        XCTAssertLessThan(first.frame.width, before.width)
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)).doubleTap()
+        XCTAssertEqual(first.frame.height, before.height, accuracy: 1)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertFalse(button("grid.undo").isEnabled)
+    }
+
+    func testFitTablePersistsInTheOpenNote() {
+        openTable()
+        let first = element("grid.A1")
+        let before = first.frame.width
+        button("grid.actions").tap()
+        button("Fit Table to Contents").tap()
+        let fitted = first.frame.width
+        XCTAssertLessThan(fitted, before)
+        waitForValue("650", of: element("grid.B1"))
+        screenshot("Table fitted to contents")
+        button("grid.done").tap()
+        let inline = element("inline.A1")
+        XCTAssertTrue(inline.waitForExistence(timeout: 8))
+        XCTAssertEqual(inline.frame.width, fitted, accuracy: 1)
+        openTable()
+        XCTAssertEqual(first.frame.width, fitted, accuracy: 1)
     }
 
     func testTableEditingAndHistory() {
@@ -618,14 +697,99 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(picture.waitForExistence(timeout: 12))
         picture.doubleTap()
         waitForValue("200%", of: picture)
-        let point = picture.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0))
-        point.withOffset(CGVector(dx: 0, dy: -49)).tap()
+        // Aim at the first line of the paragraph. Its last line can contain
+        // the Visible spectrum link when the properties panel changes the width.
+        let start = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0))
+        start.withOffset(CGVector(dx: 0, dy: 92)).tap()
         XCTAssertTrue(button("writing.done").exists)
         editor.typeText("opal ")
         waitForText("opal")
         waitForValue("200%", of: picture)
         button("writing.done").tap()
         waitForValue("200%", of: picture)
+    }
+
+    func testEditPropertiesInLiveAndFileDetails() {
+        let value = app.staticTexts["property.value.type"].firstMatch
+        if !value.exists { button("properties.toggle").tap() }
+        XCTAssertTrue(value.waitForExistence(timeout: 5))
+        value.doubleTap()
+        let input = app.textFields["property.input"].firstMatch
+        screenshot("Editing property value")
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        input.typeText("Experiment")
+        button("property.save").tap()
+        XCTAssertTrue(value.wait(for: \.label, toEqual: "Experiment", timeout: 6))
+        screenshot("Live properties")
+        button("document.menu").tap()
+        button("File Details").tap()
+        XCTAssertTrue(app.navigationBars["File Details"].waitForExistence(timeout: 6))
+        let key = app.staticTexts["property.name.type"].firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 6))
+        key.doubleTap()
+        screenshot("Editing property name")
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.typeText("other")
+        button("property.cancel").tap()
+        XCTAssertTrue(key.wait(for: \.label, toEqual: "type", timeout: 5))
+        key.doubleTap()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        input.typeText("category\n")
+        XCTAssertTrue(app.staticTexts["property.name.category"].firstMatch.waitForExistence(timeout: 6))
+        button("Edit Source").tap()
+        waitForText("category: Experiment")
+        waitForText("tags: [optics, light]")
+    }
+
+    func testLivePropertiesInLandscape() {
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        device.orientation = .landscapeLeft
+        let value = app.staticTexts["property.value.type"].firstMatch
+        if !value.exists { button("properties.toggle").tap() }
+        XCTAssertTrue(value.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        let input = app.textFields["property.input"].firstMatch
+        value.doubleTap()
+        XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        let cancel = button("property.cancel")
+        let save = button("property.save")
+        screenshot("Landscape property editor", landscape: true)
+        XCTAssertTrue(cancel.isHittable)
+        XCTAssertTrue(save.isHittable)
+        cancel.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(value.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        value.doubleTap()
+        XCTAssertTrue(input.waitForExistence(timeout: 6))
+        input.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        input.typeText("Observation")
+        XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        save.tap()
+        XCTAssertTrue(value.wait(for: \.label, toEqual: "Observation", timeout: 6))
+    }
+
+    func testInvalidActionSoundPersists() {
+        func setting() -> XCUIElement {
+            button("document.more").tap()
+            button("Settings").tap()
+            let toggle = app.switches["settings.invalidActionSound"].firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 6))
+            return toggle
+        }
+        let toggle = setting()
+        let original = toggle.value as? String
+        XCTAssertTrue(original == "0" || original == "1")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertNotEqual(toggle.value as? String, original)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(editor.waitForExistence(timeout: 16))
+        let restored = setting()
+        XCTAssertEqual(restored.value as? String, original == "0" ? "1" : "0")
+        restored.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(restored.value as? String, original)
     }
 
     func testPropertiesAndPath() {

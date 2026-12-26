@@ -151,10 +151,11 @@ extension Workspace {
         do {
             let name = try NotebookItems.name(files.name)
             if let entry = files.rename {
-                let path = entry.path.parentPath.ns.appendingPathComponent(name)
+                let rename = FileRename(entry, to: name)
+                let path = entry.path.parentPath.ns.appendingPathComponent(rename.name)
                 guard path != entry.path else { return }
                 let list = try FileBundle([entry], in: vault)
-                relocate(list, [FileMove(item: entry, destination: path)])
+                relocate(list, [FileMove(item: entry, destination: path)], rename: rename)
             } else {
                 let folder = files.parent
                 let item = Entry(path: folder.ns.appendingPathComponent(name), directory: true)
@@ -228,7 +229,7 @@ extension Workspace {
         relocate(group, moves)
     }
 
-    private func relocate(_ group: FileBundle, _ moves: [FileMove]) {
+    private func relocate(_ group: FileBundle, _ moves: [FileMove], rename: FileRename? = nil) {
         guard let book, let vault = book.vault, group.vault === vault, !files.busy else { return }
         files.busy = true
         Task {
@@ -239,19 +240,31 @@ extension Workspace {
             do {
                 let items = NotebookItems(vault)
                 let roots = FileSelection(group.items)
+                var saved = [String: OpenFile]()
                 for tab in book.members where roots.root(of: tab.path) != nil {
-                    if !(await tab.save()) { throw StorageIssue.conflict }
+                    if tab.dirty { saved[tab.path] = tab.file }
+                    guard await tab.save(updateName: rename == nil) else { throw StorageIssue.conflict }
                 }
-                let targets = try await DispatchQueue.documents.perform { try items.preflight(moves) }
                 let expected = Dictionary(uniqueKeysWithValues: zip(group.items.map(\.path), group.targets))
-                for (move, target) in zip(moves, targets) {
-                    guard expected[move.item.path] == target else { throw StorageIssue.conflict }
+                let targets = try await DispatchQueue.documents.perform { [saved] in
+                    let targets = try items.preflight(moves)
+                    for (move, target) in zip(moves, targets) {
+                        // Our coordinated save can replace the file's inode.
+                        let old = move.item.path
+                        guard expected[old] == target || saved[old]?.matchesDisk(at: target.url) == true else {
+                            throw StorageIssue.conflict
+                        }
+                    }
+                    return targets
                 }
                 for (move, target) in zip(moves, targets) {
                     try await DispatchQueue.documents.perform { try items.move(move, matching: target) }
                     let old = move.item.path
                     let destination = move.destination
                     book.moved(old, to: destination)
+                    if let rename, rename.title != nil {
+                        await addTitle(rename, at: destination, in: book, original: target)
+                    }
                     if self.book === book {
                         expanded = Set(
                             expanded.map { path in
@@ -263,6 +276,42 @@ extension Workspace {
                 }
                 if group.cut { files.clipboard = nil }
             } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func addTitle(_ rename: FileRename, at path: String, in book: Notebook, original: FileTarget) async {
+        guard let vault = book.vault else { return }
+        do {
+            if let tab = book.members.first(where: { $0.path == path && $0.buffer?.markdown == true }),
+                let buffer = tab.buffer
+            {
+                let source = buffer.source
+                let revision = buffer.revision
+                let edit = try await DispatchQueue.documents.perform { try rename.initialHeading(in: source) }
+                guard let edit else { return }
+                guard tab.path == path, tab.buffer === buffer, buffer.revision == revision, !tab.conflict else {
+                    throw StorageIssue.conflict
+                }
+                buffer.replace(edit.range, with: edit.text, reveal: false)
+                guard await tab.save(updateName: false) else { throw StorageIssue.conflict }
+            } else {
+                let url = vault.url(path)
+                try await DispatchQueue.documents.perform {
+                    guard let target = FileTarget(url: url, directory: false), original.identifies(target) else {
+                        throw StorageIssue.conflict
+                    }
+                    let file = try OpenFile(url: url, localOnly: true)
+                    let source = file.decoded.content
+                    guard file.canRoundTrip, let patch = try rename.initialHeading(in: source) else { return }
+                    guard target.isCurrent else { throw StorageIssue.conflict }
+                    try file.save(source.replacing(patch.range, with: patch.text))
+                }
+            }
+            for tab in book.members where tab.path == path { tab.checkExternal() }
+            for tab in book.members { tab.creations.saved(path, in: vault) }
+            book.schedule([path], contentsOnly: true)
+        } catch {
+            self.error = "The file was renamed, but its title could not be added. \(error.localizedDescription)"
         }
     }
 

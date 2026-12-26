@@ -18,7 +18,7 @@ enum Panel: Identifiable {
     var id: String { String(describing: self) }
     var isLarge: Bool {
         switch self {
-        case .table, .replaceFolder, .customize, .font, .callout, .diagram, .icon: return true
+        case .table, .replaceFolder, .customize, .font, .callout, .diagram, .icon, .info, .settings: return true
         default: return false
         }
     }
@@ -187,6 +187,10 @@ enum Panel: Identifiable {
     }
 
     func close(_ tab: NoteTab) async {
+        guard tab.finishProperty() else {
+            activate(tab)
+            return
+        }
         let saved = await tab.save()
         guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
         guard saved && !tab.dirty else {
@@ -197,6 +201,7 @@ enum Panel: Identifiable {
     }
 
     func flush() {
+        for tab in tabs where tab.propertyDraft != nil { tab.finishProperty() }
         let work = tabs.filter(\.dirty)
         guard !work.isEmpty else { return }
         let token = UIApplication.shared.beginBackgroundTask(withName: "Save notes")

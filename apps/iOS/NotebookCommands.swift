@@ -5,7 +5,7 @@ import ZirconiaShared
 
 extension Workspace {
     var commandTab: NoteTab? {
-        guard let tab = active, panel == nil, !importing, !files.naming,
+        guard let tab = active, tab.propertyDraft == nil, panel == nil, !importing, !files.naming,
             files.pendingTrash == nil, !tab.conflict || tab.kept
         else { return nil }
         return tab
@@ -166,6 +166,7 @@ struct NotebookCommands: UIViewRepresentable {
         if !tab.editing {
             bind("Bold", "b") { space.format(.bold) }
             bind("Italic", "i") { space.format(.italic) }
+            bind("Underline", "u") { space.format(.underline) }
             bind("Inline Code", "e") { space.format(.code) }
         }
         bind("Strikethrough", "x", shift) { space.format(.strike) }

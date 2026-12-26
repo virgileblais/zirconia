@@ -60,7 +60,9 @@ private struct Opened {
     var error: String?
     var editOnOpen = false
     var editing = false
-    var outlineVersion = 0
+    var properties: PropertyHeader?
+    var propertyDraft: PropertyDraft?
+    var tableSizes = [Int: (source: String, sizing: TableSizing)]()
     var canUndo = false
     var canRedo = false
     var selected: NSRange = NSRange(location: 0, length: 0)
@@ -104,7 +106,7 @@ private struct Opened {
         busy = true
         defer { if loading == request { busy = false } }
         if !reload, !path.isEmpty {
-            guard await save(), loading == request else { return }
+            guard finishProperty(), await save(), loading == request else { return }
         }
         if !reload && next == path && !path.isEmpty {
             self.target = target
@@ -130,6 +132,7 @@ private struct Opened {
             if let file = result.file, let prepared = result.input {
                 let buffer = NoteBuffer(file.decoded.content, markdown: kind == .markdown, prepared: prepared)
                 self.buffer = buffer
+                refreshProperties()
                 titleOnDisk = prepared.model.title
                 raw = oldRaw || buffer.large && kind.editable
                 buffer.changed = { [weak self] reveal, typing in self?.edited(reveal: reveal, typing: typing) }
@@ -149,9 +152,12 @@ private struct Opened {
         suggestions.clear()
         buffer?.changed = nil
         buffer = nil
+        properties = nil
+        propertyDraft = nil
         file = nil
         path = ""
         aspects.removeAll()
+        tableSizes.removeAll()
         previewFocus.selected = nil
         titleOnDisk = nil
         raw = false
@@ -225,14 +231,14 @@ private struct Opened {
                 DispatchQueue.main.async {
                     guard let self, let buffer, self.buffer === buffer, buffer.revision == revision else { return }
                     buffer.install(model, revision: revision)
-                    self.outlineVersion &+= 1
+                    self.refreshProperties()
                     self.paint?(false)
                 }
             }
             parseJob = job
             parser.asyncAfter(deadline: .now() + (source.utf8.count > 64000 ? 0.22 : 0.075), execute: job)
         } else if !typing {
-            outlineVersion &+= 1
+            refreshProperties()
             paint?(reveal)
         }
         autoSave?.cancel()
@@ -243,7 +249,7 @@ private struct Opened {
         }
     }
 
-    @discardableResult func save(overwrite: Bool = false) async -> Bool {
+    @discardableResult func save(overwrite: Bool = false, updateName: Bool = true) async -> Bool {
         if let writing {
             guard await writing.value else { return false }
         }
@@ -269,7 +275,13 @@ private struct Opened {
                     self.conflict = false
                     self.kept = false
                     if buffer.revision == revision {
-                        await self.renameForHeading(heading, file: file)
+                        if updateName {
+                            await self.renameForHeading(heading, file: file)
+                        } else {
+                            // Saving a generated heading must preserve the exact
+                            // filename, including spaces and capitalization.
+                            self.titleOnDisk = heading
+                        }
                         if buffer.revision == revision { self.dirty = false }
                     }
                     if let vault = self.book.vault { self.creations.saved(self.path, in: vault) }
@@ -310,7 +322,7 @@ private struct Opened {
             guard let self, self.file === file, self.path == checked, changed, self.writing == nil, !self.busy else {
                 return
             }
-            if self.dirty {
+            if self.dirty || self.propertyDraft != nil {
                 self.conflict = true
                 return
             }
@@ -322,7 +334,7 @@ private struct Opened {
                 // A keystroke or tab navigation can land between the file
                 // notification and this task. Only reload a still-clean note.
                 guard self.file === file, self.path == checked, !self.busy, self.writing == nil else { return }
-                guard !self.dirty else {
+                guard !self.dirty, self.propertyDraft == nil else {
                     self.conflict = true
                     return
                 }
