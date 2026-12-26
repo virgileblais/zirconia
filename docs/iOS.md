@@ -59,7 +59,7 @@ Choose **ZirconiaIOS** with an iPhone or iPad destination. For a physical device
 | `make ios` | Build the Debug simulator app. Add `IOS_CONFIGURATION=Release` for the optimized app. |
 | `make ios-device` | Build a Release device app without signing. It needs signing and provisioning before installation. |
 | `make test-shared-ios` | Run Swift tests with the real iOS engine and SQLite. |
-| `make test-ios` | Drive the UI on a simulator using fresh, isolated notebooks. |
+| `make test-ios` | Check keyboard routing inside the app and drive the UI on a simulator with isolated notebooks. |
 | `make bench-ios` | Create and delete a temporary 100,000-note notebook and report [timings](Performance.md). |
 
-The default simulator is iPhone 17. To use another simulator, find its identifier with `xcrun simctl list devices available` and pass `IOS_DESTINATION='platform=iOS Simulator,id=YOUR_UDID'` to make. Only the Debug simulator build accepts the UI tests' fixture environment variables. Tests use a separate notebook for each launch scenario. A disposable simulator keeps test notes separate from other app data.
+The default simulator is iPhone 17. To use another simulator, find its identifier with `xcrun simctl list devices available` and pass `IOS_DESTINATION='platform=iOS Simulator,id=YOUR_UDID'` to make. Only the Debug simulator build accepts the UI tests' fixture environment variables. The in-app test uses a dedicated notebook and asks UIKit to route the registered shortcuts from the editor and back. Each UI test uses its own notebook, which stays available across relaunches during that test. A disposable simulator keeps test notes separate from other app data.

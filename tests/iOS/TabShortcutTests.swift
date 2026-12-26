@@ -1,0 +1,70 @@
+import UIKit
+import XCTest
+
+@testable import ZirconiaIOS
+
+@MainActor
+final class TabShortcutTests: XCTestCase {
+    private func ready<T>(_ lookup: () -> T?) async throws -> T {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while ContinuousClock.now < deadline {
+            if let match = lookup() { return match }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        return try XCTUnwrap(lookup())
+    }
+
+    private func send(_ command: UIKeyCommand) throws {
+        let action = try XCTUnwrap(command.action)
+        XCTAssertTrue(UIApplication.shared.sendAction(action, to: nil, from: command, for: nil))
+    }
+
+    // Look up the commands that UIKit actually exposes on each responder.
+    // Send actions without specifying a target so UIKit must route them.
+    func testNewTabFromFirstResponder() async throws {
+        #if !targetEnvironment(simulator)
+            throw XCTSkip("The disposable notebook is only available in Simulator.")
+        #endif
+        continueAfterFailure = false
+        let identifier = try XCTUnwrap(ProcessInfo.processInfo.environment["ZIRCONIA_TEST_NOTEBOOK"])
+        let commands: CommandView = try await ready {
+            UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+                .compactMap { CommandView.windows.object(forKey: $0) }.first
+        }
+        let workspace = try XCTUnwrap(commands.workspace)
+        let tab = try await ready { workspace.booting ? nil : workspace.active }
+        XCTAssertTrue(tab.book.local)
+        XCTAssertEqual(tab.book.scope.url.deletingLastPathComponent().lastPathComponent, identifier)
+        // A stopped test can leave the last selection on its blank tab.
+        if tab.path.isEmpty { workspace.open(.init(path: Location.sample)) }
+        let editor: WritingView = try await ready {
+            guard let view = tab.editorView, view.window?.isKeyWindow == true else { return nil }
+            return view
+        }
+        let before = try XCTUnwrap(tab.buffer?.source)
+        XCTAssertFalse(before.isEmpty)
+        XCTAssertTrue(editor.becomeFirstResponder())
+        XCTAssertTrue(editor.isFirstResponder)
+        let keys = try XCTUnwrap(editor.keyCommands)
+        let create = try XCTUnwrap(keys.first { $0.input == "t" && $0.modifierFlags == .command })
+        XCTAssertTrue(create.wantsPriorityOverSystemBehavior)
+        XCTAssertFalse(keys.contains { $0.input == "t" && $0.modifierFlags.isEmpty })
+        let count = workspace.tabs.count
+        try send(create)
+        XCTAssertEqual(workspace.tabs.count, count + 1)
+        let blank = try XCTUnwrap(workspace.active)
+        XCTAssertTrue(blank.path.isEmpty)
+        XCTAssertFalse(editor.isFirstResponder)
+        let back: UIKeyCommand = try await ready {
+            guard commands.isFirstResponder else { return nil }
+            return commands.window?.rootViewController?.keyCommands?.first {
+                $0.input == "[" && $0.modifierFlags == [.command, .shift]
+            }
+        }
+        try send(back)
+        XCTAssertTrue(workspace.active === tab)
+        XCTAssertEqual(tab.buffer?.source, before)
+        await workspace.close(blank)
+        XCTAssertEqual(workspace.tabs.count, count)
+    }
+}

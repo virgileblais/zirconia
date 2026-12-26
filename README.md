@@ -66,7 +66,7 @@ Use the [build prerequisites](#build-on-macos) with an iOS 26 or newer SDK and s
 | [packages/ZirconiaEditor](packages/ZirconiaEditor) | Document preparation, Live projections, properties, links, table navigation and formatting |
 | [packages/ZirconiaStorage](packages/ZirconiaStorage) | Coordinated saves, encoding, conflicts, attachments and folder edits |
 | [crates/zirconia-engine](crates/zirconia-engine) | Cargo library, C interface, integration tests and benchmarks |
-| [tests](tests) | Shared Swift tests, iOS UI tests, Mac checks and the sample notebook |
+| [tests](tests) | Shared Swift tests, iOS keyboard and UI tests, Mac checks and the sample notebook |
 
 The four Swift libraries use Swift package access within the Zirconia workspace. They stay independent of AppKit and UIKit. Only ZirconiaCore imports the engine's C module. Tuist tracks the Cargo manifests, Rust source, toolchain and headers as inputs to [the engine build](scripts/engine.sh). Xcode links the optimized static XCFramework in both configurations. It contains separate libraries for macOS, iOS devices and iOS Simulator. The terminal checks can still use a debug Rust build.
 
@@ -95,7 +95,7 @@ The 4.2.1 package was built for Apple silicon on macOS 27.2.1, Xcode 27.3 and th
 | `make xcode-mac` | Builds the Mac scheme in the generated workspace |
 | `make test-shared` | Runs the cross-module Swift Testing suite on Mac |
 | `make ios` / `make ios-device` | Builds for Simulator or compiles the unsigned Release device app |
-| `make test-shared-ios` / `make test-ios` | Runs shared tests or the iPhone and iPad UI flows on the chosen simulator |
+| `make test-shared-ios` / `make test-ios` | Runs shared tests or the app’s keyboard and UI tests on the chosen simulator |
 | `make bench-ios` | Exercises the Release engine with 100,000 temporary files in the simulator |
 | `make debug` | Builds under `build/debug` |
 | `make check` | Checks formatting, Clippy diagnostics and Swift types |

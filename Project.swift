@@ -141,6 +141,14 @@ let mobile = Target.target(
     ])
 )
 
+// Run responder-chain checks inside the real app. The UI runner is a
+// separate process and cannot inspect UIKit's registered key commands.
+let inputTests = Target.target(
+    name: "ZirconiaInputTests", destinations: [.iPhone, .iPad], product: .unitTests,
+    bundleId: "com.virgileblais.Zirconia.InputTests", deploymentTargets: .iOS("26.0"),
+    sources: ["tests/iOS/*.swift"], dependencies: [.target(mobile)]
+)
+
 let journeys = Target.target(
     name: "ZirconiaUITests", destinations: [.iPhone, .iPad], product: .uiTests,
     bundleId: "com.virgileblais.Zirconia.UITests", deploymentTargets: .iOS("26.0"),
@@ -160,11 +168,17 @@ let project = Project(
         "SWIFT_INCLUDE_PATHS": "$(inherited) \"$(SRCROOT)/crates/zirconia-engine/include\"",
         "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
     ]),
-    targets: [engine, shared, core, editor, storage, sharedTests, mac, mobile, journeys],
+    targets: [engine, shared, core, editor, storage, sharedTests, mac, mobile, inputTests, journeys],
     schemes: [
         .scheme(
-            name: "MobileTests", buildAction: .buildAction(targets: ["ZirconiaIOS", "ZirconiaUITests"]),
-            testAction: .targets(["ZirconiaUITests"])),
+            name: "MobileTests",
+            buildAction: .buildAction(targets: ["ZirconiaIOS", "ZirconiaInputTests", "ZirconiaUITests"]),
+            testAction: .targets(
+                ["ZirconiaInputTests", "ZirconiaUITests"],
+                arguments: .arguments(environmentVariables: [
+                    "ZIRCONIA_TEST_NOTEBOOK": "58FB1148-E1B7-487E-9A62-5390C29AB99D"
+                ])
+            )),
         .scheme(
             name: "SharedTests", buildAction: .buildAction(targets: ["ZirconiaSharedTests"]),
             testAction: .targets(["ZirconiaSharedTests"])),

@@ -35,7 +35,7 @@ def failed_tests(summary):
         identifier = failure["testIdentifierString"].removesuffix("()")
         name = f"{failure['targetName']}/{identifier}"
         # Only pass XCTest class and method names to make.
-        if not re.fullmatch(r"ZirconiaUITests/\w+/test\w+", name):
+        if not re.fullmatch(r"Zirconia(?:UI|Input)Tests/\w+/test\w+", name):
             raise SystemExit(f"Unexpected test name {name!r}")
         tests.add(name)
     if len(tests) != summary["failedTests"]:
