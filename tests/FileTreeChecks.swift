@@ -20,6 +20,40 @@ private final class ResultDestinations: NSWorkspace {
     }
 }
 
+@MainActor private final class OutlineDrag: NSObject, NSDraggingInfo {
+    let tree: NSOutlineView
+    let draggingLocation: NSPoint
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    init(_ tree: NSOutlineView, from row: Int, at point: NSPoint) {
+        self.tree = tree
+        draggingLocation = point
+        super.init()
+        let writer = tree.dataSource!.outlineView!(tree, pasteboardWriterForItem: tree.item(atRow: row)!)!
+        precondition(draggingPasteboard.writeObjects([writer]))
+    }
+    var draggingDestinationWindow: NSWindow? { tree.window }
+    var draggingSource: Any? { tree }
+    var draggingSourceOperationMask: NSDragOperation { .move }
+    var draggedImageLocation: NSPoint { draggingLocation }
+    nonisolated var draggedImage: NSImage? { nil }
+    let draggingSequenceNumber = 1
+    var draggingFormation: NSDraggingFormation = .none
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(
+        options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+        searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+        using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+    ) {
+        var stop: ObjCBool = false
+        let item = NSDraggingItem(pasteboardWriter: draggingPasteboard.pasteboardItems!.first!)
+        block(item, 0, &stop)
+    }
+}
+
 /// Real outline events and file operations in a hidden window. All files,
 /// preferences and Trash destinations are private to this test run.
 @MainActor final class FileTreeChecks {
@@ -121,6 +155,20 @@ private final class ResultDestinations: NSWorkspace {
         let point = mouse(.leftMouseDragged, at: "B").locationInWindow
         let row = tree.view(atColumn: 0, row: nav.row(for: "B")!, makeIfNecessary: true)!
         let moved = NSPoint(x: point.x + 16, y: point.y)
+        let drag = OutlineDrag(tree, from: nav.row(for: "D.md")!, at: point)
+        defer { drag.draggingPasteboard.releaseGlobally() }
+        precondition(tree.wantsPeriodicDraggingUpdates())
+        precondition(tree.draggingEntered(drag) == .move)
+        precondition(tree.draggingUpdated(drag) == .move)
+        try wait(for: "the drag highlight") {
+            _ = self.tree.draggingUpdated(drag)
+            return row.layer?.animation(forKey: "folderHover") != nil
+        }
+        precondition(!tree.isItemExpanded(b))
+        tree.draggingExited(drag)
+        precondition(row.layer?.animation(forKey: "folderHover") == nil)
+        tree.draggingEnded(drag)
+        precondition(nav.outlineView(tree, shouldExpandItem: b))
         nav.trackDrop("B", at: point, now: 0)
         tree.expandItem(b)  // AppKit must not open this folder on its own.
         precondition(!tree.isItemExpanded(b))
@@ -140,7 +188,8 @@ private final class ResultDestinations: NSWorkspace {
         nav.trackDrop("A", at: NSPoint(x: other.x + 1, y: other.y), now: 3.51)
         precondition(!tree.isItemExpanded(a))
         nav.trackDrop("A", at: other, now: 3.9)
-        nav.finishDrag()
+        tree.draggingEnded(drag)
+        precondition(nav.outlineView(tree, shouldExpandItem: b))
         precondition(tree.isItemExpanded(a) && !tree.isItemExpanded(b))
         try wait(for: "the spring-loaded folder") { nav.row(for: "A/Child.md") != nil }
     }

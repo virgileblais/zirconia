@@ -44,7 +44,8 @@ private final class FileOutline: NSOutlineView {
         dragFinished?()
     }
     override func draggingEnded(_ sender: NSDraggingInfo) {
-        super.draggingEnded(sender)
+        // This destination callback is optional. NSOutlineView has no
+        // superclass implementation to call when a drag ends elsewhere.
         dragFinished?()
     }
 
