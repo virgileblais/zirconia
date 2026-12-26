@@ -111,6 +111,32 @@ final class WritingTests: XCTestCase {
         XCTAssertTrue(tab.sizing(for: sheet, at: block.start).overrides.isEmpty)
     }
 
+    func testDiscardedEditorKeepsVisibleEditorConnected() async throws {
+        let editor = try await open("Visible")
+        let buffer = try XCTUnwrap(tab.buffer)
+
+        // A size class change can create and discard an extra editor for the same tab.
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: .zero)
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        let unused = WritingView(frame: .zero, textContainer: container)
+        unused.configure(space: workspace, tab: tab, buffer: buffer)
+        XCTAssertNil(unused.window)
+        unused.detach()
+
+        XCTAssertTrue(tab.editorView === editor)
+        buffer.replace(NSRange(location: 0, length: 7), with: "Updated")
+        XCTAssertEqual(editor.text, "Updated")
+        XCTAssertTrue(editor.becomeFirstResponder())
+        defer { _ = editor.resignFirstResponder() }
+        XCTAssertTrue(tab.editing)
+        tab.focus?(false)
+        XCTAssertFalse(editor.isFirstResponder)
+        XCTAssertFalse(tab.editing)
+    }
+
     func testPropertyDraftPreservesHeaderSelectionAndUndo() async throws {
         let source = "---\ntype: 'Research' # keep\ntags: [blue, light]\n---\n## Findings\n\nBody"
         _ = try await open(source)

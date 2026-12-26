@@ -90,13 +90,20 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
                 other.require(toFail: singleTap)
             }
         }
+        pendingScroll = buffer.sourceSelection.location > 0
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // SwiftUI may prepare and discard an extra view when the size class changes.
+        // Only an editor that reaches a window can take over the tab's callbacks.
+        guard window != nil, let tab, tab.buffer === buffer, delegate === self, tab.editorView !== self else { return }
         tab.editorView = self
         tab.paint = { [weak self] scroll in self?.render(scroll: scroll) }
         tab.focus = { [weak self] edit in
             if edit { self?.becomeFirstResponder() } else { self?.resignFirstResponder() }
         }
         needsFocus = tab.editOnOpen
-        pendingScroll = buffer.sourceSelection.location > 0
     }
 
     func detach() {

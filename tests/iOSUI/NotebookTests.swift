@@ -453,6 +453,14 @@ final class NotebookTests: XCTestCase {
         XCTAssertFalse(button("grid.undo").isEnabled)
     }
 
+    private func waitForCell(_ id: String, value: String, file: StaticString = #filePath, line: UInt = #line) {
+        // A table update can replace the cell. Resolve its address and current
+        // value together, allowing time for a slow simulator accessibility snapshot.
+        let match = NSPredicate(format: "identifier == %@ AND value == %@", id, value)
+        let cell = app.cells.matching(match).firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 15), "Expected \(id) to contain \(value)", file: file, line: line)
+    }
+
     func testFitTablePersistsInTheOpenNote() {
         openTable()
         let first = element("grid.A1")
@@ -461,7 +469,7 @@ final class NotebookTests: XCTestCase {
         button("Fit Table to Contents").tap()
         let fitted = first.frame.width
         XCTAssertLessThan(fitted, before)
-        waitForValue("650", of: element("grid.B1"))
+        waitForCell("grid.B1", value: "650")
         screenshot("Table fitted to contents")
         button("grid.done").tap()
         let inline = element("inline.A1")
@@ -473,47 +481,45 @@ final class NotebookTests: XCTestCase {
 
     func testTableEditingAndHistory() {
         openTable()
-        let cell = element("grid.B1")
-        waitForValue("650", of: cell)
-        cell.tap()
+        waitForCell("grid.B1", value: "650")
+        app.cells["grid.B1"].firstMatch.tap()
         let field = app.textFields["grid.value"]
         XCTAssertTrue(field.waitForExistence(timeout: 6))
         field.typeText("600")
         button("grid.commit").tap()
-        waitForValue("600", of: cell)
-        let result = element("grid.C1")
-        waitForValue("499.7", of: result)
+        waitForCell("grid.B1", value: "600")
+        waitForCell("grid.C1", value: "499.7")
         screenshot("Editing a table")
         button("grid.undo").tap()
-        waitForValue("650", of: cell)
+        waitForCell("grid.B1", value: "650")
         button("grid.redo").tap()
-        waitForValue("499.7", of: result)
+        waitForCell("grid.C1", value: "499.7")
         button("grid.done").tap()
-        waitForValue("499.7", of: element("inline.C1"))
+        waitForCell("inline.C1", value: "499.7")
         app.terminate()
         app.launch()
         XCTAssertTrue(editor.waitForExistence(timeout: 16))
         openTable()
-        waitForValue("600", of: cell)
+        waitForCell("grid.B1", value: "600")
     }
 
     func testTableRangeAndClipboard() {
         openTable()
         button("grid.range").tap()
-        element("grid.B2").tap()
+        app.cells["grid.B2"].firstMatch.tap()
         button("grid.clipboard").tap()
         button("Copy").tap()
         button("grid.range").tap()
-        element("grid.A2").tap()
+        app.cells["grid.A2"].firstMatch.tap()
         button("grid.clipboard").tap()
         button("Paste").tap()
-        waitForValue("650", of: element("grid.A2"))
-        waitForValue("530", of: element("grid.A3"))
+        waitForCell("grid.A2", value: "650")
+        waitForCell("grid.A3", value: "530")
         button("grid.rows").tap()
         button("Insert Row Below").tap()
-        waitForValue("530", of: element("grid.A4"))
+        waitForCell("grid.A4", value: "530")
         button("grid.undo").tap()
-        waitForValue("530", of: element("grid.A3"))
+        waitForCell("grid.A3", value: "530")
     }
 
     private func shortcut(_ key: String, shift: Bool = false) {
