@@ -3,6 +3,57 @@ import ZirconiaCore
 import ZirconiaShared
 import ZirconiaStorage
 
+private final class ResultDestinations: NSWorkspace {
+    var finder: [URL] = []
+    var terminal: [URL] = []
+    override func activateFileViewerSelecting(_ fileURLs: [URL]) { finder = fileURLs }
+    override func urlForApplication(withBundleIdentifier bundleIdentifier: String) -> URL? {
+        precondition(bundleIdentifier == "com.apple.Terminal")
+        return URL(fileURLWithPath: "/Terminal.app")
+    }
+    override func open(
+        _ urls: [URL], withApplicationAt applicationURL: URL, configuration: NSWorkspace.OpenConfiguration,
+        completionHandler: (@Sendable (NSRunningApplication?, Error?) -> Void)? = nil
+    ) {
+        precondition(applicationURL.path == "/Terminal.app")
+        terminal = urls
+    }
+}
+
+@MainActor private final class OutlineDrag: NSObject, NSDraggingInfo {
+    let tree: NSOutlineView
+    let draggingLocation: NSPoint
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    init(_ tree: NSOutlineView, from row: Int, at point: NSPoint) {
+        self.tree = tree
+        draggingLocation = point
+        super.init()
+        let writer = tree.dataSource!.outlineView!(tree, pasteboardWriterForItem: tree.item(atRow: row)!)!
+        precondition(draggingPasteboard.writeObjects([writer]))
+    }
+    var draggingDestinationWindow: NSWindow? { tree.window }
+    var draggingSource: Any? { tree }
+    var draggingSourceOperationMask: NSDragOperation { .move }
+    var draggedImageLocation: NSPoint { draggingLocation }
+    nonisolated var draggedImage: NSImage? { nil }
+    let draggingSequenceNumber = 1
+    var draggingFormation: NSDraggingFormation = .none
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(
+        options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+        searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+        using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+    ) {
+        var stop: ObjCBool = false
+        let item = NSDraggingItem(pasteboardWriter: draggingPasteboard.pasteboardItems!.first!)
+        block(item, 0, &stop)
+    }
+}
+
 /// Real outline events and file operations in a hidden window. All files,
 /// preferences and Trash destinations are private to this test run.
 @MainActor final class FileTreeChecks {
@@ -39,7 +90,9 @@ import ZirconiaStorage
         app.nav.expandFolders(["A"])
         try wait(for: "the expanded folder") { self.tree.numberOfRows == 6 }
         try testDoubleClickRename()
+        try testDragHover()
         try testRangeSelection()
+        try testExternalDrag()
         try testMoves()
         try testClipboard()
         try testCreationHistory()
@@ -47,6 +100,8 @@ import ZirconiaStorage
         try testUntitledRename()
         try testPropertySave()
         testInvalidActions()
+        try testTreeMenu()
+        try testResultMenus()
         print("File tree checks passed")
     }
 
@@ -92,6 +147,53 @@ import ZirconiaStorage
         }
     }
 
+    private func testDragHover() throws {
+        let nav = app.nav
+        let a = tree.item(atRow: nav.row(for: "A")!)!
+        let b = tree.item(atRow: nav.row(for: "B")!)!
+        tree.collapseItem(a)
+        let point = mouse(.leftMouseDragged, at: "B").locationInWindow
+        let row = tree.view(atColumn: 0, row: nav.row(for: "B")!, makeIfNecessary: true)!
+        let moved = NSPoint(x: point.x + 16, y: point.y)
+        let drag = OutlineDrag(tree, from: nav.row(for: "D.md")!, at: point)
+        defer { drag.draggingPasteboard.releaseGlobally() }
+        precondition(tree.wantsPeriodicDraggingUpdates())
+        precondition(tree.draggingEntered(drag) == .move)
+        precondition(tree.draggingUpdated(drag) == .move)
+        try wait(for: "the drag highlight") {
+            _ = self.tree.draggingUpdated(drag)
+            return row.layer?.animation(forKey: "folderHover") != nil
+        }
+        precondition(!tree.isItemExpanded(b))
+        tree.draggingExited(drag)
+        precondition(row.layer?.animation(forKey: "folderHover") == nil)
+        tree.draggingEnded(drag)
+        precondition(nav.outlineView(tree, shouldExpandItem: b))
+        nav.trackDrop("B", at: point, now: 0)
+        tree.expandItem(b)  // AppKit must not open this folder on its own.
+        precondition(!tree.isItemExpanded(b))
+        nav.trackDrop("B", at: moved, now: 0.5)
+        nav.trackDrop("B", at: moved, now: 1.05)
+        precondition(row.layer?.animation(forKey: "folderHover") == nil)
+        nav.trackDrop("B", at: moved, now: 1.2)
+        precondition(!tree.isItemExpanded(b) && row.layer?.animation(forKey: "folderHover") != nil)
+        nav.trackDrop(nil, at: moved, now: 1.4)
+        precondition(row.layer?.animation(forKey: "folderHover") == nil)
+        nav.trackDrop("B", at: moved, now: 2)
+        nav.trackDrop("B", at: moved, now: 2.7)
+        let other = mouse(.leftMouseDragged, at: "A").locationInWindow
+        nav.trackDrop("A", at: other, now: 2.8)
+        nav.trackDrop("A", at: other, now: 3.3)
+        precondition(!tree.isItemExpanded(a) && !tree.isItemExpanded(b))
+        nav.trackDrop("A", at: NSPoint(x: other.x + 1, y: other.y), now: 3.51)
+        precondition(!tree.isItemExpanded(a))
+        nav.trackDrop("A", at: other, now: 3.9)
+        tree.draggingEnded(drag)
+        precondition(nav.outlineView(tree, shouldExpandItem: b))
+        precondition(tree.isItemExpanded(a) && !tree.isItemExpanded(b))
+        try wait(for: "the spring-loaded folder") { nav.row(for: "A/Child.md") != nil }
+    }
+
     private func testRangeSelection() throws {
         let notes = ["C.md", "D.md", "E.md"]
         click("C.md")
@@ -124,6 +226,29 @@ import ZirconiaStorage
         tree.keyDown(with: key)
         precondition(!exists("A") && !exists("B") && !exists("Added.md") && !exists("C.md"))
         precondition(exists("D.md") && exists("E.md") && app.current.isEmpty)
+    }
+
+    private func testExternalDrag() throws {
+        let pdf = "Proof #1 – 色.pdf"
+        let page = NSView(frame: NSRect(x: 0, y: 0, width: 72, height: 72))
+        let data = page.dataWithPDF(inside: page.bounds)
+        try data.write(to: url(pdf))
+        app.nav.refreshRoot()
+        try wait(for: "the PDF row") { self.app.nav.row(for: pdf) != nil }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        for paths in [[pdf], ["D.md", "E.md", pdf]] {
+            board.clearContents()
+            let writers = paths.compactMap { path in
+                app.nav.outlineView(tree, pasteboardWriterForItem: tree.item(atRow: app.nav.row(for: path)!)!)
+            }
+            precondition(board.writeObjects(writers))
+            let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+            precondition(urls?.map(\.path) == paths.map { url($0).standardizedFileURL.resolvingSymlinksInPath().path })
+            precondition((try? Data(contentsOf: urls!.last!)) == data && app.nav.dragSources(from: board) == paths)
+        }
+        board.clearContents()
+        precondition(board.writeObjects([url(pdf) as NSURL]) && app.nav.dragSources(from: board) == nil)
     }
 
     private func testMoves() throws {
@@ -320,6 +445,115 @@ import ZirconiaStorage
         precondition(editor.source == before)
         settings.alertSounds.performClick(nil)
         precondition(text.playAlertSounds && !editor.textView(text, doCommandBy: forward))
+    }
+
+    private func testTreeMenu() throws {
+        let note = Entry(path: app.current)
+        let other = Entry(path: "Exact Name.md")
+        let folder = Entry(path: "Notes.v1", directory: true)
+        let child = Entry(path: "Notes.v1/Child.md")
+        try files.createDirectory(at: url(folder.path), withIntermediateDirectories: false)
+        try Data("Inner".utf8).write(to: url(child.path))
+        let single = app.fileMenu([other])
+        let multiple = app.fileMenu([folder, child, note])
+        for menu in [single, multiple, app.fileMenu([folder])] {
+            let delete = menu.item(withTitle: "Delete")!
+            precondition(
+                delete.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+                    == .systemRed)
+            precondition(menu.item(withTitle: "Duplicate")?.image != nil)
+            for old in ["Add to Favorites", "Embed in Current Note", "Move…", "Move to Trash"] {
+                precondition(menu.item(withTitle: old) == nil)
+            }
+        }
+        precondition(single.item(withTitle: "Favorite")?.image != nil)
+        single.performActionForItem(at: single.indexOfItem(withTitle: "Favorite"))
+        precondition(app.nav.favorites.contains(other.path))
+        let pinned = app.fileMenu([other])
+        pinned.performActionForItem(at: pinned.indexOfItem(withTitle: "Unfavorite"))
+        precondition(!app.nav.favorites.contains(other.path))
+        app.copyFiles([other], cut: true)
+        let clipboard = manager.clipboard.board.changeCount
+        app.editor.replace(NSRange(location: app.editor.source.utf16.count, length: 0), with: " new")
+        let latest = app.editor.source
+        multiple.performActionForItem(at: multiple.indexOfItem(withTitle: "Duplicate"))
+        try wait(for: "duplicate a folder and an edited file") { self.app.pendingFileOperations == 0 }
+        precondition((try? Data(contentsOf: url("Book copy.md"))) == Data(latest.utf8))
+        precondition((try? Data(contentsOf: url("Notes.v1 copy/Child.md"))) == Data("Inner".utf8))
+        precondition(!exists("Notes.v1/Child copy.md"))
+        app.duplicateFiles([note, child])
+        try wait(for: "duplicate beside each source") { self.app.pendingFileOperations == 0 }
+        precondition(exists("Book copy 2.md") && exists("Notes.v1/Child copy.md"))
+        precondition(manager.clipboard.board.changeCount == clipboard && app.canPasteFiles)
+        let duplicate = app.fileMenu([Entry(path: "Book copy.md")])
+        duplicate.performActionForItem(at: duplicate.indexOfItem(withTitle: "Delete"))
+        precondition(!exists("Book copy.md") && exists(note.path) && exists("Book copy 2.md"))
+    }
+
+    private func testResultMenus() throws {
+        let folder = "Quartz & '🌿' #1"
+        let note = folder + "/Quartz note.md"
+        let other = folder + "/Quartz copy.md"
+        let current = app.current
+        let vault = app.vault!
+        try files.createDirectory(at: url(folder), withIntermediateDirectories: false)
+        try Data("text".utf8).write(to: url(note))
+        try Data("content".utf8).write(to: url(other))
+        try vault.scan()
+        app.nav.refreshRoot()
+        try wait(for: "the folder in the outline") { self.app.nav.row(for: folder) != nil }
+        let system = ResultDestinations()
+        for entry in [Entry(path: folder, directory: true), Entry(path: note)] {
+            let menu = app.searchMenu(entry, using: system)!
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Reveal in Finder"))
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Open in Terminal"))
+            precondition(system.finder.map(\.path) == [vault.url(entry.path).path])
+            precondition(system.terminal.map(\.path) == [vault.url(folder).path])
+        }
+        for results in [app.nav.results, app.quick.results] {
+            if results === app.nav.results {
+                app.searchVault("quartz")
+            } else {
+                results.searchFiles("quartz", vault: vault, includeContents: true)
+            }
+            try wait(for: "the search menu results") { !results.isPending && results.matches.count == 3 }
+            app.view.layoutSubtreeIfNeeded()
+            results.layoutSubtreeIfNeeded()
+            let scroll = results.subviews.compactMap { $0 as? NSScrollView }.first!
+            let table = scroll.documentView as! NSTableView
+            func menu(_ row: Int) -> NSMenu? {
+                let rect = table.rect(ofRow: row)
+                let point = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+                let event = NSEvent.mouseEvent(
+                    with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                    windowNumber: table.window?.windowNumber ?? 0, context: nil, eventNumber: 1,
+                    clickCount: 1, pressure: 1)!
+                return table.menu(for: event)
+            }
+            let row = results.matches.firstIndex { $0.path == note }!
+            let selected = table.selectedRow
+            precondition(row != selected)
+            let actions = menu(row)!
+            let directoryMenu = menu(results.matches.firstIndex { $0.directory }!)!
+            precondition(table.selectedRow == selected && app.current == current)
+            precondition(
+                actions.items.map(\.title) == [
+                    "Reveal in Finder", "Reveal in File Tree", "Copy Path", "Open in Terminal",
+                ])
+            precondition(actions.items.allSatisfy { $0.image != nil })
+            // A refresh can replace the entire result set while the menu is open.
+            results.discard()
+            directoryMenu.performActionForItem(at: directoryMenu.indexOfItem(withTitle: "Copy Path"))
+            precondition(manager.clipboard.board.string(forType: .string) == vault.url(folder).path)
+            actions.performActionForItem(at: actions.indexOfItem(withTitle: "Copy Path"))
+            precondition(manager.clipboard.board.string(forType: .string) == vault.url(note).path)
+            if results === app.quick.results { app.toggleSidebar() }
+            actions.performActionForItem(at: actions.indexOfItem(withTitle: "Reveal in File Tree"))
+            try wait(for: "reveal in the tree without opening the note") {
+                self.app.nav.selectedEntries.map(\.path) == [note]
+            }
+            precondition(app.view.sidebarVisible && app.nav.treeFocused && app.current == current)
+        }
     }
 
     private func testCreationSafety() throws {

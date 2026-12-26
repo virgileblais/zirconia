@@ -31,6 +31,7 @@ import simd
         testCaret()
         testStableScrolling()
         testHeadingTransitions()
+        testHeadingDisclosure()
         testFencedTyping()
         testWorkspace()
         try FileTreeChecks().run()
@@ -336,6 +337,8 @@ import simd
             at: folder.appendingPathComponent("One/Two"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(
             at: folder.appendingPathComponent("Closed"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent("Closed/Empty"), withIntermediateDirectories: true)
         try Data().write(to: folder.appendingPathComponent("One/Two/Deep.md"))
         try Data().write(to: folder.appendingPathComponent("Closed/Hidden.md"))
         let vault = try Vault(root: folder, cache: path.appendingPathComponent("cache"))
@@ -464,6 +467,23 @@ import simd
         }
         quick.discard()
         precondition(quick.matches.isEmpty && !quick.isPending)
+        quick.searchFiles("empty", vault: vault, includeContents: false)
+        try wait("the file-only link picker") { !quick.isPending }
+        precondition(quick.matches.isEmpty)
+        quick.searchFiles("empty", vault: vault, includeContents: true)
+        try wait("the empty Quick Open folder") { !quick.isPending }
+        precondition(quick.matches.map(\.path) == ["Closed/Empty"] && quick.matches[0].directory)
+        quick.discard()
+        nav.select("Color.md")
+        nav.beginSearch("empty")
+        try wait("the empty sidebar folder") { !sidebar.isPending }
+        precondition(sidebar.matches.map(\.path) == ["Closed/Empty"] && sidebar.matches[0].directory)
+        sidebar.openSelected()
+        try wait("a folder inside a previously collapsed parent") {
+            nav.selectedEntries.map(\.path) == ["Closed/Empty"]
+        }
+        precondition(sidebar.request.query == nil && !nav.currentRowSelected)
+        precondition(nav.expandedPaths.contains("Closed") && !nav.expandedPaths.contains("Closed/Empty"))
     }
 
     private static func testTreeHitAreas(_ nav: Navigator) {
@@ -1224,6 +1244,87 @@ import simd
                 precondition(metrics() == immediate, "A \(language) source line moved after parsing \(key)")
             }
         }
+    }
+
+    private static func testHeadingDisclosure() {
+        let frame = NSRect(x: 0, y: 0, width: 670, height: 580)
+        let host = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        let editor = SourceEditor(frame: frame)
+        host.contentView = editor
+        let text = editor.text
+        let layout = text.layoutManager!
+        func gutter(_ title: String) -> NSPoint {
+            layout.ensureLayout(for: text.textContainer!)
+            let offset = text.string.ns.range(of: title).location
+            precondition(offset != NSNotFound, "Expected visible text " + title)
+            let glyph = layout.glyphIndexForCharacter(at: offset)
+            let rect = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+            return NSPoint(x: text.textContainerOrigin.x - 11, y: rect.midY + text.textContainerOrigin.y)
+        }
+        func event(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(
+                with: type, location: text.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: host.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        func button() -> ActionButton? {
+            text.subviews.compactMap { $0 as? ActionButton }.first { !$0.isHidden }
+        }
+        func hover(_ point: NSPoint) -> ActionButton? {
+            text.mouseMoved(with: event(.mouseMoved, at: point))
+            return button()
+        }
+        let note = """
+            ---
+            author: Someone
+            ---
+            # **Parent** 🌿
+            ## Nested
+            Child body
+
+            # Peer
+            Sibling body
+            # Empty
+
+            # Last
+            """
+        editor.load(note, path: "Nested.md", live: true)
+        editor.layoutSubtreeIfNeeded()
+        text.updateTrackingAreas()
+        let initial = text.frame
+        let nested = gutter("Nested")
+        precondition(button() == nil && hover(gutter("Child body")) == nil)
+        precondition(hover(gutter("Last")) == nil && hover(gutter("Empty")) == nil)
+        precondition(hover(NSPoint(x: nested.x + 12, y: nested.y)) == nil)
+        let collapse = hover(nested)!
+        precondition(collapse.toolTip == "Collapse section" && collapse.frame.contains(nested))
+        precondition(initial == text.frame && text.hitTest(text.convert(nested, to: text.superview)) === collapse)
+        collapse.performClick(nil)
+        precondition(!text.string.contains("Child body") && text.string.contains("Sibling body"))
+        precondition(editor.folds.count == 1 && button()?.toolTip == "Expand section")
+        let parent = gutter("Parent")
+        precondition(hover(parent)?.toolTip == "Collapse section")
+        text.mouseDown(with: event(.leftMouseDown, at: parent))
+        precondition(editor.folds.count == 2 && !text.string.contains("Nested") && text.string.contains("Peer"))
+        precondition(hover(gutter("Show section")) == nil)
+        hover(gutter("Parent"))!.performClick(nil)
+        precondition(editor.folds.count == 1 && text.string.contains("Nested") && !text.string.contains("Child body"))
+        hover(gutter("Nested"))!.performClick(nil)
+        precondition(editor.folds.isEmpty && text.string.contains("Child body") && editor.source == note)
+        precondition(!editor.undo.canUndo && hover(gutter("Sibling body")) == nil)
+        editor.setLive(false)
+        precondition(hover(gutter("Peer")) == nil)
+        editor.fullWidth = true
+        editor.setFrameSize(NSSize(width: 344, height: 580))
+        let wrapped = "# Wrapped " + String(repeating: "long title ", count: 9) + "ending\nBody"
+        editor.load(wrapped, path: "Wide.md", live: true)
+        editor.layoutSubtreeIfNeeded()
+        precondition(hover(gutter("Wrapped"))?.frame.minX == 0)
+        precondition(gutter("ending").y > gutter("Wrapped").y && hover(gutter("ending")) == nil)
+        editor.load("Title\n=====\n\nDetails", path: "Setext.md", live: true)
+        precondition(hover(gutter("Title")) != nil)
+        editor.load("Ordinary text", path: "Other.md", live: true)
+        precondition(button() == nil)
+        checkFocus()
     }
 
     private static func testHeadingTransitions() {

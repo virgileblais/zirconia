@@ -91,9 +91,17 @@ final class FileRow: NSTableCellView {
     }
 }
 
+private final class ResultTable: NSTableView {
+    var context: ((Int) -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        return row >= 0 ? context?(row) : nil
+    }
+}
+
 final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
     private let scroll = NSScrollView()
-    private let table = NSTableView()
+    private let table = ResultTable()
     private let empty = label("", 13, .regular, .secondaryLabelColor)
     let request = FileSearch()
     private let documents = FileSearch()
@@ -101,6 +109,7 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
     private(set) var matches = [Entry]()
     var isPending: Bool { request.isPending || documents.isPending }
     var activated: ((Entry) -> Void)?
+    var context: ((Entry) -> NSMenu?)?
     var icon: ((String) -> FileIcon?)?
 
     override init(frame: NSRect) {
@@ -119,6 +128,12 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
         table.dataSource = self
         table.target = self
         table.action = #selector(openSelected)
+        table.context = { [weak self] row in
+            // Resolve the clicked row now. A slower body search or refresh
+            // can change both the rows and the selection while a menu is up.
+            guard let self, self.matches.indices.contains(row) else { return nil }
+            return self.context?(self.matches[row])
+        }
         table.focusRingType = .none
         table.setAccessibilityLabel("Search results")
         scroll.drawsBackground = false
@@ -143,7 +158,7 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
     // filename-only, and use the recent-file list for an empty query.
     func searchFiles(_ text: String, vault: Vault, includeContents: Bool) {
         let query = text.trimmed
-        request.search(query, vault: vault, scope: .names)
+        request.search(query, vault: vault, scope: includeContents ? .quickOpen : .names)
         if includeContents && !query.isEmpty {
             documents.search(query, vault: vault, scope: .contents)
         } else {
@@ -237,11 +252,13 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
         contentRect: NSRect(x: 0, y: 0, width: 570, height: 426), styleMask: [.borderless], backing: .buffered,
         defer: false)
     private let field = NSSearchField()
-    private let results = Results()
+    let results = Results()
     private let tip = label("↑ ↓   Navigate        ↩   Select        esc   Cancel", 11.5, .medium, .secondaryLabelColor)
     private var vault: Vault?
     private var picked: ((String, String?) -> Void)?
     private var allowTarget = false
+    var revealFolder: ((String) -> Void)?
+    var resultMenu: ((Entry) -> NSMenu?)?
 
     override init() {
         super.init()
@@ -266,11 +283,20 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
         tip.place(23, 396, 525, 18)
         results.activated = { [weak self] entry in
             guard let self else { return }
+            if entry.directory {
+                self.dismiss()
+                self.revealFolder?(entry.path)
+                return
+            }
             self.finish(
                 self.allowTarget ? "/" + entry.path.wikiComponent : entry.path,
                 match: entry.target.isEmpty ? nil : entry.target)
         }
         results.onEmptyReturn = { [weak self] in self?.panel.acceptTarget?() }
+        results.context = { [weak self] entry in
+            guard let self, !self.allowTarget else { return nil }
+            return self.resultMenu?(entry)
+        }
     }
     func show(
         in window: NSWindow, vault: Vault, prompt: String, allowTarget: Bool = false,

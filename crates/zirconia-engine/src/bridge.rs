@@ -87,11 +87,14 @@ pub unsafe extern "C" fn z_call(
             "search" | "names" => {
                 json(vault.search(input, command == "names", options.parse().unwrap_or(100))?)
             }
-            "contents" => json(vault.search_in(
-                input,
-                SearchScope::Contents,
-                options.parse().unwrap_or(100),
-            )?),
+            "contents" | "sidebar" | "quickOpen" => {
+                let scope = match command {
+                    "sidebar" => SearchScope::Sidebar,
+                    "quickOpen" => SearchScope::QuickOpen,
+                    _ => SearchScope::Contents,
+                };
+                json(vault.search_in(input, scope, options.parse().unwrap_or(100))?)
+            }
             "resolve" => json(vault.resolve(input, options)?),
             "backlinks" => json(vault.backlinks(input)?),
             _ => Err("Unknown command".into()),

@@ -57,6 +57,36 @@ final class WritingTests: XCTestCase {
         return editor
     }
 
+    func testShiftSelectionKeepsTheAnchorAndClearsModifiersAfterEachTap() async throws {
+        let browser = Workspace()
+        browser.active = tab
+        browser.expanded = ["Research"]
+        let files = browser.files
+        let vault = try XCTUnwrap(tab.book.vault)
+        let original = tab.path
+        await files.listing.load(TreeQuery(browser), book: tab.book, vault: vault)
+        let first = Entry(path: "Research/Refraction.md")
+        let middle = Entry(path: "Research/The color of light.md")
+        let last = Entry(path: "Research/Visible spectrum.md")
+        for (anchor, end) in [(first, last), (last, first)] {
+            files.clear()
+            files.selecting = true
+            files.activate(anchor, in: browser)
+            files.modifiers = .shift
+            files.activate(end, in: browser)
+            XCTAssertEqual(Set(files.selected.keys), [first.path, middle.path, last.path])
+            XCTAssertTrue(files.modifiers.isEmpty)
+            files.modifiers = .shift
+            files.activate(middle, in: browser)
+            XCTAssertEqual(Set(files.selected.keys), [anchor.path, middle.path])
+            XCTAssertEqual(files.anchor, anchor.path)
+            files.activate(end, in: browser)
+            XCTAssertEqual(files.selected.count, 3)
+            XCTAssertEqual(files.anchor, end.path)
+            XCTAssertEqual(tab.path, original)
+        }
+    }
+
     func testInvalidActionFeedbackRespectsTheSetting() async throws {
         let name = "ZirconiaTest." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))

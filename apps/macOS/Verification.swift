@@ -228,7 +228,7 @@ final class Verification {
         settings.confirmTrash.performClick(nil)
         let confirmation = Workspace.trashConfirmation(for: [Entry(path: app.current)])
         check(
-            app.prefs.confirmTrash && actions.item(withTitle: "Move to Trash") != nil && confirmation.buttons.count == 2
+            app.prefs.confirmTrash && actions.item(withTitle: "Delete") != nil && confirmation.buttons.count == 2
                 && confirmation.buttons[0].hasDestructiveAction && confirmation.buttons[0].keyEquivalent.isEmpty
                 && confirmation.buttons[1].title == "Cancel"
                 && confirmation.window.defaultButtonCell === confirmation.buttons[1].cell,

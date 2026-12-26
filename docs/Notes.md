@@ -18,17 +18,19 @@ Click **Collapse all folders** above the tree to close every expanded folder. Cl
 
 Click a file or folder in **Files**, then hold Shift and click another one above or below it. Zirconia selects both endpoints and every visible row between them. Shift-click again to adjust the range. Press Escape or click outside the selection to clear it. Clicking in the margins beside a row won’t open the file.
 
-A selected folder includes its contents, even when it’s collapsed. Press Delete to move the selection to the Trash.
+A selected folder includes its contents, even when it’s collapsed. Pause over a folder while dragging and it will blink and open. Keep moving to pass over folders without opening them.
+
+Drag one or more items from **Files** into an app that accepts files, such as a PDF into a chat attachment area. The originals stay in place. To make copies beside the originals, right-click the selection and choose **Duplicate**.
 
 Drag the selection to a folder, or use **Copy** (⌘C) or **Cut** (⌘X), select the destination folder and press **Paste** (⌘V). You can also right-click the background of the tree and choose **Paste** to use the root. A copy gets a numbered name if necessary. Cut leaves the originals in place until you paste within the same open folder. Moves stop if a destination name is already taken. You can paste copied items into Finder, too.
 
-Click a folder in the top-left breadcrumb trail to reveal it in the sidebar. The trail contains only parent folders inside the open folder, so it stays empty for files at the root. To pin a file, right-click it and choose **Add to Favorites** or press **⌘D** while reading it. **File → Favorites** lists all your pinned files.
+Click a folder in the top-left breadcrumb trail to reveal it in the sidebar. The trail contains only parent folders inside the open folder, so it stays empty for files at the root. To pin a file, right-click it and choose **Favorite** or press **⌘D** while reading it. **File → Favorites** lists all your pinned files.
 
 Command-click or middle-click a file in the tree to open it in a new tab. **⌘T** creates a blank tab in the same folder. Use **Window → Move Tab to New Window** to split a tab out. **⌥⌘N** duplicates the current view in a second window. Each tab keeps its own selection, navigation and undo history. Use **⌘O** to change folders in the active tab.
 
 Right-click Zirconia’s Dock icon and choose **New Window** or **New Note**. Both commands use the most recently active window. If you’re on the welcome screen, **New Note** asks you to choose a folder first.
 
-Right-click a file or folder and choose **Move to Trash** or press Delete on a selected file-tree row. By default, items go directly to the Trash. To ask first, open **Zirconia → Settings…** (⌘,) and turn on **Ask before moving items to the Trash**. The confirmation sheet defaults to **Cancel**. When the active file is removed, its tab stays open. Use **Back**, **⌘[**, or the mouse’s Back button to return to the previous available document.
+Right-click a file or folder and choose **Delete** or press Delete on a selected file-tree row. By default, items go directly to the Trash. To ask first, open **Zirconia → Settings…** (⌘,) and turn on **Ask before moving items to the Trash**. The confirmation sheet defaults to **Cancel**. When the active file is removed, its tab stays open. Use **Back**, **⌘[**, or the mouse’s Back button to return to the previous available document.
 
 When two tabs show the same note, changes automatically appear in a clean tab. If there are competing changes, choose **Keep Editing**, **Reload from Disk** or **Replace on Disk**. Keep Editing preserves the version in your editor while you review it. Copy any material you want to keep before choosing which version to use.
 
@@ -37,6 +39,8 @@ To mute invalid actions in Zirconia, open **Zirconia → Settings…** and turn 
 ## Editing
 
 **Live** shows formatted Markdown and reveals the source on the active line. **Raw** shows all the source, including YAML front matter. SVG, text OBJ, text STL and RTF files use the same switch between the rendered view and source. Binary files stay in Live. MDX components remain text. Documents above 1 MiB use Raw with visible-range coloring.
+
+Hover just left of a heading in **Live** to reveal its caret. Click to hide or show everything up to the next heading of the same or higher level. A nested section that you collapsed stays closed when you reopen its parent. Folding leaves the file unchanged.
 
 When a note has YAML front matter, **Live** displays its fields in a Liquid Glass **Properties** panel on the right. Select a value to copy it or scroll through a long list without moving the note. Double-click a property name or value to edit it. Press Return or click away to save, and Escape to cancel. Lists and nested values open as YAML so you can preserve their structure. Use Option-Return to add an indented line. Switch to **Raw** with **⌘⇧E** to edit the whole header.
 
@@ -106,7 +110,9 @@ Raw shows an accepted result as `12*8=96<!--calc-->`. Remove just the comment in
 
 ## Searching a folder
 
-**⌘P** opens Quick Open. Filename and path matches appear first, followed by files with matching text and a short excerpt. Each file appears once. Choose a content match to jump to the matching text. Leave the field empty to see recently modified files.
+**⌘P** opens Quick Open. File and folder names and paths appear first, followed by files with matching text and a short excerpt. Each file appears once. Choose a content match to jump to the matching text. Leave the field empty to see recently modified files.
+
+In Quick Open or sidebar Search, choose a folder to reveal it in the tree. Right-click any result for **Reveal in Finder**, **Reveal in File Tree**, **Copy Path** or **Open in Terminal**. Copy Path copies the absolute path. Terminal opens at the selected folder or the parent folder of a selected file.
 
 **⇧⌘F** focuses **Search** in the sidebar. Both searches use the folder index. Use uppercase operators. `NOT` binds first, then `AND`, then `OR`. A space between terms implies `AND`. Add parentheses to group alternatives. Quoted phrases keep punctuation and accents and ignore case.
 

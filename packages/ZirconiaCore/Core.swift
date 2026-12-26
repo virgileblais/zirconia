@@ -112,7 +112,7 @@ package struct Sheet: Decodable {
 
 package enum SearchScope: String {
     case all = "search"
-    case names, contents
+    case names, contents, sidebar, quickOpen
 }
 
 package struct Entry: Decodable {

@@ -64,6 +64,8 @@ pub(crate) enum SearchScope {
     All,
     Names,
     Contents,
+    Sidebar,
+    QuickOpen,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
@@ -361,6 +363,9 @@ impl Vault {
             CREATE INDEX IF NOT EXISTS files_by_stem ON files(stem);
             CREATE INDEX IF NOT EXISTS files_by_name ON files(folded);
             CREATE INDEX IF NOT EXISTS files_by_date ON files(changed DESC, path);
+            CREATE TABLE IF NOT EXISTS folders (
+                path TEXT PRIMARY KEY, name TEXT NOT NULL, folded TEXT NOT NULL
+            ) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS links (
                 source INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
                 name TEXT NOT NULL, target TEXT NOT NULL
@@ -613,6 +618,7 @@ impl Vault {
         };
         // File reads run independently of SQLite. Two bounded queues prevent
         // a large vault from filling RAM, even when the next files are huge.
+        let mut folders = HashSet::new();
         let complete = thread::scope(|scope| -> Result<bool> {
             let concurrency =
                 thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(2, 6));
@@ -642,7 +648,7 @@ impl Vault {
                 });
             }
             drop(publish);
-            let inventory = scope.spawn(|| self.enumerate(&mut previous, senders));
+            let inventory = scope.spawn(|| self.enumerate(&mut previous, &mut folders, senders));
             let mut pending = Vec::with_capacity(BATCH);
             let mut bytes = 0;
             for record in records {
@@ -661,13 +667,32 @@ impl Vault {
                 .join()
                 .map_err(|_| "The directory walk stopped unexpectedly")?
         })?;
-        if complete && !self.cancel.load(Ordering::Acquire) && !previous.is_empty() {
+        if !self.cancel.load(Ordering::Acquire) {
+            let prior = c
+                .prepare("SELECT path FROM folders")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<HashSet<String>>>()?;
             let tx = c.transaction()?;
-            for (_, id) in previous.into_values() {
-                tx.prepare_cached("DELETE FROM search WHERE rowid=?")?
-                    .execute([id])?;
-                tx.prepare_cached("DELETE FROM files WHERE id=?")?
-                    .execute([id])?;
+            // Empty folders have no file rows. Publish just the changes from
+            // this walk and never infer removals from an incomplete scan.
+            {
+                let mut add = tx.prepare("INSERT INTO folders(path,name,folded) VALUES (?,?,?)")?;
+                for path in folders.difference(&prior) {
+                    let name = path.rsplit('/').next().unwrap_or(path);
+                    add.execute(params![path, name.to_lowercase(), path.to_lowercase()])?;
+                }
+            }
+            if complete {
+                for path in prior.difference(&folders) {
+                    tx.prepare_cached("DELETE FROM folders WHERE path=?")?
+                        .execute([path])?;
+                }
+                for (_, id) in previous.into_values() {
+                    tx.prepare_cached("DELETE FROM search WHERE rowid=?")?
+                        .execute([id])?;
+                    tx.prepare_cached("DELETE FROM files WHERE id=?")?
+                        .execute([id])?;
+                }
             }
             tx.commit()?;
         }
@@ -688,6 +713,7 @@ impl Vault {
     fn enumerate(
         &self,
         previous: &mut HashMap<String, (Stamp, i64)>,
+        folders: &mut HashSet<String>,
         senders: Vec<SyncSender<ReadJob>>,
     ) -> Result<bool> {
         let mut dirs = vec![self.root.clone()];
@@ -722,7 +748,14 @@ impl Vault {
                     continue;
                 };
                 if t.is_dir() {
-                    dirs.push(item.path());
+                    let child = item.path();
+                    folders.insert(
+                        child
+                            .strip_prefix(&self.root)?
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                    dirs.push(child);
                     continue;
                 }
                 if !t.is_file() {
@@ -779,6 +812,12 @@ impl Vault {
             let alias = resolved.as_ref().is_ok_and(|p| p != &requested);
             match resolved {
                 Ok(p) if p.is_file() && !alias => {
+                    // Replacing a folder by a file also retires its descendants.
+                    if c.prepare_cached("SELECT 1 FROM folders WHERE path=?")?
+                        .exists([path])?
+                    {
+                        full_scan = true;
+                    }
                     let info = stamp(&p.metadata()?);
                     let unchanged = c.query_row("SELECT 1 FROM files WHERE path=? AND changed=? AND size=? AND offline=?",
                         params![path,info.changed,info.size,info.offline], |_|Ok(())).optional()?.is_some();
@@ -796,6 +835,9 @@ impl Vault {
                 Ok(p) if p.is_dir() => full_scan = true,
                 _ if alias || !requested.try_exists()? => {
                     let tx = c.transaction()?;
+                    if tx.execute("DELETE FROM folders WHERE path=?", [path])? > 0 {
+                        full_scan = true;
+                    }
                     let id: Option<i64> = tx
                         .query_row("SELECT id FROM files WHERE path=?", [path], |r| r.get(0))
                         .optional()?;
@@ -924,17 +966,74 @@ impl Vault {
     ) -> Result<Vec<Entry>> {
         let c = connect(&self.db)?;
         let limit = limit.clamp(1, 500);
+        let mut files = Self::search_files(&c, query, scope, limit)?;
+        if !matches!(scope, SearchScope::Sidebar | SearchScope::QuickOpen) {
+            return Ok(files);
+        }
+        // Match folders only for ordinary navigation queries. Link completion,
+        // recent files, full-text filters and tag searches stay file-only.
+        let key = query.trim().trim_end_matches('/').to_lowercase();
+        if key.is_empty()
+            || key.starts_with('#')
+            || key.starts_with("tag:")
+            || key.starts_with("property:")
+            || crate::query::has_operators(query)
+        {
+            return Ok(files);
+        }
+        let mut statement = c.prepare(
+            "SELECT path FROM folders WHERE instr(name,?1)>0
+                OR (instr(?1,'/')>0 AND instr(folded,?1)>0)
+             ORDER BY name=?1 DESC, folded=?1 DESC, instr(name,?1)=1 DESC, length(path),path LIMIT ?2",
+        )?;
+        let folders = statement
+            .query_map(params![key, limit], |row| {
+                Ok(Entry {
+                    path: row.get(0)?,
+                    directory: true,
+                    ..Default::default()
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if !folders.is_empty() {
+            let name = |item: &Entry| {
+                item.path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or_default()
+                    .to_lowercase()
+            };
+            let exact = folders
+                .partition_point(|folder| name(folder) == key || folder.path.to_lowercase() == key);
+            let prefix = files
+                .iter()
+                .take_while(|file| name(file).starts_with(&key))
+                .count();
+            let mut folders = folders;
+            files.splice(prefix..prefix, folders.drain(exact..));
+            files.splice(..0, folders);
+            files.truncate(limit);
+        }
+        Ok(files)
+    }
+
+    fn search_files(
+        c: &Connection,
+        query: &str,
+        scope: SearchScope,
+        limit: usize,
+    ) -> Result<Vec<Entry>> {
         let key = query.trim().to_lowercase();
-        let names_only = scope == SearchScope::Names;
+        let names_only = matches!(scope, SearchScope::Names | SearchScope::QuickOpen);
         let contents_only = scope == SearchScope::Contents;
         if !names_only && crate::query::has_operators(query) {
-            return crate::query::search(&c, query, limit, contents_only);
+            return crate::query::search(c, query, limit, contents_only);
         }
         if !names_only {
             if let Some(tag) = key.strip_prefix("tag:").or_else(|| key.strip_prefix('#')) {
                 let tag = tag.trim().trim_start_matches('#');
                 if !tag.is_empty() {
-                    return Self::property_search(&c, "", Some(tag), limit);
+                    return Self::property_search(c, "", Some(tag), limit);
                 }
             }
             if let Some(filter) = key.strip_prefix("property:") {
@@ -942,7 +1041,7 @@ impl Vault {
                     .split_once('=')
                     .map_or((filter, None), |(name, v)| (name, Some(v.trim())));
                 if !name.trim().is_empty() {
-                    return Self::property_search(&c, name.trim(), value, limit);
+                    return Self::property_search(c, name.trim(), value, limit);
                 }
             }
         }
@@ -1023,7 +1122,7 @@ impl Vault {
                 if contents_only {
                     pattern = format!("body : ({pattern})");
                 }
-                crate::query::preview(&c, terms.iter().copied())?
+                crate::query::preview(c, terms.iter().copied())?
             };
             // Sorting by FTS rank alone scores every match, even when the UI
             // requests only a few hits. Bound the candidate set for very common
@@ -1144,6 +1243,67 @@ impl Vault {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn navigation_search_includes_real_folders_and_preserves_file_only_queries() -> Result<()> {
+        let t = tempdir()?;
+        let dir = t.path().join("Notes");
+        let empty = "Shelf/Empty 🌿";
+        fs::create_dir_all(dir.join(empty))?;
+        fs::create_dir_all(dir.join(".hidden/Empty"))?;
+        fs::write(dir.join("Shelf/Paper.md"), "green glass")?;
+        fs::write(dir.join("Shelf life.md"), "another note")?;
+        let vault = Vault::new(&dir, &t.path().join("cache"))?;
+        vault.scan()?;
+        for scope in [SearchScope::Sidebar, SearchScope::QuickOpen] {
+            for query in ["empty", "🌿", "SHELF/empty 🌿/"] {
+                let hits = vault.search_in(query, scope, 10)?;
+                assert_eq!(hits.len(), 1);
+                assert!(hits[0].directory && hits[0].path == empty);
+            }
+            let top = vault.search_in("shelf", scope, 1)?;
+            assert_eq!(top.len(), 1);
+            assert!(top[0].directory && top[0].path == "Shelf");
+            for special in [
+                "",
+                "#Empty",
+                "tag:Empty",
+                "property:empty",
+                "Empty OR glass",
+            ] {
+                assert!(
+                    vault
+                        .search_in(special, scope, 10)?
+                        .iter()
+                        .all(|e| !e.directory)
+                );
+            }
+        }
+        for scope in [SearchScope::All, SearchScope::Names, SearchScope::Contents] {
+            assert!(vault.search_in("empty", scope, 10)?.is_empty());
+        }
+        assert_eq!(
+            vault.search_in("glass", SearchScope::Sidebar, 10)?[0].path,
+            "Shelf/Paper.md"
+        );
+        fs::rename(dir.join(empty), dir.join("Renamed"))?;
+        assert!(vault.refresh(&[empty.to_owned(), "Renamed".to_owned()])?);
+        vault.scan()?;
+        assert!(
+            vault
+                .search_in("empty", SearchScope::Sidebar, 10)?
+                .is_empty()
+        );
+        assert!(vault.search_in("renamed", SearchScope::QuickOpen, 10)?[0].directory);
+        fs::remove_dir(dir.join("Renamed"))?;
+        fs::write(dir.join("Renamed"), "replacement")?;
+        assert!(vault.refresh(&["Renamed".to_owned()])?);
+        vault.scan()?;
+        let hits = vault.search_in("renamed", SearchScope::QuickOpen, 10)?;
+        assert_eq!(hits.len(), 1);
+        assert!(!hits[0].directory);
+        Ok(())
+    }
 
     #[test]
     fn quick_open_searches_body_text_independently_of_paths() -> Result<()> {

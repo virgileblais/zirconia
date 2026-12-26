@@ -21,6 +21,33 @@ private final class FileOutline: NSOutlineView {
     var openTab: ((String) -> Void)?
     var rename: ((Entry) -> Void)?
     private weak var rangeAnchor: TreeNode?
+    var validatedFolder: String?
+    var dragMoved: ((NSPoint) -> Void)?
+    var dragFinished: (() -> Void)?
+
+    // AppKit can reuse a validated drop while the pointer moves within one row.
+    // Keep measuring the position even when the destination hasn't changed.
+    override func wantsPeriodicDraggingUpdates() -> Bool { true }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let operation = super.draggingEntered(sender)
+        dragMoved?(sender.draggingLocation)
+        return operation
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let operation = super.draggingUpdated(sender)
+        if operation.isEmpty { validatedFolder = nil }
+        dragMoved?(sender.draggingLocation)
+        return operation
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        super.draggingExited(sender)
+        dragFinished?()
+    }
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        // This destination callback is optional. NSOutlineView has no
+        // superclass implementation to call when a drag ends elsewhere.
+        dragFinished?()
+    }
 
     // The source-list highlight includes the indentation, icon padding and
     // trailing space outside frameOfCell. Exclude only its actual gutters.
@@ -128,7 +155,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         color: .mutedInk)
     private let tree = FileOutline()
     private let scroll = NSScrollView()
-    private let results = Results()
+    let results = Results()
     private let empty = label("", 12, .regular, .secondaryLabelColor)
     private let queue = DispatchQueue(label: "Zirconia.folders", qos: .userInitiated)
     private var root = TreeNode(Entry(path: "", directory: true))
@@ -148,7 +175,9 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                     : "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left", 12)
         }
     }
-    private var revealing = false
+    // Revealing a search hit may require several lazy folder loads. Keep it
+    // separate from the open document, which stays bold and editable.
+    private var pendingReveal: String?
     private var renameTarget: Entry?
     private var renameRequests = Set<String>()
     private(set) var nameField: NSTextField?
@@ -163,6 +192,10 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     var onPaste: ((String) -> Void)?
     var canPaste: (() -> Bool)?
     private let dragType = NSPasteboard.PasteboardType("com.virgileblais.Zirconia.tree-node")
+    private var trackingDrop = false
+    private var hover: (node: TreeNode, point: NSPoint, start: TimeInterval, blink: TimeInterval?)?
+    private weak var blinkingRow: NSView?
+    private weak var openingFolder: TreeNode?
     var openItem: ((String) -> Void)?
     var openTab: ((String) -> Void)?
     var context: (([Entry]) -> NSMenu?)?
@@ -269,12 +302,17 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         tree.delegate = self
         tree.registerForDraggedTypes([dragType])
         tree.setDraggingSourceOperationMask(.move, forLocal: true)
-        tree.setDraggingSourceOperationMask([], forLocal: false)
+        tree.setDraggingSourceOperationMask(.copy, forLocal: false)
         tree.target = self
         tree.action = #selector(pick)
         tree.context = { [weak self] in self?.context?($0) }
         tree.openTab = { [weak self] in self?.openTab?($0) }
         tree.rename = { [weak self] in self?.beginRename($0) }
+        tree.dragMoved = { [weak self] point in
+            guard let self else { return }
+            self.trackDrop(self.tree.validatedFolder, at: point)
+        }
+        tree.dragFinished = { [weak self] in self?.finishDrag() }
         tree.onCopy = { [weak self] in self?.onCopy?($0, $1) }
         tree.canPaste = { [weak self] in self?.canPaste?() == true }
         tree.onPaste = { [weak self] in
@@ -308,6 +346,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         results.icon = { [weak self] in self?.icons[$0] }
         results.activated = { [weak self] entry in
             guard let self else { return }
+            if entry.directory { return self.reveal(entry.path) }
             self.selectedHit = entry.target.isEmpty ? nil : entry.target
             self.openItem?(entry.path)
             self.selectedHit = nil
@@ -397,11 +436,13 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         refreshRoot()
     }
     func use(_ vault: Vault, expanded: [String], order: FileOrder) {
+        finishDrag()
         cancelRename()
         self.order = order
         self.vault = vault
         results.request.discard()
         current = ""
+        pendingReveal = nil
         collapsedPaths.removeAll()
         expand = Set(expanded)
         search.stringValue = ""
@@ -558,7 +599,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                     let timing = PerformanceTrace()
                     // A watcher refresh must not replace a range with the open
                     // document, or select a new file that inherited a row number.
-                    let preserve = !self.revealing && (self.treeFocused || self.tree.numberOfSelectedRows > 1)
+                    let preserve = self.pendingReveal == nil && (self.treeFocused || self.tree.numberOfSelectedRows > 1)
                     let selected = preserve ? self.selectedEntries.map(\.path) : []
                     node.order = sort
                     node.lookup = index
@@ -578,8 +619,8 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                     } else if preserve {
                         let rows = IndexSet(selected.compactMap { self.row(for: $0) })
                         self.tree.selectRowIndexes(rows, byExtendingSelection: false)
-                    } else if !self.current.isEmpty {
-                        self.selectCurrent(scroll: self.revealing)
+                    } else if self.pendingReveal != nil || !self.current.isEmpty {
+                        self.selectCurrent(scroll: self.pendingReveal != nil)
                     }
                     timing.mark("Reveal current file")
                 case .failure(let e):
@@ -615,25 +656,33 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                 }
             }
         }
-        revealing = reveal
+        pendingReveal = reveal && !path.isEmpty ? path : nil
         if reveal { endSearch(restoreFocus: false) }
         if !reveal && tree.numberOfSelectedRows > 1 { return }
         selectCurrent(scroll: reveal, allowExpansion: !deferExpansion)
     }
+    func reveal(_ path: String) {
+        endSearch(restoreFocus: false)
+        layoutSubtreeIfNeeded()
+        window?.makeFirstResponder(tree)
+        pendingReveal = path
+        selectCurrent(scroll: true)
+    }
     func revealPendingSelection() {
-        if revealing { selectCurrent(scroll: true) }
+        if pendingReveal != nil { selectCurrent(scroll: true) }
     }
     var currentRowSelected: Bool {
         tree.selectedRow >= 0 && (tree.item(atRow: tree.selectedRow) as? TreeNode)?.entry.path == current
     }
     private func selectCurrent(scroll: Bool, allowExpansion: Bool = true) {
         guard !isRenaming else { return }
+        let target = pendingReveal ?? current
         var node = root
         var component = ""
-        for name in current.split(separator: "/") {
+        for name in target.split(separator: "/") {
             component = component.isEmpty ? String(name) : component + "/" + name
             guard let next = node.lookup[component] else { return }
-            if next.entry.directory && !tree.isItemExpanded(next) {
+            if next.entry.directory && (component != target || target == current) && !tree.isItemExpanded(next) {
                 if !scroll || !allowExpansion { return }
                 tree.expandItem(next)
             }
@@ -646,7 +695,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                 tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             }
             if scroll && !tree.visibleRect.contains(tree.rect(ofRow: row)) { tree.scrollRowToVisible(row) }
-            revealing = false
+            pendingReveal = nil
         }
     }
 
@@ -738,11 +787,14 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         }
     }
 
-    // Only accept local rows from this outline. File URLs from Finder belong
-    // to attachment import, and must never be treated as a move.
+    // Offer one standard file URL per row to other apps. Only this outline
+    // can use the private identifier to perform a move inside the vault.
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
-        guard !isRenaming, let node = item as? TreeNode, node !== root else { return nil }
+        guard !isRenaming, let vault, let node = item as? TreeNode, node !== root,
+            let source = FileTarget(node.entry, in: vault)
+        else { return nil }
         let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(source.url.absoluteString, forType: .fileURL)
         pasteboardItem.setString(node.entry.path, forType: dragType)
         return pasteboardItem
     }
@@ -771,22 +823,77 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         _ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
         proposedChildIndex index: Int
     ) -> NSDragOperation {
+        trackingDrop = true
+        tree.validatedFolder = nil
         guard let sources = dragSources(info), let folder = dropFolder(item),
             dropMoves(sources, in: folder.entry.path) != nil
         else { return [] }
+        tree.validatedFolder = folder.entry.path
         outlineView.setDropItem(folder === root ? nil : folder, dropChildIndex: NSOutlineViewDropOnItemIndex)
         return .move
     }
+
+    func outlineView(_ outlineView: NSOutlineView, shouldExpandItem item: Any) -> Bool {
+        !trackingDrop || (item as? TreeNode) === openingFolder
+    }
+
+    private func cancelHover() {
+        blinkingRow?.layer?.removeAnimation(forKey: "folderHover")
+        blinkingRow = nil
+        hover = nil
+    }
+
+    func finishDrag() {
+        trackingDrop = false
+        tree.validatedFolder = nil
+        cancelHover()
+    }
+
+    func trackDrop(_ folder: String?, at point: NSPoint, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        trackingDrop = true
+        guard let folder, let hit = tree.nodeHit(at: point),
+            let node = tree.item(atRow: hit.row) as? TreeNode, node.entry.directory,
+            node.entry.path == folder, !tree.isItemExpanded(node)
+        else {
+            cancelHover()
+            return
+        }
+        // Compare to the starting point, not the previous event. Slow movement
+        // across a folder should not accumulate time toward opening it.
+        guard let rest = hover, rest.node === node, hypot(rest.point.x - point.x, rest.point.y - point.y) <= 4 else {
+            cancelHover()
+            hover = (node, point, now, nil)
+            return
+        }
+        guard now - rest.start >= 0.65 else { return }
+        if let blink = rest.blink {
+            guard now - blink >= 0.32 else { return }
+            cancelHover()
+            openingFolder = node
+            tree.expandItem(node)
+            openingFolder = nil
+        } else {
+            hover?.blink = now
+            let row = tree.view(atColumn: 0, row: hit.row, makeIfNecessary: false)
+            blinkingRow = row
+            row?.wantsLayer = true
+            let flash = CAKeyframeAnimation(keyPath: "opacity")
+            flash.values = [1, 0.2, 1, 0.2, 1]
+            flash.duration = 0.32
+            row?.layer?.add(flash, forKey: "folderHover")
+        }
+    }
+
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int)
         -> Bool
     {
+        finishDrag()
         guard let sources = dragSources(info), let folder = dropFolder(item) else { return false }
         return drop(sources, in: folder.entry.path)
     }
     func drop(_ sources: [String], in folder: String) -> Bool {
-        guard let moves = dropMoves(sources, in: folder), onMove?(moves) == true else { return false }
-        if !folder.isEmpty { expandFolders([folder]) }
-        return true
+        guard let moves = dropMoves(sources, in: folder) else { return false }
+        return onMove?(moves) == true
     }
 
     func toggleFolders() {
@@ -796,7 +903,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
             return
         }
         guard !expand.isEmpty else { return }
-        revealing = false
+        pendingReveal = nil
         collapsedPaths = expand
         expand.removeAll()
         tree.collapseItem(nil, collapseChildren: true)
@@ -857,7 +964,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private func updateSearch(_ text: String) {
         let query = text.trimmed
         if !query.isEmpty, let vault {
-            results.request.search(query, vault: vault)
+            results.request.search(query, vault: vault, scope: .sidebar)
         } else {
             results.request.discard()
         }

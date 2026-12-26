@@ -31,6 +31,18 @@ class InlineContent: HoverPanel {
 
 final class NoteTextView: NSTextView {
     weak var editor: SourceEditor?
+    private var headingTracking: NSTrackingArea?
+    private var hoveredHeading: Int?
+    private lazy var headingButton: ActionButton = {
+        let button = ActionButton(size: 11, color: .secondaryLabelColor)
+        button.run = { [weak self] in
+            guard let self, let start = self.hoveredHeading else { return }
+            let frame = self.headingButton.frame
+            self.toggleSection(at: NSPoint(x: frame.midX, y: frame.midY), expected: start)
+        }
+        addSubview(button)
+        return button
+    }()
     var playAlertSounds: Bool { ((window?.delegate as? Workspace)?.prefs ?? .standard).playAlertSounds }
     static let attachmentTypes: [NSPasteboard.PasteboardType] = [
         .fileURL, .init(UTType.gif.identifier), .init(UTType.webP.identifier), .png,
@@ -48,7 +60,63 @@ final class NoteTextView: NSTextView {
         editor?.suggestions.dismiss()
         return true
     }
+
+    // A single reusable control lives in the existing text inset. Hovering
+    // does not edit the projection or affect the layout of the page.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard headingTracking == nil else { return }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
+            owner: self, userInfo: nil)
+        headingTracking = area
+        addTrackingArea(area)
+    }
+    override func mouseEntered(with event: NSEvent) {
+        if event.trackingArea === headingTracking {
+            showHeadingControl(at: convert(event.locationInWindow, from: nil))
+        } else {
+            super.mouseEntered(with: event)
+        }
+    }
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        showHeadingControl(at: convert(event.locationInWindow, from: nil))
+    }
+    override func mouseExited(with event: NSEvent) {
+        if event.trackingArea === headingTracking { hideHeadingControl() } else { super.mouseExited(with: event) }
+    }
+    func hideHeadingControl() {
+        guard hoveredHeading != nil else { return }
+        hoveredHeading = nil
+        headingButton.isHidden = true
+    }
+    private func showHeadingControl(at point: NSPoint) {
+        guard let editor, let (heading, frame) = editor.headingControl(at: point) else {
+            return hideHeadingControl()
+        }
+        guard hoveredHeading != heading.start || headingButton.frame != frame else { return }
+        hoveredHeading = heading.start
+        let collapsed = editor.folds.contains(heading.start)
+        let label = collapsed ? "Expand section" : "Collapse section"
+        headingButton.image = symbol(collapsed ? "chevron.right" : "chevron.down", 11, weight: .semibold)
+        headingButton.toolTip = label
+        headingButton.setAccessibilityLabel(label + " " + heading.title)
+        headingButton.frame = frame
+        headingButton.isHidden = false
+    }
+    @discardableResult private func toggleSection(at point: NSPoint, expected: Int? = nil) -> Bool {
+        guard let editor, let (heading, _) = editor.headingControl(at: point),
+            expected == nil || expected == heading.start
+        else { return false }
+        let location = convert(point, to: nil)
+        editor.toggle(heading)
+        showHeadingControl(at: convert(location, from: nil))
+        return true
+    }
     override func mouseDown(with event: NSEvent) {
+        if toggleSection(at: convert(event.locationInWindow, from: nil)) { return }
+        hideHeadingControl()
         if editor?.handleClick(event) == true { return }
         super.mouseDown(with: event)
         editor?.selectionSettled()
@@ -293,6 +361,7 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
             forName: NSView.boundsDidChangeNotification,
             object: scroll.contentView, queue: .main
         ) { [weak self] _ in
+            self?.text.hideHeadingControl()
             self?.styleVisible()
             self?.updateEmbeds()
             self?.suggestions.position()
@@ -406,7 +475,10 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         let horizontal = fullWidth ? 22 : max(w < 560 ? 22 : 42, (w - (live ? 760 : 980)) / 2)
         let next = max(60, w - 2 * horizontal)
         let inset = NSSize(width: floor(horizontal), height: live ? 23 : 19)
-        if text.textContainerInset != inset { text.textContainerInset = inset }
+        if text.textContainerInset != inset {
+            text.hideHeadingControl()
+            text.textContainerInset = inset
+        }
         let changed = abs(lastWidth - next) > 1
         lastWidth = next
         return changed
@@ -491,6 +563,7 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         guard !updating, parsed == revision || large, !text.hasMarkedText(), let storage = text.textStorage else {
             return
         }
+        text.hideHeadingControl()
         let raw = (selection ?? sourceSelection).clamped(to: source.units)
         let oldOrigin = scroll.contentView.bounds.origin
         updating = true
@@ -774,6 +847,7 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
 
     func textDidChange(_ notification: Notification) {
         guard !updating else { return }
+        text.hideHeadingControl()
         let (shown, inserted) = actualChange()
         pendingChange = nil
         let raw = projection.editingRange(shown).clamped(to: source.units)
@@ -1104,6 +1178,42 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         if pasteboard.setString(source.slice(range), forType: .string) && cut {
             replace(range, with: "")
         }
+    }
+
+    fileprivate func headingControl(at point: NSPoint) -> (Heading, NSRect)? {
+        guard live, !updating, parsed == revision, !model.headings.isEmpty else { return nil }
+        let origin = text.textContainerOrigin
+        let left = origin.x - 22
+        guard point.x >= left, point.x < origin.x, !text.hasMarkedText(),
+            let layout = text.layoutManager, let container = text.textContainer
+        else { return nil }
+        let glyph = layout.glyphIndex(for: NSPoint(x: 0, y: point.y - origin.y), in: container)
+        guard glyph < layout.numberOfGlyphs else { return nil }
+        var line = NSRange()
+        let rect = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: &line)
+        let height = min(24, rect.height)
+        let frame = NSRect(x: left, y: round(origin.y + rect.midY - height / 2), width: 22, height: height)
+        guard frame.contains(point) else { return nil }
+        // Match the first *visual* line of a real heading. A folded child's
+        // source offset can map to the same glyph as its parent's disclosure.
+        let shown = layout.characterIndexForGlyph(at: line.location)
+        guard projection.at(shown)?.kind != "fold" else { return nil }
+        let raw = projection.rawOffset(shown)
+        var low = 0
+        var high = model.headings.count
+        while low < high {
+            let mid = (low + high) / 2
+            if model.headings[mid].start <= raw { low = mid + 1 } else { high = mid }
+        }
+        guard low > 0 else { return nil }
+        let heading = model.headings[low - 1]
+        guard raw < heading.body, projection.visibleOffset(heading.start) == shown, heading.end > heading.body,
+            source.ns.rangeOfCharacter(
+                from: CharacterSet.whitespacesAndNewlines.inverted,
+                range: NSRange(location: heading.body, length: heading.end - heading.body)
+            ).location != NSNotFound
+        else { return nil }
+        return (heading, frame)
     }
 
     func handleClick(_ event: NSEvent) -> Bool {
