@@ -83,22 +83,51 @@ extension Workspace {
                 if !folder.isEmpty { nav.expandFolders([folder]) }
             }
         } else {
-            copyFiles(contents.sources, to: destination, in: folder, vault: vault)
+            let copies = contents.sources.map {
+                FileCopy(source: $0, destination: destination, folder: folder, name: $0.url.lastPathComponent)
+            }
+            publishCopies(copies, in: vault, pasteFolder: folder)
         }
     }
 
-    private func copyFiles(_ sources: [FileTarget], to destination: FileTarget, in folder: String, vault: Vault) {
+    private struct FileCopy {
+        let source: FileTarget
+        let destination: FileTarget
+        let folder: String
+        let name: String
+    }
+
+    func duplicateFiles(_ items: [Entry]) {
+        let selection = FileSelection(items)
+        guard let vault, !selection.items.isEmpty, saveAffectedEditors(selection) else { return }
+        var copies = [FileCopy]()
+        for item in selection.items {
+            let folder = item.path.parentPath
+            guard let source = FileTarget(item, in: vault),
+                let destination = FileTarget(url: vault.url(folder), directory: true)
+            else {
+                view.notice("An item has moved or is no longer available.")
+                return
+            }
+            let ext = item.directory ? "" : item.name.ns.pathExtension
+            let name = ext.isEmpty ? item.name + " copy" : item.name.ns.deletingPathExtension + " copy." + ext
+            copies.append(FileCopy(source: source, destination: destination, folder: folder, name: name))
+        }
+        publishCopies(copies, in: vault, pasteFolder: nil)
+    }
+
+    private func publishCopies(_ copies: [FileCopy], in vault: Vault, pasteFolder: String?) {
         pendingFileOperations += 1
-        view.notice("Copying…")
+        view.notice(pasteFolder == nil ? "Duplicating…" : "Copying…")
         attachments.async { [weak self] in
-            let results = sources.map { source in
+            let results = copies.map { copy in
                 Result {
                     let name = try publishItem(
-                        source.url.lastPathComponent, in: destination, isDirectory: source.directory
+                        copy.name, in: copy.destination, isDirectory: copy.source.directory
                     ) { staged in
-                        try coordinatedCopy(from: source.url, to: staged, matching: source)
+                        try coordinatedCopy(from: copy.source.url, to: staged, matching: copy.source)
                     }
-                    return folder.ns.appendingPathComponent(name)
+                    return copy.folder.ns.appendingPathComponent(name)
                 }
             }
             DispatchQueue.main.async {
@@ -106,9 +135,10 @@ extension Workspace {
                 defer { self.finishFileOperation() }
                 let paths = results.compactMap { try? $0.get() }
                 if self.vault === vault && !paths.isEmpty {
-                    if !folder.isEmpty { self.nav.expandFolders([folder]) }
+                    if let pasteFolder, !pasteFolder.isEmpty { self.nav.expandFolders([pasteFolder]) }
                     self.session?.events(paths)
-                    self.view.notice(paths.count == 1 ? "1 item pasted" : "\(paths.count) items pasted")
+                    let count = paths.count == 1 ? "1 item" : "\(paths.count) items"
+                    self.view.notice(count + (pasteFolder == nil ? " duplicated" : " pasted"))
                 }
                 for case .failure(let error) in results {
                     self.show(error)

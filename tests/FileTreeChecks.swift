@@ -47,6 +47,7 @@ import ZirconiaStorage
         try testUntitledRename()
         try testPropertySave()
         testInvalidActions()
+        try testTreeMenu()
         print("File tree checks passed")
     }
 
@@ -320,6 +321,49 @@ import ZirconiaStorage
         precondition(editor.source == before)
         settings.alertSounds.performClick(nil)
         precondition(text.playAlertSounds && !editor.textView(text, doCommandBy: forward))
+    }
+
+    private func testTreeMenu() throws {
+        let note = Entry(path: app.current)
+        let other = Entry(path: "Exact Name.md")
+        let folder = Entry(path: "Notes.v1", directory: true)
+        let child = Entry(path: "Notes.v1/Child.md")
+        try files.createDirectory(at: url(folder.path), withIntermediateDirectories: false)
+        try Data("Inner".utf8).write(to: url(child.path))
+        let single = app.fileMenu([other])
+        let multiple = app.fileMenu([folder, child, note])
+        for menu in [single, multiple, app.fileMenu([folder])] {
+            let delete = menu.item(withTitle: "Delete")!
+            precondition(
+                delete.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+                    == .systemRed)
+            precondition(menu.item(withTitle: "Duplicate")?.image != nil)
+            for old in ["Add to Favorites", "Embed in Current Note", "Move…", "Move to Trash"] {
+                precondition(menu.item(withTitle: old) == nil)
+            }
+        }
+        precondition(single.item(withTitle: "Favorite")?.image != nil)
+        single.performActionForItem(at: single.indexOfItem(withTitle: "Favorite"))
+        precondition(app.nav.favorites.contains(other.path))
+        let pinned = app.fileMenu([other])
+        pinned.performActionForItem(at: pinned.indexOfItem(withTitle: "Unfavorite"))
+        precondition(!app.nav.favorites.contains(other.path))
+        app.copyFiles([other], cut: true)
+        let clipboard = manager.clipboard.board.changeCount
+        app.editor.replace(NSRange(location: app.editor.source.utf16.count, length: 0), with: " new")
+        let latest = app.editor.source
+        multiple.performActionForItem(at: multiple.indexOfItem(withTitle: "Duplicate"))
+        try wait(for: "duplicate a folder and an edited file") { self.app.pendingFileOperations == 0 }
+        precondition((try? Data(contentsOf: url("Book copy.md"))) == Data(latest.utf8))
+        precondition((try? Data(contentsOf: url("Notes.v1 copy/Child.md"))) == Data("Inner".utf8))
+        precondition(!exists("Notes.v1/Child copy.md"))
+        app.duplicateFiles([note, child])
+        try wait(for: "duplicate beside each source") { self.app.pendingFileOperations == 0 }
+        precondition(exists("Book copy 2.md") && exists("Notes.v1/Child copy.md"))
+        precondition(manager.clipboard.board.changeCount == clipboard && app.canPasteFiles)
+        let duplicate = app.fileMenu([Entry(path: "Book copy.md")])
+        duplicate.performActionForItem(at: duplicate.indexOfItem(withTitle: "Delete"))
+        precondition(!exists("Book copy.md") && exists(note.path) && exists("Book copy 2.md"))
     }
 
     private func testCreationSafety() throws {
