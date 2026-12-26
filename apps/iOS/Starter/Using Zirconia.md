@@ -4,11 +4,23 @@ This notebook lives in **Files** on your device. Everything here is editable. St
 
 ## Write in Markdown
 
-Tap a line to see its markup. Use the formatting bar above the keyboard to add a heading, list, link, or table. The first heading gives a new note its filename.
+Tap a line to see its markup. Try **bold**, *italics*, <u>underline</u>, ~~strikethrough~~ and ==blue:highlighting==. Select a few words in the list below and press **⌘U** or tap **Underline**. The checkboxes stay clear.
+
+On the formatting bar, **Text** changes the paragraph style and **Aa** changes the font. Swipe to the end and tap **…** to insert a link, table or Mermaid diagram, or choose **Customize Toolbar** to move your favorite tools closer.
 
 - [x] Open a notebook.
 - [ ] Write a note.
 - [ ] Connect it to an idea with a link.
+
+## Name a note
+
+Type the first heading to name a new note, or double-tap its name in Files. Try renaming an untitled note to **summer-light**. Zirconia keeps the Markdown extension and adds **Summer Light** as its heading.
+
+## Explore a research note
+
+Open [[The color of light]] in Live view. Tap **Properties** above the note, or look beside the text on a wide screen. Double-tap a name or value, then choose **Save** or **Cancel**.
+
+Scroll to [[The color of light#At the workbench|the table]]. Drag a divider to resize a row or column. Double-tap the divider to fit its contents.
 
 ## Bring your notes
 

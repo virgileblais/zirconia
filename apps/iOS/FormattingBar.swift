@@ -95,6 +95,14 @@ struct ToolButton: View {
     @ViewBuilder var glyph: some View {
         if inMenu {
             Label(item.title, systemImage: item.symbol)
+        } else if item == .text {
+            HStack(spacing: 4) {
+                Text("Text").font(.system(size: 16, weight: .medium))
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+            }
+            .padding(.horizontal, 9).frame(height: 44)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore).accessibilityLabel(item.title)
         } else if item == .textColor {
             VStack(spacing: 1) {
                 Text("A").font(.system(size: 16, weight: .semibold))

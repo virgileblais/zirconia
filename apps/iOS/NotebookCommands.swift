@@ -5,7 +5,7 @@ import ZirconiaShared
 
 extension Workspace {
     var commandTab: NoteTab? {
-        guard let tab = active, panel == nil, !importing, !files.naming,
+        guard let tab = active, tab.propertyDraft == nil, panel == nil, !importing, !files.naming,
             files.pendingTrash == nil, !tab.conflict || tab.kept
         else { return nil }
         return tab
@@ -36,8 +36,11 @@ enum TabShortcut: String, CaseIterable {
         }
     }
 
-    @MainActor func perform(in space: Workspace, from tab: NoteTab) {
-        guard space.commandTab === tab else { return }
+    @MainActor func perform(in space: Workspace, from editorTab: NoteTab? = nil) {
+        // Window shortcuts can arrive before SwiftUI refreshes the command list.
+        // Only an editor shortcut belongs to a specific tab.
+        guard let tab = space.commandTab else { return }
+        if let editorTab, editorTab !== tab { return }
         switch self {
         case .new: space.newTab()
         case .close: Task { await space.close(tab) }
@@ -75,7 +78,7 @@ struct NotebookCommands: UIViewRepresentable {
         if !tab.editing {
             for shortcut in TabShortcut.allCases {
                 bind(shortcut.title, shortcut.rawValue, shortcut.modifiers) {
-                    shortcut.perform(in: space, from: tab)
+                    shortcut.perform(in: space)
                 }
             }
         }
@@ -163,6 +166,7 @@ struct NotebookCommands: UIViewRepresentable {
         if !tab.editing {
             bind("Bold", "b") { space.format(.bold) }
             bind("Italic", "i") { space.format(.italic) }
+            bind("Underline", "u") { space.format(.underline) }
             bind("Inline Code", "e") { space.format(.code) }
         }
         bind("Strikethrough", "x", shift) { space.format(.strike) }

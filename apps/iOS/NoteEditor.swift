@@ -37,12 +37,14 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     private(set) weak var space: Workspace?
     private(set) weak var tab: NoteTab?
     private(set) var buffer: NoteBuffer!
+    var invalidAction = InvalidAction()
     private var projection = Projection(source: "", model: Markdown(), live: false, active: nil, folded: [])
     private var style = EditorStyle(size: 17, live: false)
     private var wide = false
     private var rendering = false
     private var renderedWidth: CGFloat = 0
     private var line: NSRange?
+    private var editingCode: NSRange?
     private var pending = false
     private var needsFocus = false
     private var singleTap: UITapGestureRecognizer!
@@ -65,7 +67,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         tintColor = .azure
         textContainer.lineFragmentPadding = 0
         textContainer.widthTracksTextView = true
-        layoutManager.allowsNonContiguousLayout = true
+        layoutManager.allowsNonContiguousLayout = usesSource
         keyboardDismissMode = .interactive
         alwaysBounceVertical = true
         smartDashesType = .no
@@ -159,6 +161,11 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         projection = Projection(
             source: buffer.source, model: document, live: style.live, active: active, folded: buffer.folded)
         let sourceOnly = usesSource
+        // Leave source-only files virtualized. For rendered notes TextKit's
+        // estimated heights can move the scroll thumb as new lines appear.
+        if layoutManager.allowsNonContiguousLayout != sourceOnly {
+            layoutManager.allowsNonContiguousLayout = sourceOnly
+        }
         let next =
             sourceOnly
             ? NSMutableAttributedString(string: buffer.source, attributes: style.typing)
@@ -184,6 +191,13 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         patches.removeAll(keepingCapacity: true)
         requested = nil
         textStorage.setAttributedString(next)
+        if !sourceOnly { layoutManager.ensureLayout(for: textContainer) }
+        editingCode =
+            active == nil
+            ? nil
+            : document.spans.first {
+                $0.kind == "codeblock" && $0.start <= selection.location && selection.location <= $0.end
+            }?.range
         selectedRange = projection.visibleRange(selection).clamped(to: textStorage.length)
         if selectedRange.length == 0 { typingAttributes = attributesForInsertion() }
         revision = buffer.revision
@@ -203,7 +217,10 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
 
     private func attributesForInsertion() -> [NSAttributedString.Key: Any] {
         var attributes = style.typing
-        if style.live, let line, let level = EditorStyle.headingLevel(in: buffer.source, line: line) {
+        let caret = buffer.sourceSelection.location
+        if let editingCode, editingCode.location <= caret && caret <= editingCode.end {
+            attributes.merge(style.code) { _, value in value }
+        } else if style.live, let line, let level = EditorStyle.headingLevel(in: buffer.source, line: line) {
             attributes.merge(style.heading(level, first: line.location == 0)) { _, value in value }
         }
         return attributes
@@ -332,7 +349,8 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         }
         let shift = key.modifierFlags.contains(.shift)
         switch key.input {
-        case "z": space.undo(redo: shift)
+        case "z":
+            if shift ? tab.hasRedo : tab.hasUndo { space.undo(redo: shift) } else { invalidAction.signal() }
         case "b": space.format(.bold)
         case "i": space.format(.italic)
         case "u": space.format(.underline)
@@ -346,6 +364,24 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
             if !buffer.indentList(outdent: shift), !shift { insertText("\t") }
         default: break
         }
+    }
+
+    override func deleteBackward() {
+        if markedTextRange == nil && selectedRange == NSRange(location: 0, length: 0) {
+            invalidAction.signal()
+            return
+        }
+        super.deleteBackward()
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.count == 1, presses.first?.key?.keyCode == .keyboardDeleteForward,
+            markedTextRange == nil, selectedRange.location == textStorage.length
+        {
+            invalidAction.signal()
+            return
+        }
+        super.pressesBegan(presses, with: event)
     }
 
     override var undoManager: UndoManager? { nil }
@@ -367,7 +403,10 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     }
 
     override func copy(_ sender: Any?) {
-        guard let buffer, selectedRange.length > 0 else { return }
+        guard let buffer, selectedRange.length > 0 else {
+            invalidAction.signal()
+            return
+        }
         let range = copyRange()
         UIPasteboard.general.string = buffer.source.slice(range)
     }
@@ -376,13 +415,20 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         return style.live ? buffer.commandModel.includingFormatting(exact) : exact
     }
     override func cut(_ sender: Any?) {
-        guard selectedRange.length > 0 else { return }
+        guard selectedRange.length > 0 else {
+            invalidAction.signal()
+            return
+        }
         let range = copyRange()
         copy(sender)
         buffer.replace(range, with: "")
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) {
+        guard tab?.finishProperty() != false else {
+            textView.resignFirstResponder()
+            return
+        }
         if let tab, tab.find.visible { tab.find.close(tab) }
         tab?.previewFocus.selected = nil
         tab?.editing = true
@@ -398,7 +444,10 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         guard let buffer, !rendering else { return true }
         requested = nil
-        guard !text.utf8.contains(0) else { return false }
+        guard !text.utf8.contains(0) else {
+            invalidAction.signal()
+            return false
+        }
         guard markedTextRange == nil else { return true }
         if range == selectedRange {
             if text == "\n" || text == "\t", tab?.suggestions.accept(buffer) == true { return false }
@@ -425,6 +474,7 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         guard !rendering, let buffer else { return }
         defer { requested = nil }
         if patches.contains(where: { $0.text.utf8.contains(0) }) {
+            invalidAction.signal()
             patches.removeAll(keepingCapacity: true)
             buffer.finishParsing()
             render(scroll: false)
@@ -434,6 +484,15 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
         patches.removeAll(keepingCapacity: true)
         let selection = projection.rawRange(selectedRange)
         tab?.previewFocus.selected = nil
+        // Keep the active fence in source coordinates while the parser runs
+        // off the input path, including typing at the end of a code line.
+        for edit in changes {
+            guard let code = editingCode, edit.range.location >= code.location, edit.range.end <= code.end else {
+                editingCode = nil
+                break
+            }
+            editingCode?.length += edit.text.units - edit.range.length
+        }
         buffer.type(changes, selection: selection)
         revision = buffer.revision
         styledRegion = nil
@@ -466,7 +525,11 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
             self.pending = false
             if self.style.live && self.markedTextRange == nil {
                 let active = self.isFirstResponder ? buffer.source.line(at: buffer.sourceSelection.location) : nil
-                if self.line != active { self.render(scroll: self.isFirstResponder) }
+                if self.line != active {
+                    self.render(scroll: self.isFirstResponder)
+                } else if self.editingCode != nil && self.selectedRange.length == 0 {
+                    self.typingAttributes = self.attributesForInsertion()
+                }
             }
         }
     }

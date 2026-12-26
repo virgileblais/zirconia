@@ -10,10 +10,12 @@ Tap the title of a note or the gem in the Files sidebar. **Open Folder** gives Z
 
 ## Write and read
 
-- Tap the pencil to create a Markdown note. Start typing after `# `. The first top-level heading sets the filename after a short pause. A conflicting name leaves the existing file alone.
+- Tap the pencil to create a Markdown note. Start typing after `# `. The first top-level heading sets the filename after a short pause. You can also rename an untitled note first. For example, entering `summer-light` creates the heading `# Summer Light` and keeps the `.md` extension. An existing heading stays intact. If the name conflicts with another file, Zirconia leaves that file alone.
 - Tap a line to edit its markup. **Done** returns to reading. The **…** menu switches between **Live** and **Raw**, folds headings and opens Find. Notes over 1 MiB stay editable in Raw.
-- Tap the title and open **File Details** for properties, outline, backlinks and the path inside the notebook. Tap a folder in the path to reveal it. **Edit Source** opens the YAML in Raw.
-- Swipe the formatting bar above the keyboard to reach more tools. **Customize Toolbar** lets you add, remove and reorder tools, dividers and spacers. Open **Settings** to adjust text size, appearance or Trash confirmation.
+- In **Live**, tap **Properties** above a note with YAML front matter. Wide windows show the panel on the right. Double-tap a name or value to edit it, or touch and hold to edit or copy. Lists and nested values open as YAML. Tap **Save** to apply the change or **Cancel** to discard it. A hardware keyboard also supports Return for single-line fields and Escape to cancel.
+- Tap the title and open **File Details** to edit the same properties and see the outline, backlinks and path. Tap a folder in the path to reveal it. **Edit Source** opens the YAML in Raw.
+- Choose **Text** for paragraph styles or **Aa** for fonts. Swipe the formatting bar above the keyboard to reach more tools. **Customize Toolbar** lets you add, remove and reorder tools, dividers and spacers.
+- Open **… → Settings** to adjust appearance, text size or Trash confirmation. Turn off **Play a sound for invalid actions** to mute editor feedback, such as pressing Delete at the beginning of a note.
 - Use **Underline** or press **⌘U** on a hardware keyboard. Formatting a selection across list items leaves their markers intact. Repeat the same command to remove the style.
 - In **…**, use **Zoom In** and **Zoom Out** to resize text in this window. **Reset Zoom** restores your preferred text size. After you zoom an image or turn a model, the same controls apply to that preview until you return to editing text. With a keyboard, use **⌘=**, **⌘−** and **⌘0**.
 - Press **⌥⌘0** to turn a heading or list item into a paragraph. In plain text and code files, **… → Copy Link to Selection** copies a link to the selected text or the current line.
@@ -25,6 +27,8 @@ Tap the title of a note or the gem in the Files sidebar. **Open Folder** gives Z
 
 Use the back arrow at the top on iPhone or the sidebar button on iPad for Files. The paired arrows at the bottom follow the active tab's history. Tap the overlapping squares for tabs. On iPad, use **… → New Window** to open a copy of the current view. **Move Tab to New Window** transfers a tab and its editing history when multiple tabs are open.
 
+Double-tap a file or folder name to rename it. A single tap opens the file or toggles the folder. If you leave out a file extension, Zirconia keeps the original one.
+
 Touch and hold a file for actions such as **Open in New Tab**, **Rename**, **Add to Favorites**, **Change Icon** and **Move**. You can also swipe a row. In Files, choose **… → Select** to work with several items. Tap the first row and hold the last row for **Select Through Here**. With a keyboard, Shift selects a range and Command opens another tab. Drag a selection to move it. Drag or paste a picture into a note to save it in **Attachments**.
 
 Edits save automatically. A clean second tab reloads saved changes. If another writer changes a file while you have unsaved edits, **Keep Editing** lets you review and copy your changes, **Reload from Disk** discards your local edit, and **Replace on Disk** writes your version over the other one.
@@ -32,6 +36,8 @@ Edits save automatically. A clean second tab reloads saved changes. If another w
 Deleted items normally go to **Recently Deleted** in Files. When a provider has no system Trash, **… → Notebook Trash** in Files lets you restore items from the notebook's hidden `.Zirconia-Trash` folder. These files may sync with that folder.
 
 ## Tables and previews
+
+Drag a table divider to resize a column or row. Double-tap it to fit the contents. Both gestures work inside the note and in the full grid. To fit wrapped text, set the column width first, then fit the row. In the grid, **… → Fit Table to Contents** sizes every column and row. The Row and Column menus also fit individual selections. VoiceOver offers resize actions on the headers. These sizes stay with the open table view and leave the Markdown unchanged.
 
 | Content | Interaction |
 | --- | --- |

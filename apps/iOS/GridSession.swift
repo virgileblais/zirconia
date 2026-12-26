@@ -15,7 +15,14 @@ import ZirconiaShared
     private(set) var anchor: (row: Int, col: Int)
     private(set) var cursor: (row: Int, col: Int)
     private var revision: Int
-    private var lengths: [Int]
+    private struct Version {
+        let length: Int
+        var dimensions: (before: TableSizing, after: TableSizing)?
+    }
+    private var versions: [Version]
+    var sizing: TableSizing
+    @ObservationIgnored var viewport = CGSize.zero
+    private(set) var fitting = false
     private var step = 0
     var draft = ""
     var error: String?
@@ -46,7 +53,8 @@ import ZirconiaShared
         number = buffer.commandModel.blocks.filter { $0.kind == "table" && $0.start < block.start }.count + 1
         sheet = document
         revision = buffer.revision
-        lengths = [raw.units]
+        sizing = tab.sizing(for: document, at: block.start)
+        versions = [Version(length: raw.units)]
         let r = min(cell?.row ?? 0, max(0, document.rows.count - 1))
         let c = min(cell?.col ?? 0, max(0, document.headers.count - 1))
         anchor = (r, c)
@@ -79,7 +87,7 @@ import ZirconiaShared
     }
     var dirty: Bool { draft != current }
     var canUndo: Bool { dirty || (step > 0 && buffer.canUndo) }
-    var canRedo: Bool { !dirty && step + 1 < lengths.count && buffer.canRedo }
+    var canRedo: Bool { !dirty && step + 1 < versions.count && buffer.canRedo }
     private func check() throws {
         guard tab.buffer === buffer, buffer.revision == revision, buffer.source.slice(range) == sheet.source else {
             throw AppError("The note changed. Copy your edit and reopen the table.")
@@ -131,14 +139,20 @@ import ZirconiaShared
         moving = false
         focus = false
     }
-    private func persist(_ next: Sheet) throws {
+    private func persist(_ next: Sheet, action: String = "", row: Int = 0, column: Int = 0, target: Int? = nil) throws {
         try check()
         guard next.source != sheet.source else { return }
         buffer.replace(range, with: next.source, select: NSRange(location: start, length: 0), reveal: false)
         revision = buffer.revision
+        var version = Version(length: next.source.units)
+        if rows != next.rows.count || cols != next.headers.count || action == "moveRow" || action == "moveColumn" {
+            let before = sizing
+            sizing.update(action, row: row, column: column, target: target)
+            version.dimensions = (before, sizing)
+        }
         sheet = next
-        lengths.removeSubrange((step + 1)..<lengths.endIndex)
-        lengths.append(next.source.units)
+        versions.removeSubrange((step + 1)..<versions.endIndex)
+        versions.append(version)
         step += 1
         change += 1
     }
@@ -154,12 +168,20 @@ import ZirconiaShared
             if redo {
                 buffer.redo()
                 step += 1
+                if let sizes = versions[step].dimensions {
+                    versions[step].dimensions?.before = sizing
+                    sizing = sizes.after
+                }
             } else {
                 buffer.undo()
+                if let sizes = versions[step].dimensions {
+                    versions[step].dimensions?.after = sizing
+                    sizing = sizes.before
+                }
                 step -= 1
             }
             revision = buffer.revision
-            let raw = buffer.source.slice(NSRange(location: start, length: lengths[step]))
+            let raw = buffer.source.slice(NSRange(location: start, length: versions[step].length))
             sheet = try Sheet.read(raw)
             change += 1
             choose(adjusted(old.row, old.col))
@@ -195,14 +217,14 @@ import ZirconiaShared
             switch selection {
             case .cells:
                 let next = try sheet.advance(move, row: row, col: col, value: draft)
-                try persist(next.sheet)
+                try persist(next.sheet, action: move == .enter ? "insertRow" : "", row: next.row)
                 choose(adjusted(next.row, next.col))
             case .row:
                 var next = try pending()
                 switch move {
                 case .enter:
                     next = try next.edit("insertRow", row: row + 1, col: 0)
-                    try persist(next)
+                    try persist(next, action: "insertRow", row: row + 1)
                     choose(adjusted(row + 1, -1))
                 case .tab, .backtab:
                     try persist(next)
@@ -243,7 +265,7 @@ import ZirconiaShared
             let next = try pending().edit(
                 action, row: y, col: x, value: value, op: op, color: color,
                 target: target, area: area)
-            try persist(next)
+            try persist(next, action: action, row: y, column: x, target: target)
             switch action {
             case "moveColumn": choose(adjusted(-1, target ?? x))
             case "moveRow": choose(adjusted(target ?? y, -1))
@@ -259,6 +281,36 @@ import ZirconiaShared
             moving = false
             focus = false
         } catch { self.error = error.localizedDescription }
+    }
+
+    func fit(_ edge: TableSizing.Edge? = nil) {
+        guard !fitting, commit() else { return }
+        focus = false
+        let metrics = SheetMetrics()
+        let count: Int
+        switch edge {
+        case .row: count = cols
+        case .column: count = rows
+        case nil: count = rows * cols
+        }
+        if count < 2048 {
+            sizing = metrics.fitting(edge, in: sheet, sizing: sizing, viewport: viewport)
+            return
+        }
+        fitting = true
+        Task { [sheet, sizing, revision, viewport] in
+            defer { self.fitting = false }
+            let result = await Task.detached(priority: .userInitiated) {
+                metrics.fitting(edge, in: sheet, sizing: sizing, viewport: viewport)
+            }.value
+            guard revision == self.revision, sizing == self.sizing else { return }
+            self.sizing = result
+        }
+    }
+
+    func rememberSizes() {
+        guard !removed, tab.buffer === buffer, buffer.revision == revision else { return }
+        tab.tableSizes[start] = sizing.overrides.isEmpty ? nil : (sheet.source, sizing)
     }
 
     func move(to r: Int, _ c: Int) {
@@ -321,5 +373,12 @@ import ZirconiaShared
             choose(selection)
             focus = false
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+extension NoteTab {
+    func sizing(for sheet: Sheet, at start: Int) -> TableSizing {
+        guard let saved = tableSizes[start], saved.source == sheet.source else { return TableSizing() }
+        return saved.sizing
     }
 }
