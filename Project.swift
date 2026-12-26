@@ -111,6 +111,13 @@ let mobile = Target.target(
                 ],
             ],
         ],
+        "UTExportedTypeDeclarations": [
+            [
+                "UTTypeIdentifier": "com.virgileblais.zirconia.selection",
+                "UTTypeDescription": "Zirconia selection",
+                "UTTypeConformsTo": ["public.data"],
+            ]
+        ],
         "UTImportedTypeDeclarations": [
             [
                 "UTTypeIdentifier": "net.daringfireball.markdown", "UTTypeDescription": "Markdown document",

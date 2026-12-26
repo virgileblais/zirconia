@@ -148,6 +148,7 @@ struct TreeRow: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("row." + entry.path)
         .listRowBackground(highlighted ? Color.accentColor.opacity(0.11) : Color.clear)
+        .background { FileDrag(space: space, entry: entry).allowsHitTesting(false) }
         .contextMenu { ItemMenu(space: space, entry: entry) }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !entry.directory {
@@ -160,7 +161,6 @@ struct TreeRow: View {
             Button("Move to Trash", systemImage: "trash", role: .destructive) { space.requestTrash([entry]) }
             Button("Move", systemImage: "folder") { space.chooseMove([entry]) }
         }
-        .onDrag { space.files.provider(entry, in: space.book?.vault) }
         .modifier(FolderDrop(space: space, path: entry.directory ? entry.path : entry.path.parentPath))
     }
 }

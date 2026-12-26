@@ -1,4 +1,5 @@
 import UIKit
+import UniformTypeIdentifiers
 import XCTest
 import ZirconiaCore
 import ZirconiaEditor
@@ -35,6 +36,36 @@ final class FileActionTests: XCTestCase {
         XCTAssertTrue(tab.book.local)
         XCTAssertEqual(tab.book.scope.url.deletingLastPathComponent().lastPathComponent, id)
         vault = try XCTUnwrap(tab.book.vault)
+    }
+
+    func testDragPublishesOneFilePerSelectedRoot() async throws {
+        let items = NotebookItems(vault)
+        let folder = Entry(path: "Group-" + UUID().uuidString, directory: true)
+        _ = try items.create(folder, contents: nil)
+        let nested = try items.newNote(in: folder.path)
+        let note = try items.newNote(in: "")
+        let files = space.files
+        files.clear()
+        defer { files.clear() }
+        for item in [note, nested, folder] { files.select(item) }
+        let providers = files.dragProviders(note, in: vault)
+        XCTAssertEqual(Set(providers.compactMap(\.suggestedName)), [note.name, folder.name])
+        XCTAssertEqual(providers.count, 2)
+        for provider in providers {
+            XCTAssertTrue(provider.hasItemConformingToTypeIdentifier(ItemActions.localType))
+            let type = try XCTUnwrap(provider.registeredTypeIdentifiers.first { $0 != ItemActions.localType })
+            let contents: Data? = await withCheckedContinuation { continuation in
+                _ = provider.loadInPlaceFileRepresentation(forTypeIdentifier: type) { url, _, _ in
+                    let source = type == UTType.folder.identifier ? url?.appendingPathComponent(nested.name) : url
+                    continuation.resume(returning: source.flatMap { try? Data(contentsOf: $0) })
+                }
+            }
+            XCTAssertEqual(contents, Data("# ".utf8))
+        }
+        var received: [String]?
+        XCTAssertTrue(files.receiveLocal(providers) { group in received = group.items.map(\.path) })
+        let paths = try await ready { received }
+        XCTAssertEqual(Set(paths), [note.path, folder.path])
     }
 
     func testDuplicateSelectionIncludesUnsavedTextOnce() async throws {

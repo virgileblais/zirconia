@@ -7,29 +7,38 @@ import ZirconiaStorage
 
 extension ItemActions {
     static let localType = "com.virgileblais.zirconia.selection"
-    func provider(_ entry: Entry, in vault: Vault?) -> NSItemProvider {
-        let provider = NSItemProvider()
-        guard let vault else { return provider }
+    func dragProviders(_ entry: Entry, in vault: Vault?) -> [NSItemProvider] {
+        dragging = nil
+        guard let vault else { return [] }
         let list = selected[entry.path] == nil ? [entry] : selection
-        guard let value = try? FileBundle(list, in: vault) else { return provider }
-        dragging = value
-        let token = value.token
-        provider.registerDataRepresentation(forTypeIdentifier: Self.localType, visibility: .ownProcess) { callback in
-            callback(Data(token.utf8), nil)
-            return nil
-        }
-        provider.suggestedName = entry.name
-        if let item = value.targets.first, value.items.count == 1 {
-            let type = entry.directory ? UTType.folder : UTType(filenameExtension: entry.path.ext) ?? .data
+        guard let group = try? FileBundle(list, in: vault) else { return [] }
+        dragging = group
+        let token = group.token
+        return group.targets.map { item in
+            let provider = NSItemProvider()
+            // Other apps receive one real file per selected root. The local drop
+            // handler recognizes the entire selection using a process-only token.
+            provider.registerDataRepresentation(forTypeIdentifier: Self.localType, visibility: .ownProcess) {
+                callback in
+                callback(Data(token.utf8), nil)
+                return nil
+            }
+            provider.suggestedName = item.url.lastPathComponent
+            let type = item.directory ? UTType.folder : UTType(filenameExtension: item.url.pathExtension) ?? .data
             provider.registerFileRepresentation(
                 forTypeIdentifier: type.identifier, fileOptions: [.openInPlace], visibility: .all
             ) { callback in
-                callback(item.isCurrent ? item.url : nil, true, nil)
+                guard item.isCurrent else {
+                    callback(nil, false, StorageIssue.missing)
+                    return nil
+                }
+                callback(item.url, true, nil)
                 return nil
             }
+            return provider
         }
-        return provider
     }
+
     func receiveLocal(_ providers: [NSItemProvider], action: @escaping (FileBundle) -> Void) -> Bool {
         guard let group = dragging,
             let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(Self.localType) })
@@ -39,6 +48,56 @@ extension ItemActions {
             Task { @MainActor in action(group) }
         }
         return true
+    }
+}
+
+/// Install a single drag interaction on each visible row so UIKit can transfer
+/// every selected item without covering taps, context menus or swipe actions.
+struct FileDrag: UIViewRepresentable {
+    let space: Workspace
+    let entry: Entry
+
+    func makeUIView(context: Context) -> Source { Source() }
+    func updateUIView(_ source: Source, context: Context) {
+        source.space = space
+        source.entry = entry
+    }
+
+    final class Source: UIView, UIDragInteractionDelegate {
+        weak var space: Workspace?
+        var entry: Entry?
+        private lazy var drag = UIDragInteraction(delegate: self)
+        private var token: String?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            drag.view?.removeInteraction(drag)
+            guard window != nil else { return }
+            var row = superview
+            while let view = row {
+                if view is UICollectionViewCell || view is UITableViewCell {
+                    drag.isEnabled = true
+                    view.addInteraction(drag)
+                    return
+                }
+                row = view.superview
+            }
+        }
+
+        func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: UIDragSession) -> [UIDragItem]
+        {
+            guard let entry, let space else { return [] }
+            let providers = space.files.dragProviders(entry, in: space.book?.vault)
+            token = space.files.dragging?.token
+            return providers.map { UIDragItem(itemProvider: $0) }
+        }
+
+        func dragInteraction(
+            _ interaction: UIDragInteraction, session: UIDragSession, didEndWith operation: UIDropOperation
+        ) {
+            if let token, space?.files.dragging?.token == token { space?.files.dragging = nil }
+            token = nil
+        }
     }
 }
 
