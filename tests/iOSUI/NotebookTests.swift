@@ -480,7 +480,10 @@ final class NotebookTests: XCTestCase {
         waitForValue(draft, of: editor)
         XCTAssertTrue(app.buttons["writing.done"].exists)
 
-        editor.typeKey("t", modifierFlags: .command)
+        // Sending both at once can type an unmodified t on iOS 26.5.
+        XCUIElement.perform(withKeyModifiers: .command) {
+            editor.typeKey("t", modifierFlags: [])
+        }
         XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
         shortcut("[", shift: true)
         waitForValue(draft, of: editor)
