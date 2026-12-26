@@ -12,6 +12,34 @@ import ZirconiaStorage
             exit(1)
         }
     }
+    private static func testPropertyEditing() throws {
+        let header = "---\ntitle: 'Marie''s 🌻'  # name\nempty:\ntags: [a, b]\nowner:\n  name: Zoë\n---\n"
+        for separator in ["\n", "\r\n"] {
+            let source = header.replacingOccurrences(of: "\n", with: separator)
+            let fields = try Markdown.parse(source).fields
+            for (index, key, input, old, new) in [
+                (0, false, "Sam's ❤️", "'Marie''s 🌻'", "'Sam''s ❤️'"),
+                (1, false, "Filled", "empty:", "empty: Filled"), (2, false, "[a, c]", "[a, b]", "[a, c]"),
+                (3, false, "\n  name: Anne\n  age: 9", "  name: Zoë", "  name: Anne\(separator)  age: 9"),
+                (3, true, "author", "owner:", "author:"),
+            ] {
+                let edit = FrontmatterEdit(header: source, field: fields[index], key: key)
+                let unchanged = try edit.patch(edit.text)
+                precondition(unchanged == nil)
+                let patch = try edit.patch(input)!
+                precondition(
+                    source.replacing(patch.range, with: patch.text) == source.replacingOccurrences(of: old, with: new))
+            }
+            for (key, input) in [(true, "owner"), (true, ""), (false, "Bad\n---\nBody"), (false, "A\nprop: X")] {
+                let edit = FrontmatterEdit(header: source, field: fields[1], key: key)
+                do {
+                    _ = try edit.patch(input)
+                    preconditionFailure("A field edit escaped its property")
+                } catch is AppError {}
+            }
+        }
+    }
+
     private static func testListPaste() {
         for (before, inserted, expected) in [
             ("-", "- some item", "- some item"),
@@ -257,6 +285,7 @@ import ZirconiaStorage
         testHistory()
         try TextKitChecks.run()
         testListPaste()
+        try testPropertyEditing()
         testListFormatting()
         testFormattingLayout()
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("ZirconiaCheck-\(UUID().uuidString)")
