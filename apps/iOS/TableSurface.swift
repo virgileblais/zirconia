@@ -14,10 +14,9 @@ private final class SheetCell: UICollectionViewCell {
         layer.borderWidth = 0.25
         isAccessibilityElement = true
         address.textAlignment = .center
-        address.font = .preferredFont(forTextStyle: .caption2)
         address.textColor = .secondaryLabel
-        value.minimumScaleFactor = 0.76
-        value.adjustsFontSizeToFitWidth = true
+        value.numberOfLines = 0
+        value.lineBreakMode = .byWordWrapping
         value.textColor = .ink
         tint.isUserInteractionEnabled = false
         contentView.clipsToBounds = true
@@ -25,12 +24,14 @@ private final class SheetCell: UICollectionViewCell {
     required init?(coder: NSCoder) { nil }
     override func layoutSubviews() {
         super.layoutSubviews()
-        let top: CGFloat = address.isHidden ? 0 : min(19, bounds.height / 3)
+        let top: CGFloat = address.isHidden ? 0 : min(SheetMetrics.addressHeight, bounds.height / 3)
         address.frame = CGRect(x: 2, y: 3, width: max(0, bounds.width - 4), height: top)
-        value.frame = CGRect(x: 9, y: top, width: max(0, bounds.width - 18), height: bounds.height - top)
+        let inset = SheetMetrics.padding
+        value.frame = CGRect(x: inset, y: top, width: max(0, bounds.width - inset * 2), height: bounds.height - top)
         tint.frame = bounds
     }
-    func configure(_ sheet: Sheet, at index: IndexPath, selection: GridSelection?, editing: Bool) {
+    func configure(_ sheet: Sheet, at index: IndexPath, selection: GridSelection?, editing: Bool, metrics: SheetMetrics)
+    {
         let r = index.section - 1
         let c = index.item - 1
         let heading = r < 0 || c < 0
@@ -66,8 +67,8 @@ private final class SheetCell: UICollectionViewCell {
         }
         value.text = text
         value.textAlignment = align
-        let normal = UIFont.preferredFont(forTextStyle: .subheadline)
-        value.font = .monospacedDigitSystemFont(ofSize: normal.pointSize, weight: heading ? .semibold : .regular)
+        value.font = heading ? metrics.heading : metrics.body
+        address.font = metrics.address
         address.text = letter
         address.isHidden = letter.isEmpty
         accessibilityIdentifier = (editing ? "grid." : "inline.") + name
@@ -101,6 +102,7 @@ struct TableSurface: UIViewRepresentable {
 
 final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICollectionViewDelegate {
     private let grid = SheetLayout()
+    private var metrics = SheetMetrics()
     private var data: TableSurface
     private var sheet: Sheet { data.sheet }
     private var editor: GridSession? { data.editor }
@@ -129,7 +131,13 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
     }
     required init?(coder: NSCoder) { nil }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        editor?.viewport = bounds.size
+    }
+
     func update(_ next: TableSurface) {
+        metrics = SheetMetrics()
         let changed = next.sheet.source != sheet.source
         data = next
         grid.configure(
@@ -202,7 +210,8 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
             guard let path = indexPath(for: cell), path.section <= sheet.rows.count,
                 path.item <= sheet.headers.count
             else { continue }
-            cell.configure(sheet, at: path, selection: highlight ?? data.selection, editing: editor != nil)
+            cell.configure(
+                sheet, at: path, selection: highlight ?? data.selection, editing: editor != nil, metrics: metrics)
         }
     }
     func numberOfSections(in collectionView: UICollectionView) -> Int { sheet.rows.count + 1 }
@@ -211,7 +220,8 @@ final class SheetCollection: UICollectionView, UICollectionViewDataSource, UICol
     }
     func collectionView(_ view: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
         let cell = view.dequeueReusableCell(withReuseIdentifier: "cell", for: path) as! SheetCell
-        cell.configure(sheet, at: path, selection: highlight ?? data.selection, editing: editor != nil)
+        cell.configure(
+            sheet, at: path, selection: highlight ?? data.selection, editing: editor != nil, metrics: metrics)
         return cell
     }
     private func cell(at point: CGPoint) -> (row: Int, col: Int)? {

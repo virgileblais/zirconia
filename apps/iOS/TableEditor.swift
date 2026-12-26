@@ -37,8 +37,10 @@ struct TableEditor: View {
             .labelStyle(.iconOnly)
             .padding(.horizontal, 14).padding(.vertical, 4)
             Divider()
-            TableSurface(sheet: grid.sheet, editor: grid, selection: grid.selection, reveal: grid.reveal)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            TableSurface(
+                sheet: grid.sheet, editor: grid, sizing: grid.sizing, selection: grid.selection, reveal: grid.reveal
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             if grid.rows == 0 {
                 Button("Add First Row", systemImage: "plus") { grid.apply("row") }.buttonStyle(.glass).padding()
             }
@@ -64,7 +66,9 @@ struct TableEditor: View {
                 }.accessibilityIdentifier("grid.actions")
             }
         }
+        .onDisappear { grid.rememberSizes() }
         .interactiveDismissDisabled(grid.dirty)
+        .overlay { if grid.fitting { ProgressView("Fitting table…").padding().glassEffect() } }
         .onChange(of: grid.exit) { _, value in if value { finish() } }
         .onChange(of: grid.removed) { _, removed in if removed { space.panel = nil } }
         .onChange(of: grid.tab.buffer.map(ObjectIdentifier.init)) { _, id in
@@ -163,6 +167,7 @@ struct TableEditor: View {
         }
         Menu("Row", systemImage: "rectangle.split.1x2") { rows }
         Menu("Column", systemImage: "rectangle.split.2x1") { columns }
+        Button("Fit Table to Contents", systemImage: "arrow.up.left.and.arrow.down.right") { grid.fit() }
         Button("Edit Markdown", systemImage: "chevron.left.forwardslash.chevron.right") { finish(source: true) }
     }
     @ViewBuilder private var clipboard: some View {
@@ -176,6 +181,7 @@ struct TableEditor: View {
             Button("Insert Row", systemImage: "plus") { grid.apply("row") }
         } else {
             Button("Name Row", systemImage: "pencil") { grid.select(row: grid.row, col: -1, edit: true) }
+            Button("Fit Row to Contents", systemImage: "arrow.up.and.down") { grid.fit(.row(grid.row)) }
             Button("Insert Row Above", systemImage: "arrow.up") { grid.apply("insertRow") }
             Button("Insert Row Below", systemImage: "arrow.down") { grid.apply("insertRow", row: grid.row + 1) }
             Button("Delete Row", systemImage: "trash", role: .destructive) { grid.apply("deleteRow") }
@@ -183,6 +189,7 @@ struct TableEditor: View {
     }
     @ViewBuilder private var columns: some View {
         Button("Rename Column", systemImage: "pencil") { grid.select(row: -1, col: grid.col, edit: true) }
+        Button("Fit Column to Contents", systemImage: "arrow.left.and.right") { grid.fit(.column(grid.col)) }
         if grid.rows > 1 {
             Button("Sort Ascending", systemImage: "arrow.up") { grid.apply("sort") }
             Button("Sort Descending", systemImage: "arrow.down") { grid.apply("sort", value: "desc") }

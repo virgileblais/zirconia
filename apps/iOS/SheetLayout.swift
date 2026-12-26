@@ -89,7 +89,7 @@ final class SheetLayout: UICollectionViewLayout {
         preparedWidth = width
         gutter = !named && !editing ? 0 : sizing[.column(-1)] ?? (named ? 95 : 54)
         header = sizing[.row(-1)] ?? (editing ? height + 10 : height)
-        let standard = max(editing ? 108 : 100, (width - gutter) / CGFloat(max(1, columns)))
+        let standard = SheetMetrics.standardWidth(width, gutter: gutter, columns: columns, editing: editing)
         var widths = [(Int, CGFloat)]()
         var heights = [(Int, CGFloat)]()
         for (edge, value) in sizing.overrides {

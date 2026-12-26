@@ -411,6 +411,24 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(element("grid.B1").waitForExistence(timeout: 7))
     }
 
+    func testFitTablePersistsInTheOpenNote() {
+        openTable()
+        let first = element("grid.A1")
+        let before = first.frame.width
+        button("grid.actions").tap()
+        button("Fit Table to Contents").tap()
+        let fitted = first.frame.width
+        XCTAssertLessThan(fitted, before)
+        waitForValue("650", of: element("grid.B1"))
+        screenshot("Table fitted to contents")
+        button("grid.done").tap()
+        let inline = element("inline.A1")
+        XCTAssertTrue(inline.waitForExistence(timeout: 8))
+        XCTAssertEqual(inline.frame.width, fitted, accuracy: 1)
+        openTable()
+        XCTAssertEqual(first.frame.width, fitted, accuracy: 1)
+    }
+
     func testTableEditingAndHistory() {
         openTable()
         let cell = element("grid.B1")

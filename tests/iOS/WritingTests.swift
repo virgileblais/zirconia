@@ -57,6 +57,36 @@ final class WritingTests: XCTestCase {
         return editor
     }
 
+    func testTableSizingIsLocalAndTracksUndoOfStructuralEdits() async throws {
+        let source = "| Color | Value |\n| --- | ---: |\n| Red | 650 |\n| Blue | 470 |\n"
+        _ = try await open(source)
+        let buffer = try XCTUnwrap(tab.buffer)
+        let block = try XCTUnwrap(buffer.commandModel.blocks.first { $0.kind == "table" })
+        let sheet = try Sheet.read(buffer.source.slice(block.range))
+        let grid = GridSession(tab: tab, buffer: buffer, block: block, sheet: sheet, cell: nil)
+        grid.viewport = CGSize(width: 402, height: 650)
+        grid.fit()
+        XCTAssertEqual(buffer.source, source)
+        XCTAssertFalse(buffer.canUndo)
+        grid.sizing[.row(1)] = 102
+        grid.sizing[.column(0)] = 184
+        grid.apply("insertRow", row: 1)
+        XCTAssertNil(grid.error)
+        XCTAssertEqual(grid.sizing[.row(2)], 102)
+        grid.apply("moveColumn", col: 0, target: 1)
+        XCTAssertEqual(grid.sizing[.column(1)], 184)
+        grid.history(redo: false)
+        XCTAssertEqual(grid.sizing[.column(0)], 184)
+        grid.history(redo: false)
+        XCTAssertEqual(buffer.source, source)
+        XCTAssertEqual(grid.sizing[.row(1)], 102)
+        grid.history(redo: true)
+        XCTAssertEqual(grid.sizing[.row(2)], 102)
+        grid.rememberSizes()
+        XCTAssertEqual(tab.sizing(for: grid.sheet, at: block.start), grid.sizing)
+        XCTAssertTrue(tab.sizing(for: sheet, at: block.start).overrides.isEmpty)
+    }
+
     func testPropertyDraftPreservesHeaderSelectionAndUndo() async throws {
         let source = "---\ntype: 'Research' # keep\ntags: [blue, light]\n---\n## Findings\n\nBody"
         _ = try await open(source)

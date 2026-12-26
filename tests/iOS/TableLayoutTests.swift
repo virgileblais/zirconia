@@ -24,6 +24,29 @@ final class TableLayoutTests: XCTestCase {
         XCTAssertTrue(axis.visible(from: 698, to: 950).isEmpty)
     }
 
+    func testFitUsesWrappedLinesAndDisplayedFormulaResults() throws {
+        let sheet = try Sheet.read(
+            """
+            | Material | Count |
+            | --- | ---: |
+            | A long description that wraps into several lines | =ROUND(123456.789/123456.789,2) |
+            """)
+        let viewport = CGSize(width: 402, height: 650)
+        let metrics = SheetMetrics()
+        var sizes = TableSizing()
+        sizes[.column(0)] = 90
+        sizes = metrics.fitting(.row(0), in: sheet, sizing: sizes, viewport: viewport)
+        XCTAssertGreaterThan(try XCTUnwrap(sizes[.row(0)]), 60)
+        XCTAssertEqual(sizes[.column(0)], 90)
+        XCTAssertNil(sizes[.column(1)])
+        let all = metrics.fitting(nil, in: sheet, sizing: sizes, viewport: viewport)
+        XCTAssertGreaterThan(try XCTUnwrap(all[.column(0)]), 180)
+        XCTAssertLessThan(try XCTUnwrap(all[.column(1)]), 160)
+        XCTAssertLessThan(try XCTUnwrap(all[.row(0)]), try XCTUnwrap(sizes[.row(0)]))
+        XCTAssertEqual(SheetMetrics.constrained(-2, edge: .row(1), viewport: viewport), 44)
+        XCTAssertEqual(SheetMetrics.constrained(80_000, edge: .column(1), viewport: viewport), 4096)
+    }
+
     func testLargeAxisOnlyReturnsVisibleRows() {
         let rows = SheetAxis(count: 1_000_000, standard: 44, overrides: [(3, 75), (999_999, 160)])
         XCTAssertEqual(rows.total, 44_000_147)

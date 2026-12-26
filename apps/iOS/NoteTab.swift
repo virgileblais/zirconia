@@ -62,6 +62,7 @@ private struct Opened {
     var editing = false
     var properties: PropertyHeader?
     var propertyDraft: PropertyDraft?
+    var tableSizes = [Int: (source: String, sizing: TableSizing)]()
     var canUndo = false
     var canRedo = false
     var selected: NSRange = NSRange(location: 0, length: 0)
@@ -156,6 +157,7 @@ private struct Opened {
         file = nil
         path = ""
         aspects.removeAll()
+        tableSizes.removeAll()
         previewFocus.selected = nil
         titleOnDisk = nil
         raw = false
