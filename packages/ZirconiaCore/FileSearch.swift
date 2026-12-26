@@ -106,7 +106,7 @@ package final class FileSearch {
             }
         }
         pending = job
-        let queue = scope == .names ? vault.searchingNames : vault.searching
+        let queue = scope == .names || scope == .quickOpen ? vault.searchingNames : vault.searching
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak job] in
             guard let job, !job.isCancelled else { return }
             queue.addOperation(job)

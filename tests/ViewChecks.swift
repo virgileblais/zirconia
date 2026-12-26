@@ -336,6 +336,8 @@ import simd
             at: folder.appendingPathComponent("One/Two"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(
             at: folder.appendingPathComponent("Closed"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent("Closed/Empty"), withIntermediateDirectories: true)
         try Data().write(to: folder.appendingPathComponent("One/Two/Deep.md"))
         try Data().write(to: folder.appendingPathComponent("Closed/Hidden.md"))
         let vault = try Vault(root: folder, cache: path.appendingPathComponent("cache"))
@@ -464,6 +466,23 @@ import simd
         }
         quick.discard()
         precondition(quick.matches.isEmpty && !quick.isPending)
+        quick.searchFiles("empty", vault: vault, includeContents: false)
+        try wait("the file-only link picker") { !quick.isPending }
+        precondition(quick.matches.isEmpty)
+        quick.searchFiles("empty", vault: vault, includeContents: true)
+        try wait("the empty Quick Open folder") { !quick.isPending }
+        precondition(quick.matches.map(\.path) == ["Closed/Empty"] && quick.matches[0].directory)
+        quick.discard()
+        nav.select("Color.md")
+        nav.beginSearch("empty")
+        try wait("the empty sidebar folder") { !sidebar.isPending }
+        precondition(sidebar.matches.map(\.path) == ["Closed/Empty"] && sidebar.matches[0].directory)
+        sidebar.openSelected()
+        try wait("a folder inside a previously collapsed parent") {
+            nav.selectedEntries.map(\.path) == ["Closed/Empty"]
+        }
+        precondition(sidebar.request.query == nil && !nav.currentRowSelected)
+        precondition(nav.expandedPaths.contains("Closed") && !nav.expandedPaths.contains("Closed/Empty"))
     }
 
     private static func testTreeHitAreas(_ nav: Navigator) {

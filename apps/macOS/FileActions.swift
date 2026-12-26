@@ -373,9 +373,14 @@ extension Workspace {
 
     func quickOpen() {
         guard let vault else { return }
-        quick.show(in: window, vault: vault, prompt: "Search files and contents…") { [weak self] name, match in
+        quick.show(in: window, vault: vault, prompt: "Search files, folders and contents…") { [weak self] name, match in
             self?.open(name, search: match)
         }
+    }
+    func revealInTree(_ path: String) {
+        if !view.sidebarVisible { toggleSidebar() }
+        view.layoutSubtreeIfNeeded()
+        nav.reveal(path)
     }
     func insertLink(embed: Bool = false) {
         guard file != nil, editor.markdown, let vault else { return }

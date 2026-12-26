@@ -143,7 +143,7 @@ final class Results: Panel, NSTableViewDelegate, NSTableViewDataSource {
     // filename-only, and use the recent-file list for an empty query.
     func searchFiles(_ text: String, vault: Vault, includeContents: Bool) {
         let query = text.trimmed
-        request.search(query, vault: vault, scope: .names)
+        request.search(query, vault: vault, scope: includeContents ? .quickOpen : .names)
         if includeContents && !query.isEmpty {
             documents.search(query, vault: vault, scope: .contents)
         } else {
@@ -242,6 +242,7 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     private var vault: Vault?
     private var picked: ((String, String?) -> Void)?
     private var allowTarget = false
+    var revealFolder: ((String) -> Void)?
 
     override init() {
         super.init()
@@ -266,6 +267,11 @@ final class QuickOpen: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
         tip.place(23, 396, 525, 18)
         results.activated = { [weak self] entry in
             guard let self else { return }
+            if entry.directory {
+                self.dismiss()
+                self.revealFolder?(entry.path)
+                return
+            }
             self.finish(
                 self.allowTarget ? "/" + entry.path.wikiComponent : entry.path,
                 match: entry.target.isEmpty ? nil : entry.target)

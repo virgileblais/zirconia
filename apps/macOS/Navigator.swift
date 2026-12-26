@@ -174,7 +174,9 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                     : "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left", 12)
         }
     }
-    private var revealing = false
+    // Revealing a search hit may require several lazy folder loads. Keep it
+    // separate from the open document, which stays bold and editable.
+    private var pendingReveal: String?
     private var renameTarget: Entry?
     private var renameRequests = Set<String>()
     private(set) var nameField: NSTextField?
@@ -343,6 +345,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         results.icon = { [weak self] in self?.icons[$0] }
         results.activated = { [weak self] entry in
             guard let self else { return }
+            if entry.directory { return self.reveal(entry.path) }
             self.selectedHit = entry.target.isEmpty ? nil : entry.target
             self.openItem?(entry.path)
             self.selectedHit = nil
@@ -438,6 +441,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         self.vault = vault
         results.request.discard()
         current = ""
+        pendingReveal = nil
         collapsedPaths.removeAll()
         expand = Set(expanded)
         search.stringValue = ""
@@ -594,7 +598,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                     let timing = PerformanceTrace()
                     // A watcher refresh must not replace a range with the open
                     // document, or select a new file that inherited a row number.
-                    let preserve = !self.revealing && (self.treeFocused || self.tree.numberOfSelectedRows > 1)
+                    let preserve = self.pendingReveal == nil && (self.treeFocused || self.tree.numberOfSelectedRows > 1)
                     let selected = preserve ? self.selectedEntries.map(\.path) : []
                     node.order = sort
                     node.lookup = index
@@ -614,8 +618,8 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                     } else if preserve {
                         let rows = IndexSet(selected.compactMap { self.row(for: $0) })
                         self.tree.selectRowIndexes(rows, byExtendingSelection: false)
-                    } else if !self.current.isEmpty {
-                        self.selectCurrent(scroll: self.revealing)
+                    } else if self.pendingReveal != nil || !self.current.isEmpty {
+                        self.selectCurrent(scroll: self.pendingReveal != nil)
                     }
                     timing.mark("Reveal current file")
                 case .failure(let e):
@@ -651,25 +655,33 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                 }
             }
         }
-        revealing = reveal
+        pendingReveal = reveal && !path.isEmpty ? path : nil
         if reveal { endSearch(restoreFocus: false) }
         if !reveal && tree.numberOfSelectedRows > 1 { return }
         selectCurrent(scroll: reveal, allowExpansion: !deferExpansion)
     }
+    func reveal(_ path: String) {
+        endSearch(restoreFocus: false)
+        layoutSubtreeIfNeeded()
+        window?.makeFirstResponder(tree)
+        pendingReveal = path
+        selectCurrent(scroll: true)
+    }
     func revealPendingSelection() {
-        if revealing { selectCurrent(scroll: true) }
+        if pendingReveal != nil { selectCurrent(scroll: true) }
     }
     var currentRowSelected: Bool {
         tree.selectedRow >= 0 && (tree.item(atRow: tree.selectedRow) as? TreeNode)?.entry.path == current
     }
     private func selectCurrent(scroll: Bool, allowExpansion: Bool = true) {
         guard !isRenaming else { return }
+        let target = pendingReveal ?? current
         var node = root
         var component = ""
-        for name in current.split(separator: "/") {
+        for name in target.split(separator: "/") {
             component = component.isEmpty ? String(name) : component + "/" + name
             guard let next = node.lookup[component] else { return }
-            if next.entry.directory && !tree.isItemExpanded(next) {
+            if next.entry.directory && (component != target || target == current) && !tree.isItemExpanded(next) {
                 if !scroll || !allowExpansion { return }
                 tree.expandItem(next)
             }
@@ -682,7 +694,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
                 tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             }
             if scroll && !tree.visibleRect.contains(tree.rect(ofRow: row)) { tree.scrollRowToVisible(row) }
-            revealing = false
+            pendingReveal = nil
         }
     }
 
@@ -890,7 +902,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
             return
         }
         guard !expand.isEmpty else { return }
-        revealing = false
+        pendingReveal = nil
         collapsedPaths = expand
         expand.removeAll()
         tree.collapseItem(nil, collapseChildren: true)
@@ -951,7 +963,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     private func updateSearch(_ text: String) {
         let query = text.trimmed
         if !query.isEmpty, let vault {
-            results.request.search(query, vault: vault)
+            results.request.search(query, vault: vault, scope: .sidebar)
         } else {
             results.request.discard()
         }
