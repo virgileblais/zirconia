@@ -39,6 +39,7 @@ import ZirconiaStorage
         app.nav.expandFolders(["A"])
         try wait(for: "the expanded folder") { self.tree.numberOfRows == 6 }
         try testDoubleClickRename()
+        try testDragHover()
         try testRangeSelection()
         try testExternalDrag()
         try testMoves()
@@ -92,6 +93,38 @@ import ZirconiaStorage
             tree.selectRowIndexes(IndexSet(integer: app.nav.row(for: path)!), byExtendingSelection: false)
             precondition(tree.sendAction(tree.action, to: tree.target))
         }
+    }
+
+    private func testDragHover() throws {
+        let nav = app.nav
+        let a = tree.item(atRow: nav.row(for: "A")!)!
+        let b = tree.item(atRow: nav.row(for: "B")!)!
+        tree.collapseItem(a)
+        let point = mouse(.leftMouseDragged, at: "B").locationInWindow
+        let row = tree.view(atColumn: 0, row: nav.row(for: "B")!, makeIfNecessary: true)!
+        let moved = NSPoint(x: point.x + 16, y: point.y)
+        nav.trackDrop("B", at: point, now: 0)
+        tree.expandItem(b)  // AppKit must not open this folder on its own.
+        precondition(!tree.isItemExpanded(b))
+        nav.trackDrop("B", at: moved, now: 0.5)
+        nav.trackDrop("B", at: moved, now: 1.05)
+        precondition(row.layer?.animation(forKey: "folderHover") == nil)
+        nav.trackDrop("B", at: moved, now: 1.2)
+        precondition(!tree.isItemExpanded(b) && row.layer?.animation(forKey: "folderHover") != nil)
+        nav.trackDrop(nil, at: moved, now: 1.4)
+        precondition(row.layer?.animation(forKey: "folderHover") == nil)
+        nav.trackDrop("B", at: moved, now: 2)
+        nav.trackDrop("B", at: moved, now: 2.7)
+        let other = mouse(.leftMouseDragged, at: "A").locationInWindow
+        nav.trackDrop("A", at: other, now: 2.8)
+        nav.trackDrop("A", at: other, now: 3.3)
+        precondition(!tree.isItemExpanded(a) && !tree.isItemExpanded(b))
+        nav.trackDrop("A", at: NSPoint(x: other.x + 1, y: other.y), now: 3.51)
+        precondition(!tree.isItemExpanded(a))
+        nav.trackDrop("A", at: other, now: 3.9)
+        nav.finishDrag()
+        precondition(tree.isItemExpanded(a) && !tree.isItemExpanded(b))
+        try wait(for: "the spring-loaded folder") { nav.row(for: "A/Child.md") != nil }
     }
 
     private func testRangeSelection() throws {

@@ -21,6 +21,32 @@ private final class FileOutline: NSOutlineView {
     var openTab: ((String) -> Void)?
     var rename: ((Entry) -> Void)?
     private weak var rangeAnchor: TreeNode?
+    var validatedFolder: String?
+    var dragMoved: ((NSPoint) -> Void)?
+    var dragFinished: (() -> Void)?
+
+    // AppKit can reuse a validated drop while the pointer moves within one row.
+    // Keep measuring the position even when the destination hasn't changed.
+    override func wantsPeriodicDraggingUpdates() -> Bool { true }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let operation = super.draggingEntered(sender)
+        dragMoved?(sender.draggingLocation)
+        return operation
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let operation = super.draggingUpdated(sender)
+        if operation.isEmpty { validatedFolder = nil }
+        dragMoved?(sender.draggingLocation)
+        return operation
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        super.draggingExited(sender)
+        dragFinished?()
+    }
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        super.draggingEnded(sender)
+        dragFinished?()
+    }
 
     // The source-list highlight includes the indentation, icon padding and
     // trailing space outside frameOfCell. Exclude only its actual gutters.
@@ -163,6 +189,10 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
     var onPaste: ((String) -> Void)?
     var canPaste: (() -> Bool)?
     private let dragType = NSPasteboard.PasteboardType("com.virgileblais.Zirconia.tree-node")
+    private var trackingDrop = false
+    private var hover: (node: TreeNode, point: NSPoint, start: TimeInterval, blink: TimeInterval?)?
+    private weak var blinkingRow: NSView?
+    private weak var openingFolder: TreeNode?
     var openItem: ((String) -> Void)?
     var openTab: ((String) -> Void)?
     var context: (([Entry]) -> NSMenu?)?
@@ -275,6 +305,11 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         tree.context = { [weak self] in self?.context?($0) }
         tree.openTab = { [weak self] in self?.openTab?($0) }
         tree.rename = { [weak self] in self?.beginRename($0) }
+        tree.dragMoved = { [weak self] point in
+            guard let self else { return }
+            self.trackDrop(self.tree.validatedFolder, at: point)
+        }
+        tree.dragFinished = { [weak self] in self?.finishDrag() }
         tree.onCopy = { [weak self] in self?.onCopy?($0, $1) }
         tree.canPaste = { [weak self] in self?.canPaste?() == true }
         tree.onPaste = { [weak self] in
@@ -397,6 +432,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         refreshRoot()
     }
     func use(_ vault: Vault, expanded: [String], order: FileOrder) {
+        finishDrag()
         cancelRename()
         self.order = order
         self.vault = vault
@@ -774,22 +810,77 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         _ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
         proposedChildIndex index: Int
     ) -> NSDragOperation {
+        trackingDrop = true
+        tree.validatedFolder = nil
         guard let sources = dragSources(info), let folder = dropFolder(item),
             dropMoves(sources, in: folder.entry.path) != nil
         else { return [] }
+        tree.validatedFolder = folder.entry.path
         outlineView.setDropItem(folder === root ? nil : folder, dropChildIndex: NSOutlineViewDropOnItemIndex)
         return .move
     }
+
+    func outlineView(_ outlineView: NSOutlineView, shouldExpandItem item: Any) -> Bool {
+        !trackingDrop || (item as? TreeNode) === openingFolder
+    }
+
+    private func cancelHover() {
+        blinkingRow?.layer?.removeAnimation(forKey: "folderHover")
+        blinkingRow = nil
+        hover = nil
+    }
+
+    func finishDrag() {
+        trackingDrop = false
+        tree.validatedFolder = nil
+        cancelHover()
+    }
+
+    func trackDrop(_ folder: String?, at point: NSPoint, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        trackingDrop = true
+        guard let folder, let hit = tree.nodeHit(at: point),
+            let node = tree.item(atRow: hit.row) as? TreeNode, node.entry.directory,
+            node.entry.path == folder, !tree.isItemExpanded(node)
+        else {
+            cancelHover()
+            return
+        }
+        // Compare to the starting point, not the previous event. Slow movement
+        // across a folder should not accumulate time toward opening it.
+        guard let rest = hover, rest.node === node, hypot(rest.point.x - point.x, rest.point.y - point.y) <= 4 else {
+            cancelHover()
+            hover = (node, point, now, nil)
+            return
+        }
+        guard now - rest.start >= 0.65 else { return }
+        if let blink = rest.blink {
+            guard now - blink >= 0.32 else { return }
+            cancelHover()
+            openingFolder = node
+            tree.expandItem(node)
+            openingFolder = nil
+        } else {
+            hover?.blink = now
+            let row = tree.view(atColumn: 0, row: hit.row, makeIfNecessary: false)
+            blinkingRow = row
+            row?.wantsLayer = true
+            let flash = CAKeyframeAnimation(keyPath: "opacity")
+            flash.values = [1, 0.2, 1, 0.2, 1]
+            flash.duration = 0.32
+            row?.layer?.add(flash, forKey: "folderHover")
+        }
+    }
+
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int)
         -> Bool
     {
+        finishDrag()
         guard let sources = dragSources(info), let folder = dropFolder(item) else { return false }
         return drop(sources, in: folder.entry.path)
     }
     func drop(_ sources: [String], in folder: String) -> Bool {
-        guard let moves = dropMoves(sources, in: folder), onMove?(moves) == true else { return false }
-        if !folder.isEmpty { expandFolders([folder]) }
-        return true
+        guard let moves = dropMoves(sources, in: folder) else { return false }
+        return onMove?(moves) == true
     }
 
     func toggleFolders() {
