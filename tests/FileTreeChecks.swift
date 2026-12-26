@@ -46,6 +46,7 @@ import ZirconiaStorage
         try testCreationSafety()
         try testUntitledRename()
         try testPropertySave()
+        testInvalidActions()
         print("File tree checks passed")
     }
 
@@ -299,6 +300,26 @@ import ZirconiaStorage
             (try? Data(contentsOf: url("Book.md"))) == Data(source.replacingOccurrences(of: "Alice", with: "Bob").utf8))
         app.undo(redo: false)
         precondition(app.flush() && (try? Data(contentsOf: url("Book.md"))) == Data(source.utf8))
+    }
+
+    private func testInvalidActions() {
+        let settings = manager.settings
+        let editor = app.editor
+        let text = editor.text
+        let before = editor.source
+        let backward = #selector(NSResponder.deleteBackward(_:))
+        let forward = #selector(NSResponder.deleteForward(_:))
+        precondition(settings.alertSounds.state == .on && text.playAlertSounds)
+        settings.alertSounds.performClick(nil)
+        precondition(!manager.prefs.playAlertSounds && !text.playAlertSounds)
+        text.setSelectedRange(NSRange(location: 0, length: 0))
+        precondition(editor.textView(text, doCommandBy: backward) && !editor.textView(text, doCommandBy: forward))
+        precondition(!editor.textView(text, shouldChangeTextIn: text.selectedRange(), replacementString: "\0"))
+        text.setSelectedRange(NSRange(location: text.string.units, length: 0))
+        precondition(editor.textView(text, doCommandBy: forward) && !editor.textView(text, doCommandBy: backward))
+        precondition(editor.source == before)
+        settings.alertSounds.performClick(nil)
+        precondition(text.playAlertSounds && !editor.textView(text, doCommandBy: forward))
     }
 
     private func testCreationSafety() throws {

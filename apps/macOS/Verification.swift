@@ -216,6 +216,12 @@ final class Verification {
         let actions = app.fileMenu([Entry(path: app.current)])
         let settings = app.manager.settings
         check(
+            (NSApp as? ZirconiaApplication)?.preferences === app.prefs && settings.alertSounds.state == .on
+                && app.prefs.playAlertSounds, "Start with invalid-action sounds enabled")
+        settings.alertSounds.performClick(nil)
+        check(!app.editor.text.playAlertSounds && !app.prefs.playAlertSounds, "Mute invalid actions in the editor")
+        settings.alertSounds.performClick(nil)
+        check(
             NSApp.mainMenu?.items.first?.submenu?.item(withTitle: "Settings…")?.keyEquivalent == ","
                 && settings.confirmTrash.state == .off && !app.prefs.confirmTrash,
             "Offer Settings with deletion confirmation off by default")

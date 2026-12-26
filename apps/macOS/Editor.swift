@@ -31,6 +31,7 @@ class InlineContent: HoverPanel {
 
 final class NoteTextView: NSTextView {
     weak var editor: SourceEditor?
+    var playAlertSounds: Bool { ((window?.delegate as? Workspace)?.prefs ?? .standard).playAlertSounds }
     static let attachmentTypes: [NSPasteboard.PasteboardType] = [
         .fileURL, .init(UTType.gif.identifier), .init(UTType.webP.identifier), .png,
         .init(UTType.jpeg.identifier), .init(UTType.heic.identifier), .tiff,
@@ -54,6 +55,7 @@ final class NoteTextView: NSTextView {
     }
 
     override func copy(_ sender: Any?) {
+        if selectedRange().length == 0 && !playAlertSounds { return }
         guard let editor, selectedRange().length > 0 else {
             super.copy(sender)
             return
@@ -61,6 +63,7 @@ final class NoteTextView: NSTextView {
         editor.transferSelection(to: .general, cut: false)
     }
     override func cut(_ sender: Any?) {
+        if selectedRange().length == 0 && !playAlertSounds { return }
         guard let editor, selectedRange().length > 0 else {
             super.cut(sender)
             return
@@ -735,7 +738,7 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         if updating { return false }
         guard let replacementString else { return true }
         guard !replacementString.utf8.contains(0) else {
-            NSSound.beep()
+            if text.playAlertSounds { NSSound.beep() }
             return false
         }
         pendingChange = (affectedCharRange, replacementString)
@@ -1146,6 +1149,19 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
             if suggestions.handle(commandSelector) { return true }
             if commandSelector == #selector(NSResponder.insertBacktab(_:)) { return indentList(outdent: true) }
             if commandSelector == #selector(NSResponder.insertTab(_:)) { return indentList(outdent: false) }
+        }
+        // NSTextView beeps directly for certain boundary commands, before
+        // the application gets a chance to handle an unclaimed key.
+        if !text.hasMarkedText() && !text.playAlertSounds {
+            let selection = text.selectedRange()
+            switch commandSelector {
+            case #selector(NSResponder.cancelOperation(_:)): return true
+            case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteWordBackward(_:)):
+                return selection.end == 0
+            case #selector(NSResponder.deleteForward(_:)), #selector(NSResponder.deleteWordForward(_:)):
+                return selection.location == storage.length
+            default: break
+            }
         }
         guard commandSelector == #selector(NSResponder.insertNewline(_:)), !text.hasMarkedText() else { return false }
         return continueLine()

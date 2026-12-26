@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let logo = NSImage.zirconiaLogo { NSApp.applicationIconImage = logo }
         }
         let manager = WorkspaceManager(testing: testDirectory != nil)
+        (NSApp as? ZirconiaApplication)?.preferences = manager.prefs
         self.manager = manager
         Workspace.installMenu()
         if let testDirectory, args[1] == "--stress-test" {
