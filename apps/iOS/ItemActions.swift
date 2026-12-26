@@ -212,6 +212,49 @@ extension Workspace {
         }
     }
 
+    // A selection may include a folder containing open notes in other windows.
+    private func saveSelection(_ group: FileBundle, updateName: Bool) async throws -> [String: OpenFile] {
+        guard let book, book.vault === group.vault else { throw StorageIssue.conflict }
+        let roots = FileSelection(group.items)
+        var saved = [String: OpenFile]()
+        for tab in book.members where roots.root(of: tab.path) != nil {
+            if tab.dirty { saved[tab.path] = tab.file }
+            guard await tab.save(updateName: updateName), self.book === book else { throw StorageIssue.conflict }
+        }
+        return saved
+    }
+
+    func duplicateFiles(_ entries: [Entry]) async {
+        guard let book, let vault = book.vault, !entries.isEmpty, !files.busy else { return }
+        files.busy = true
+        defer { files.busy = false }
+        do {
+            let group = try FileBundle(entries, in: vault)
+            let saved = try await saveSelection(group, updateName: false)
+            let results = try await DispatchQueue.documents.perform {
+                let items = NotebookItems(vault)
+                let sources = try zip(group.items, group.targets).map { item, target in
+                    guard let current = FileTarget(item, in: vault), current.isCurrent,
+                        current == target || saved[item.path]?.matchesDisk(at: current.url) == true
+                    else { throw StorageIssue.conflict }
+                    return (item, current)
+                }
+                return sources.map { item, target in
+                    Result { try items.duplicate(item, matching: target) }
+                }
+            }
+            // A provider can reject one item after preflight. Refresh all the
+            // copies it did publish, even if a different copy failed.
+            let copies = results.compactMap { try? $0.get().path }
+            if !copies.isEmpty { book.refresh(copies) }
+            guard self.book === book else { return }
+            files.clear()
+            for result in results { _ = try result.get() }
+        } catch {
+            if self.book === book { self.error = error.localizedDescription }
+        }
+    }
+
     func chooseMove(_ entries: [Entry]) {
         guard let vault = book?.vault else { return }
         do {
@@ -239,12 +282,7 @@ extension Workspace {
             }
             do {
                 let items = NotebookItems(vault)
-                let roots = FileSelection(group.items)
-                var saved = [String: OpenFile]()
-                for tab in book.members where roots.root(of: tab.path) != nil {
-                    if tab.dirty { saved[tab.path] = tab.file }
-                    guard await tab.save(updateName: rename == nil) else { throw StorageIssue.conflict }
-                }
+                let saved = try await saveSelection(group, updateName: rename == nil)
                 let expected = Dictionary(uniqueKeysWithValues: zip(group.items.map(\.path), group.targets))
                 let targets = try await DispatchQueue.documents.perform { [saved] in
                     let targets = try items.preflight(moves)

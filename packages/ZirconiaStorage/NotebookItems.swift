@@ -63,15 +63,27 @@ package struct NotebookItems {
         return item
     }
 
+    package func duplicate(_ item: Entry, matching expected: FileTarget? = nil) throws -> Entry {
+        let ext = item.directory ? "" : item.name.ns.pathExtension
+        let name = ext.isEmpty ? item.name + " copy" : item.name.ns.deletingPathExtension + " copy." + ext
+        return try copy(item, named: name, into: item.path.parentPath, matching: expected)
+    }
+
     package func copy(_ item: Entry, into path: String, matching expected: FileTarget? = nil) throws -> Entry {
+        try copy(item, named: item.name, into: path, matching: expected)
+    }
+
+    private func copy(_ item: Entry, named name: String, into path: String, matching expected: FileTarget?) throws
+        -> Entry
+    {
         guard FileSelection([item]).root(of: path) == nil,
             let target = FileTarget(item, in: vault), target.isCurrent, expected == nil || expected == target
         else { throw StorageIssue.conflict }
         let parent = try folder(path)
-        let name = try publishItem(item.name, in: parent, isDirectory: item.directory) { url in
+        let result = try publishItem(name, in: parent, isDirectory: item.directory) { url in
             try coordinatedCopy(from: target.url, to: url, matching: target)
         }
-        return Entry(path: path.ns.appendingPathComponent(name), directory: item.directory)
+        return Entry(path: path.ns.appendingPathComponent(result), directory: item.directory)
     }
 
     package func preflight(_ moves: [FileMove]) throws -> [FileTarget] {

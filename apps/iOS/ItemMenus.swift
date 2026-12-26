@@ -4,63 +4,96 @@ import ZirconiaCore
 import ZirconiaShared
 import ZirconiaStorage
 
+struct DuplicateItemsButton: View {
+    let space: Workspace
+    let items: [Entry]
+
+    var body: some View {
+        Button("Duplicate", systemImage: "plus.square.on.square") {
+            Task { await space.duplicateFiles(items) }
+        }.disabled(items.isEmpty || space.files.busy)
+    }
+}
+
 struct ItemMenu: View {
     let space: Workspace
     let entry: Entry
     var tree = true
+
     var body: some View {
         let files = space.files
         if let book = space.book, let vault = book.vault {
-            let group = files.selected[entry.path] == nil ? [entry] : files.selection
-            if group.count == 1 {
-                if entry.directory {
-                    Button("New Note", systemImage: "square.and.pencil") {
-                        Task { await space.createNote(in: entry.path) }
-                    }
-                    Button("New Folder", systemImage: "folder.badge.plus") { files.name(nil, in: entry.path) }
-                    Button("Find and Replace in Folder", systemImage: "text.magnifyingglass") {
-                        space.searchFolder(entry.path)
-                    }
-                    if files.canPaste(in: vault) {
-                        Button("Paste", systemImage: "doc.on.clipboard") { space.pasteFiles(into: entry.path) }
-                    }
-                } else if tree {
-                    Button("Open in New Tab", systemImage: "plus.square.on.square") { space.open(entry, newTab: true) }
-                    let pinned = book.favorites.contains(entry.path)
-                    Button(
-                        pinned ? "Remove from Favorites" : "Add to Favorites",
-                        systemImage: pinned ? "star.slash" : "star"
-                    ) {
-                        book.toggleFavorite(entry.path)
-                    }
-                    ShareLink(item: vault.url(entry.path))
+            let group = tree && files.selected[entry.path] != nil ? files.selection : [entry]
+            if tree {
+                ControlGroup {
+                    clipboard(group)
+                    DuplicateItemsButton(space: space, items: group)
+                    Button("Delete", systemImage: "trash", role: .destructive) { space.requestTrash(group) }
                 }
+            }
+            if group.count == 1 {
                 Section {
-                    Button("Rename", systemImage: "pencil") { files.name(entry) }
-                    Button("Change Icon", systemImage: "face.smiling") {
-                        files.icon = entry
-                        space.panel = .icon
+                    if entry.directory {
+                        Button("New Note", systemImage: "square.and.pencil") {
+                            Task { await space.createNote(in: entry.path) }
+                        }
+                        Button("New Folder", systemImage: "folder.badge.plus") { files.name(nil, in: entry.path) }
+                        if files.canPaste(in: vault) {
+                            Button("Paste", systemImage: "doc.on.clipboard") { space.pasteFiles(into: entry.path) }
+                        }
+                    } else if tree {
+                        Button("Open in New Tab", systemImage: "plus.square.on.square") {
+                            space.open(entry, newTab: true)
+                        }
+                        let pinned = book.favorites.contains(entry.path)
+                        Button(pinned ? "Unfavorite" : "Favorite", systemImage: pinned ? "star.fill" : "star") {
+                            book.toggleFavorite(entry.path)
+                        }
                     }
+                    Button("Rename", systemImage: "pencil") { files.name(entry) }
                     if !entry.directory {
                         Button("Copy File Link", systemImage: "link") {
                             UIPasteboard.general.string = "[[/\(entry.path.wikiComponent)]]"
                         }
                     }
+                }
+                Section {
+                    if entry.directory {
+                        Button("Find and Replace in Folder", systemImage: "text.magnifyingglass") {
+                            space.searchFolder(entry.path)
+                        }
+                    } else if tree {
+                        ShareLink(item: vault.url(entry.path))
+                    }
+                    changeIcon
                     if tree, files.selecting, files.anchor != nil {
                         Button("Select Through Here", systemImage: "rectangle.dashed") { files.selectRange(to: entry) }
-                    }
-                    if tree && !files.selecting {
+                    } else if tree && !files.selecting {
                         Button("Select", systemImage: "checkmark.circle") { files.select(entry) }
                     }
                 }
             }
-            Section {
-                Button("Cut", systemImage: "scissors") { space.copyFiles(group, cut: true) }
-                Button("Copy", systemImage: "doc.on.doc") { space.copyFiles(group, cut: false) }
-                Button("Move", systemImage: "folder") { space.chooseMove(group) }
+            if !tree {
+                Section {
+                    clipboard(group)
+                    DuplicateItemsButton(space: space, items: group)
+                    Button("Move", systemImage: "folder") { space.chooseMove(group) }
+                }
+                Button("Move to Trash", systemImage: "trash", role: .destructive) { space.requestTrash(group) }
             }
-            Button("Move to Trash", systemImage: "trash", role: .destructive) { space.requestTrash(group) }
         }
+    }
+
+    private var changeIcon: some View {
+        Button("Change Icon", systemImage: "face.smiling") {
+            space.files.icon = entry
+            space.panel = .icon
+        }
+    }
+
+    @ViewBuilder private func clipboard(_ group: [Entry]) -> some View {
+        Button("Cut", systemImage: "scissors") { space.copyFiles(group, cut: true) }
+        Button("Copy", systemImage: "doc.on.doc") { space.copyFiles(group, cut: false) }
     }
 }
 

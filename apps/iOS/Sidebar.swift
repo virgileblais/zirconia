@@ -93,6 +93,7 @@ struct Sidebar: View {
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("Cut", systemImage: "scissors") { space.copyFiles(space.files.selection, cut: true) }
                     Button("Copy", systemImage: "doc.on.doc") { space.copyFiles(space.files.selection, cut: false) }
+                    DuplicateItemsButton(space: space, items: space.files.selection)
                     Button("Move", systemImage: "folder") { space.chooseMove(space.files.selection) }
                     Button("Move to Trash", systemImage: "trash", role: .destructive) {
                         space.requestTrash(space.files.selection)

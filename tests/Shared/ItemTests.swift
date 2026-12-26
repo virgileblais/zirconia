@@ -39,6 +39,32 @@ struct ItemTests {
         }.value
     }
 
+    @Test func duplicateBesideOriginal() async throws {
+        try await Task.detached {
+            let files = FileManager.default
+            let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let notes = root.appendingPathComponent("Notes")
+            try files.createDirectory(at: notes, withIntermediateDirectories: true)
+            defer { try? files.removeItem(at: root) }
+            let vault = try Vault(root: notes, cache: root, scope: FileScope(notes))
+            let items = NotebookItems(vault)
+            let folder = Entry(path: "Ideas.2026", directory: true)
+            let original = Entry(path: "Ideas.2026/Sea.glass.md")
+            let source = Data("# Ocean\n\nBlue".utf8)
+            _ = try items.create(folder, contents: nil)
+            let first = try items.create(original, contents: source)
+            let duplicate = try items.duplicate(original, matching: first)
+            #expect(duplicate.path == "Ideas.2026/Sea.glass copy.md")
+            #expect(try items.duplicate(original).path == "Ideas.2026/Sea.glass copy 2.md")
+            #expect(try items.duplicate(folder).path == "Ideas.2026 copy")
+            #expect(try Data(contentsOf: vault.url("Ideas.2026 copy/Sea.glass.md")) == source)
+            try Data("replacement".utf8).write(to: vault.url(original.path), options: .atomic)
+            #expect(throws: StorageIssue.conflict) { try items.duplicate(original, matching: first) }
+            #expect(try Data(contentsOf: vault.url(duplicate.path)) == source)
+            #expect(!files.fileExists(atPath: vault.url("Ideas.2026/Sea.glass copy 3.md").path))
+        }.value
+    }
+
     @Test func unsupportedTrashKeepsRestorableCopies() async throws {
         try await Task.detached {
             let files = FileManager.default
