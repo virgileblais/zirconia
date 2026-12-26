@@ -57,6 +57,25 @@ final class WritingTests: XCTestCase {
         return editor
     }
 
+    func testUnderlineWithoutAnInsertionCaret() async throws {
+        let editor = try await open("Blue ink.")
+        let commands = try XCTUnwrap(workspace.commands)
+        commands.focusReader()
+        let key: UIKeyCommand = try await ready {
+            guard commands.isFirstResponder else { return nil }
+            return editor.window?.rootViewController?.keyCommands?.first {
+                $0.input == "u" && $0.modifierFlags == .command
+            }
+        }
+        XCTAssertFalse(tab.editing)
+        tab.buffer?.sourceSelection = NSRange(location: 5, length: 3)
+        let action = try XCTUnwrap(key.action)
+        XCTAssertTrue(UIApplication.shared.sendAction(action, to: nil, from: key, for: nil))
+        XCTAssertEqual(tab.buffer?.source, "Blue <u>ink</u>.")
+        workspace.undo()
+        XCTAssertEqual(tab.buffer?.source, "Blue ink.")
+    }
+
     func testStableLiveScrollRange() async throws {
         let source = (0..<130).map {
             "## Section \($0)\n\n- One\n- Two\n- Three\n\n" + String(repeating: "wrapped text ", count: 13) + "\n\n"
