@@ -134,11 +134,17 @@ struct TreeRow: View {
                     .foregroundStyle(entry.directory || highlighted ? Color.accentColor : Color.secondary)
                     .frame(width: 22)
                 Text(entry.title).foregroundStyle(highlighted ? Color.accentColor : Color.primary).lineLimit(1)
+                    .contentShape(Rectangle())
+                    .highPriorityGesture(
+                        TapGesture(count: 2).onEnded { space.files.name(entry) }
+                            .exclusively(before: TapGesture().onEnded { space.files.activate(entry, in: space) }),
+                        isEnabled: !space.files.selecting)
                 Spacer(minLength: 0)
             }
             .padding(.leading, CGFloat(min(9, depth)) * 16)
             .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityIdentifier("row." + entry.path)
         .listRowBackground(highlighted ? Color.accentColor.opacity(0.11) : Color.clear)
         .contextMenu { ItemMenu(space: space, entry: entry) }

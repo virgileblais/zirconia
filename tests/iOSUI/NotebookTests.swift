@@ -189,6 +189,25 @@ final class NotebookTests: XCTestCase {
         waitForText("Recreated")
     }
 
+    func testRenameFromFileAndFolderLabels() {
+        button("document.menu").tap()
+        button("Show in Files").tap()
+        for (path, x, original) in [
+            ("Research", 97.0, "Research"), ("Research/Refraction.md", 112.0, "Refraction.md"),
+        ] {
+            let label = button("row." + path).coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                .withOffset(CGVector(dx: x, dy: 0))
+            label.doubleTap()
+            let name = app.alerts.textFields.firstMatch
+            XCTAssertTrue(name.waitForExistence(timeout: 5))
+            XCTAssertEqual(name.value as? String, original)
+            app.alerts.buttons["Cancel"].firstMatch.tap()
+        }
+        let row = button("row.Research/Refraction.md")
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 112, dy: 0)).tap()
+        waitForText("Light changes direction")
+    }
+
     func testRenameFavoriteAndOpenInNewTab() {
         button("document.menu").tap()
         button("Add to Favorites").tap()
