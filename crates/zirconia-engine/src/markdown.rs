@@ -82,7 +82,7 @@ impl FirstHeading {
 /// Raw mode can use just the title without allocating the full span map.
 pub fn note_title(text: &str) -> Option<String> {
     let mut heading = FirstHeading::default();
-    for event in Parser::new_ext(text, options()) {
+    for (event, _) in events(text) {
         heading.push(&event);
         if heading.text.is_some() && !heading.active {
             break;
@@ -143,10 +143,74 @@ fn options() -> Options {
     Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
         | Options::ENABLE_SUBSCRIPT
         | Options::ENABLE_SUPERSCRIPT
         | Options::ENABLE_WIKILINKS
+}
+
+// pulldown-cmark recognizes YAML fences anywhere, including two ordinary
+// horizontal rules around an entire section. Only the document prefix may
+// contain metadata. Keep the rest in one parse for reference links and lists.
+fn frontmatter_end(text: &str) -> Option<usize> {
+    if !text.starts_with("---") {
+        return None;
+    }
+    let mut lines = text.split_inclusive('\n');
+    let first = lines.next()?;
+    if first.trim_end() != "---" {
+        return None;
+    }
+    let mut end = first.len();
+    let mut property = false;
+    for line in lines {
+        end += line.len();
+        let line = line.trim_end();
+        if matches!(line, "---" | "...") {
+            return property.then_some(end);
+        }
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if property && (line.starts_with([' ', '\t']) || line.starts_with("- ")) {
+            continue;
+        }
+        // A colon in a URL or a time, or an equals sign in prose, cannot
+        // turn an entire section between rules into invisible metadata.
+        let mapping = line.split_once(':').is_some_and(|(key, value)| {
+            !key.trim().is_empty()
+                && !key.starts_with([' ', '\t', '-'])
+                && (value.is_empty() || value.starts_with(char::is_whitespace))
+        });
+        // Existing notebooks also use assignment-style metadata (key=value).
+        let assignment = line.split_once('=').is_some_and(|(key, value)| {
+            !key.trim().is_empty()
+                && !value.trim().is_empty()
+                && key
+                    .trim()
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        });
+        if !mapping && !assignment {
+            return None;
+        }
+        property = true;
+    }
+    None
+}
+
+fn events(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
+    let offset = frontmatter_end(text).unwrap_or_default();
+    let metadata = (offset > 0).then(|| {
+        let kind = pulldown_cmark::MetadataBlockKind::YamlStyle;
+        [
+            (Event::Start(Tag::MetadataBlock(kind)), 0..offset),
+            (Event::End(TagEnd::MetadataBlock(kind)), 0..offset),
+        ]
+    });
+    let body = Parser::new_ext(&text[offset..], options())
+        .into_offset_iter()
+        .map(move |(event, range)| (event, range.start + offset..range.end + offset));
+    metadata.into_iter().flatten().chain(body)
 }
 
 struct Positions(Vec<usize>);
@@ -242,7 +306,7 @@ pub fn catalog(text: &str) -> Catalog {
         return result;
     }
     let mut skip_until = 0;
-    for (event, r) in Parser::new_ext(text, options()).into_offset_iter() {
+    for (event, r) in events(text) {
         if r.start < skip_until {
             continue;
         }
@@ -415,6 +479,20 @@ fn text_style(tag: &str) -> Option<(&'static str, &str)> {
     }
 }
 
+fn coverage(mut ranges: Vec<Range<usize>>) -> impl Fn(usize) -> bool {
+    ranges.sort_unstable_by_key(|r| r.start);
+    // Closing a nested span must not end the surrounding exclusion.
+    let mut covered_end = 0;
+    for range in &mut ranges {
+        covered_end = covered_end.max(range.end);
+        range.end = covered_end;
+    }
+    move |start| {
+        let i = ranges.partition_point(|r| r.start <= start);
+        i > 0 && start < ranges[i - 1].end
+    }
+}
+
 pub fn parse(text: &str) -> Document {
     let pos = Positions::new(text);
     let mut doc = Document::default();
@@ -430,13 +508,15 @@ pub fn parse(text: &str) -> Document {
         }
     };
     let mut excluded: Vec<Range<usize>> = vec![];
+    let mut struck = Vec::new();
     let mut sections: Vec<usize> = vec![];
     let mut list_depth = 0;
     let mut open_spans = Vec::new();
+    let mut underlines = Vec::new();
     let mut styles = Vec::new();
     let mut emphasis = Vec::new();
     let mut heading = FirstHeading::default();
-    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
+    for (event, range) in events(text) {
         heading.push(&event);
         let a = range.start;
         let b = trimmed_end(text, &range);
@@ -448,6 +528,18 @@ pub fn parse(text: &str) -> Document {
             ..Default::default()
         };
         match event {
+            Event::InlineHtml(_) if raw.eq_ignore_ascii_case("<u>") => {
+                underlines.push((a, b));
+                excluded.push(range);
+            }
+            Event::InlineHtml(_) if raw.eq_ignore_ascii_case("</u>") => {
+                if let Some((start, body)) = underlines.pop()
+                    && body < a
+                {
+                    styles.push((start, body, a, b, "underline", ""));
+                }
+                excluded.push(range);
+            }
             Event::InlineHtml(_) if raw.starts_with("<span ") || raw == "<span>" => {
                 // Even an unstyled span must consume its own closing tag.
                 open_spans.push((a, b, text_style(raw)));
@@ -463,12 +555,7 @@ pub fn parse(text: &str) -> Document {
             Event::Start(Tag::List(_)) => list_depth += 1,
             Event::End(TagEnd::List(_)) => list_depth -= 1,
             Event::Start(Tag::MetadataBlock(_)) if a == 0 => {
-                let end = range.end
-                    + if text[range.end..].starts_with("\r\n") {
-                        2
-                    } else {
-                        usize::from(text[range.end..].starts_with('\n'))
-                    };
+                let end = range.end;
                 read_fields(&text[a..end], a, &pos, &mut doc);
                 doc.blocks.push(block("meta", end));
                 excluded.push(range);
@@ -654,7 +741,9 @@ pub fn parse(text: &str) -> Document {
                 };
                 if b >= a + 2 * size {
                     emphasis.push((style, a, b, size));
-                    if matches!(style, "sub" | "sup" | "strike") {
+                    if style == "strike" {
+                        struck.push(range);
+                    } else if matches!(style, "sub" | "sup") {
                         excluded.push(range);
                     }
                 }
@@ -724,18 +813,11 @@ pub fn parse(text: &str) -> Document {
             _ => (),
         }
     }
-    excluded.sort_unstable_by_key(|r| r.start);
-    // Flatten nested exclusions so a closing inline span doesn't prematurely
-    // end a containing block's exclusion.
-    let mut covered_end = 0;
-    for range in &mut excluded {
-        covered_end = covered_end.max(range.end);
-        range.end = covered_end;
-    }
-    let allowed = |start| {
-        let i = excluded.partition_point(|r| r.start <= start);
-        i == 0 || excluded[i - 1].end <= start
-    };
+    // A highlight can be nested inside a strike. Continue to skip
+    // calculations, script notation and tags in struck text.
+    let excluded = coverage(excluded);
+    let struck = coverage(struck);
+    let allowed = |start| !excluded(start) && !struck(start);
     let arithmetic = crate::math::annotate(text, allowed, &mut span);
     let operator = |i| {
         let n = arithmetic.partition_point(|r| r.start <= i);
@@ -770,7 +852,7 @@ pub fn parse(text: &str) -> Document {
     // literal spans, escaped markers, and Setext heading underlines.
     let mut opening = None;
     for (i, _) in text.match_indices("==") {
-        if !allowed(i)
+        if excluded(i)
             || (i > 0 && matches!(text.as_bytes()[i - 1], b'=' | b'\\'))
             || text.as_bytes().get(i + 2) == Some(&b'=')
         {
@@ -824,6 +906,14 @@ pub fn parse(text: &str) -> Document {
 mod tests {
     use super::*;
     #[test]
+    fn inline_underline_keeps_offsets_and_ignores_literals() {
+        let doc = parse("🪴 <u>**one**</u> and <U>two</U> \x60<u>literal</u>\x60 <u>unfinished");
+        let marks: Vec<_> = doc.spans.iter().filter(|s| s.kind == "underline").collect();
+        assert_eq!(marks.len(), 2);
+        assert_eq!((marks[0].start, marks[0].end), (3, 17));
+        assert!(doc.spans.iter().any(|s| s.kind == "bold"));
+    }
+    #[test]
     fn inline_text_styles_are_balanced_and_portable() {
         let s = "# <span style=\"color:#18ADf0\"><span style=\"font-family:'Avenir Next'\">**💎 Stone**</span></span>\n";
         let doc = parse(s);
@@ -855,6 +945,52 @@ mod tests {
                 "{raw}"
             );
         }
+    }
+    #[test]
+    fn horizontal_rules_inside_a_note_never_hide_markdown() {
+        for prefix in [
+            "",
+            "---\nemoji: 🪨\n---\n",
+            "---\r\nstatus: Open\r\n...\r\n",
+        ] {
+            let note =
+                format!("{prefix}Intro\n\n---\n# Section\n- **Item** [[Note]] #blue\n\n---\nEnd");
+            let doc = parse(&note);
+            assert_eq!(note_title(&note).as_deref(), Some("Section"));
+            assert_eq!(doc.title.as_deref(), Some("Section"));
+            assert_eq!(doc.fields.len(), usize::from(!prefix.is_empty()));
+            assert_eq!(doc.spans.iter().filter(|s| s.kind == "rule").count(), 2);
+            assert!(doc.spans.iter().any(|s| s.kind == "bold"));
+            assert_eq!(
+                doc.headings[0].start,
+                note[..note.find("# Section").unwrap()]
+                    .encode_utf16()
+                    .count()
+            );
+            let index = catalog(&note);
+            assert_eq!(index.links, ["Note"]);
+            assert!(
+                index
+                    .properties
+                    .contains(&(String::new(), "blue".to_owned()))
+            );
+        }
+        assert_eq!(parse("---\n## Section\n\n---\n").headings.len(), 1);
+        for section in [
+            "https://example.org/wiki?a=b",
+            "# Calendar\n\nMeet at 12:30.",
+            "Paragraph\n\nNote: text",
+            "Important: read this\n\n- **One**\n- **Two**\n\nEnd",
+        ] {
+            let source = format!("---\n{section}\n\n---\n");
+            let doc = parse(&source);
+            assert!(!doc.blocks.iter().any(|b| b.kind == "meta"), "{section}");
+            assert!(catalog(&source).properties.is_empty());
+            assert_eq!(doc.spans.iter().filter(|s| s.kind == "rule").count(), 2);
+        }
+        let metadata = "---\n# comment\nname: Démo\ntags:\n- alpha\n- beta\n---\n# Title";
+        assert_eq!(parse(metadata).fields.len(), 2);
+        assert_eq!(note_title(metadata).as_deref(), Some("Title"));
     }
     #[test]
     fn note_name_uses_the_first_document_heading() {
@@ -981,6 +1117,18 @@ mod tests {
         assert_eq!(marks.len(), 1);
         assert_eq!(marks[0].arg, "green");
         assert_eq!(marks[0].start, source.find("==green").unwrap());
+    }
+    #[test]
+    fn highlight_and_strike_nest_in_either_order_but_code_stays_literal() {
+        let doc = parse("- ~~==blue:One==~~\n- ==pink:~~Two~~==\n- ~~`==literal==`~~");
+        let colors: Vec<_> = doc
+            .spans
+            .iter()
+            .filter(|s| s.kind == "highlight")
+            .map(|s| s.arg.as_str())
+            .collect();
+        assert_eq!(colors, ["blue", "pink"]);
+        assert_eq!(doc.spans.iter().filter(|s| s.kind == "strike").count(), 3);
     }
     #[test]
     fn highlights_can_include_line_breaks_and_equations() {

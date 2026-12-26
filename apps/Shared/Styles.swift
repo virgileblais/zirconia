@@ -31,6 +31,41 @@ import ZirconiaShared
     }
 #endif
 
+/// Ask TextKit for the usable line width on every layout pass, including
+/// after a resize, zoom, or a change in the space left by Properties.
+private final class HorizontalRule: NSTextAttachment {
+    private let baseline: CGFloat
+
+    init(font: NoteFont) {
+        baseline = floor(font.capHeight / 2)
+        super.init(data: nil, ofType: nil)
+        let size = CGSize(width: 1, height: 1)
+        #if os(macOS)
+            image = NSImage(size: size, flipped: false) { rect in
+                NSColor.tertiaryLabelColor.setFill()
+                rect.fill()
+                return true
+            }
+        #else
+            image = UIGraphicsImageRenderer(size: size).image { context in
+                UIColor.tertiaryLabel.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+            }
+            accessibilityLabel = "Horizontal rule"
+        #endif
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func attachmentBounds(
+        for textContainer: NSTextContainer?, proposedLineFragment line: CGRect,
+        glyphPosition position: CGPoint, characterIndex index: Int
+    ) -> CGRect {
+        let padding = textContainer?.lineFragmentPadding ?? 0
+        let width = max(1, line.maxX - max(position.x, line.minX + padding) - padding)
+        return CGRect(x: 0, y: baseline, width: width, height: 1)
+    }
+}
+
 enum CodeInk {
     // Regex passes are confined to visible plain-text ranges or a single fence.
     // Strings and comments have precedence over keyword and number matches.
@@ -89,6 +124,9 @@ struct EditorStyle {
     var size: CGFloat
     var live: Bool
     var body: NoteFont { live ? .systemFont(ofSize: size) : .monospacedSystemFont(ofSize: size - 2, weight: .regular) }
+    var code: [NSAttributedString.Key: Any] {
+        [.font: NoteFont.monospacedSystemFont(ofSize: size - 2, weight: .regular), .backgroundColor: NoteInk.subtle]
+    }
     var typing: [NSAttributedString.Key: Any] {
         let p = NSMutableParagraphStyle()
         p.lineSpacing = live ? 4 : 3
@@ -168,6 +206,7 @@ struct EditorStyle {
                 if editing { ink(.secondaryLabelColor) }
             case "italic": trait(.italicFontMask)
             case "bold": trait(.boldFontMask)
+            case "underline": t.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
             case "strike": t.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
             case "checked" where live:
                 ink(.secondaryLabelColor)
@@ -201,6 +240,8 @@ struct EditorStyle {
                         range: range)
                 #endif
             case "mathMarker": ink(.secondaryLabelColor)
+            case "rule" where !editing && range.length == 1:
+                t.addAttribute(.attachment, value: HorizontalRule(font: body), range: range)
             case "blockID", "rule": ink(.tertiaryLabelColor)
             case "sub", "sup":
                 if live && !editing {
@@ -254,8 +295,7 @@ struct EditorStyle {
                     trait(.italicFontMask)
                 }
             case "code", "codeblock":
-                font(.monospacedSystemFont(ofSize: size - 2, weight: .regular))
-                t.addAttribute(.backgroundColor, value: NoteInk.subtle, range: range)
+                t.addAttributes(code, range: range)
                 if span.kind == "codeblock" {
                     CodeInk.color(t, range: range, language: span.arg)
                 } else {

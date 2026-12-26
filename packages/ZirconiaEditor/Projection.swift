@@ -45,31 +45,42 @@ extension Markdown {
     // both wrappers. A partial word or a selection of just a marker is exact.
     package func includingFormatting(_ selection: NSRange) -> NSRange {
         guard selection.length > 0 else { return selection }
-        var starts = [Int: Int]()
-        var ends = [Int: Int]()
-        var wrappers = [NSRange]()
-        for span in spans {
+        return SelectionFormatting(selection, in: self, inlineOnly: false).range
+    }
+}
+
+struct SelectionFormatting {
+    let range: NSRange
+    private(set) var opens = [Int: Int]()
+    private(set) var closes = [Int: Int]()
+    private(set) var wrappers = [Span]()
+
+    init(_ selection: NSRange, in model: Markdown, inlineOnly: Bool) {
+        for span in model.spans {
             if span.kind == "hide" {
-                starts[span.start] = max(starts[span.start] ?? span.start, span.end)
-                ends[span.end] = min(ends[span.end] ?? span.end, span.start)
+                opens[span.start] = max(opens[span.start] ?? span.start, span.end)
+                closes[span.end] = min(closes[span.end] ?? span.end, span.start)
             } else if span.end > selection.location && span.start < selection.end {
                 switch span.kind {
-                case "heading", "bold", "italic", "strike", "sub", "sup", "highlight", "font", "textColor",
-                    "code", "codeblock", "link", "quote":
-                    wrappers.append(span.range)
+                case "heading", "codeblock", "quote":
+                    if !inlineOnly { wrappers.append(span) }
+                case "bold", "italic", "underline", "strike", "sub", "sup", "highlight", "font", "textColor",
+                    "code", "link":
+                    wrappers.append(span)
                 default: break
                 }
             }
         }
         var result = selection
-        for wrapper in wrappers.sorted(by: { $0.length < $1.length }) {
-            let start = starts[wrapper.location] ?? wrapper.location
-            let end = ends[wrapper.end] ?? wrapper.end
+        wrappers.sort { $0.range.length < $1.range.length }
+        for wrapper in wrappers {
+            let start = opens[wrapper.start] ?? wrapper.start
+            let end = closes[wrapper.end] ?? wrapper.end
             if start < end && result.location <= start && end <= result.end {
-                result = NSUnionRange(result, wrapper)
+                result = NSUnionRange(result, wrapper.range)
             }
         }
-        return result
+        range = result
     }
 }
 
@@ -116,8 +127,7 @@ package struct Projection {
                 switch span.kind {
                 case "hide", "blockID", "mathMarker": replacement = ""
                 case "bullet": replacement = "•"
-                case "task": replacement = "\u{fffc}"
-                case "rule": replacement = "───────────────────────────"
+                case "task", "rule": replacement = "\u{fffc}"
                 default: continue
                 }
                 edits.append(Change(span.range, replacement, span.kind))

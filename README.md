@@ -1,4 +1,4 @@
-# Zirconia 4.2.1
+# Zirconia 4.3.0
 
 Zirconia is a native editor for Mac, iPhone and iPad. Open folders of Markdown, code, documents, recordings and 3D models. Write directly in your files, open several notes in tabs, and follow links into individual paragraphs, table cells or moments in a recording.
 
@@ -8,9 +8,17 @@ The Mac window uses an AppKit toolbar and a resizable, floating Liquid Glass sid
 
 Open **View → Customize Toolbar…** and drag buttons, dividers or spacers from the panel to the formatting bar. Drag items along the bar to reorder them or drag them off to remove them. Right-click a file or folder and choose **Change Icon… → Choose Image…** to give it an SVG, PNG or another image supported by macOS.
 
+## New in 4.3.0
+
+- Double-click a name or value in **Properties** to edit front matter in Live. Double-click a file or folder name in the sidebar to rename it. Renaming a new untitled note also gives it a heading.
+- Underline text with **⌘U**. Select several list items to apply or remove a style in one step. Bullets and checkboxes stay clear of strikethrough.
+- Drag a table border to resize a row or column. Double-click a border to fit its contents.
+- To silence invalid actions, turn off **Play a sound for invalid actions** in **Zirconia → Settings…**.
+- Live uses the full text width for horizontal rules and keeps rendering the sections between them. Scrolling and editing Mermaid source keep the surrounding text steady.
+
 ## New in 4.2.1
 
-- **Live** displays YAML front matter in a separate Liquid Glass **Properties** panel on the right. Select values to copy them, scroll through long lists, or switch to **Raw** to edit the YAML.
+- **Live** displays YAML front matter in a separate Liquid Glass **Properties** panel on the right. Select values to copy them or scroll through long lists independently of the note.
 - **Quick Open** (⌘P) searches inside documents. Filename and path matches appear first, followed by matching excerpts. Select a content result to jump to the match.
 - The sidebar field now reads **Search**. Press **⇧⌘F** to focus it.
 
@@ -46,7 +54,7 @@ Changes write automatically. The [writing guide](docs/Notes.md) covers naming, k
 
 ## Install or update on macOS
 
-Quit Zirconia. Open `Zirconia-4.2.1.dmg` and drag **Zirconia** onto **Applications**. Choose **Replace** if Finder asks, then eject the disk image and open Zirconia from Applications.
+Quit Zirconia. Open `Zirconia-4.3.0.dmg` and drag **Zirconia** onto **Applications**. Choose **Replace** if Finder asks, then eject the disk image and open Zirconia from Applications.
 
 ## Build for iPhone and iPad
 
@@ -83,11 +91,11 @@ open Zirconia.xcworkspace
 
 Select the **ZirconiaMac** scheme to run the editor or **SharedTests** to run the shared suite. To build the installer directly from the terminal, run `make package`.
 
-The first packaging run uses Xcode’s Python to download the hash-pinned installer tools into `build/dmg-tools`. They run only during packaging. The build creates `Zirconia-4.2.1.dmg` and `Zirconia-4.2.1.zip` under `build/release`, each with a `.sha256` checksum and an unversioned copy. It mounts the DMG read-only without opening Finder and checks the app, signature, Applications shortcut and icon layout.
+The first packaging run uses Xcode’s Python to download the hash-pinned installer tools into `build/dmg-tools`. They run only during packaging. The build creates `Zirconia-4.3.0.dmg` and `Zirconia-4.3.0.zip` under `build/release`, each with a `.sha256` checksum and an unversioned copy. It mounts the DMG read-only without opening Finder and checks the app, signature, Applications shortcut and icon layout.
 
 The app is built for the host architecture and uses an ad hoc signature. Distribution to other Macs may require Developer ID signing and notarization.
 
-The 4.2.1 package was built for Apple silicon on macOS 27.2.1, Xcode 27.3 and the official Rust 1.99.1 compiler and standard library. Use a Rust distribution whose standard library supports the macOS 26 deployment target. The build host's Homebrew Rust package targets macOS 27. Running on macOS 26 remains unverified.
+The 4.3.0 build targets Apple silicon. The build host uses macOS 27.2.1, Xcode 27.3 and the official Rust 1.99.1 compiler and standard library. Use a Rust distribution whose standard library supports the macOS 26 deployment target. The build host's Homebrew Rust package targets macOS 27. Running on macOS 26 remains unverified.
 
 | Command | What it does |
 | --- | --- |

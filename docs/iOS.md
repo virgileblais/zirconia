@@ -14,6 +14,7 @@ Tap the title of a note or the gem in the Files sidebar. **Open Folder** gives Z
 - Tap a line to edit its markup. **Done** returns to reading. The **…** menu switches between **Live** and **Raw**, folds headings and opens Find. Notes over 1 MiB stay editable in Raw.
 - Tap the title and open **File Details** for properties, outline, backlinks and the path inside the notebook. Tap a folder in the path to reveal it. **Edit Source** opens the YAML in Raw.
 - Swipe the formatting bar above the keyboard to reach more tools. **Customize Toolbar** lets you add, remove and reorder tools, dividers and spacers. Open **Settings** to adjust text size, appearance or Trash confirmation.
+- Use **Underline** or press **⌘U** on a hardware keyboard. Formatting a selection across list items leaves their markers intact. Repeat the same command to remove the style.
 - In **…**, use **Zoom In** and **Zoom Out** to resize text in this window. **Reset Zoom** restores your preferred text size. After you zoom an image or turn a model, the same controls apply to that preview until you return to editing text. With a keyboard, use **⌘=**, **⌘−** and **⌘0**.
 - Press **⌥⌘0** to turn a heading or list item into a paragraph. In plain text and code files, **… → Copy Link to Selection** copies a link to the selected text or the current line.
 - Type `[[` for a note suggestion, `![[` for an embed or `12*8=` for a calculated answer. Tap a suggestion or accept it with Tab. Tap a task box to check it off.

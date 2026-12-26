@@ -156,6 +156,7 @@ extension Workspace {
         }
         action("Bold", "bold", "b") { $0.wrap("**") }
         action("Italic", "italic", "i") { $0.wrap("*") }
+        action("Underline", "underline", "u") { $0.wrap("<u>", "</u>") }
         action("Strikethrough", "strikethrough", "x", flags: [.command, .shift]) { $0.wrap("~~") }
         action("Highlight", "highlighter", "h", flags: [.command, .shift]) { $0.highlight() }
         action("Inline Code", "chevron.left.forwardslash.chevron.right", "e") { $0.wrap("`") }

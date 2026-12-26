@@ -38,12 +38,37 @@ import ZirconiaStorage
         try wait(for: "the file tree") { self.tree.numberOfRows == 5 }
         app.nav.expandFolders(["A"])
         try wait(for: "the expanded folder") { self.tree.numberOfRows == 6 }
+        try testDoubleClickRename()
         try testRangeSelection()
         try testMoves()
         try testClipboard()
         try testCreationHistory()
         try testCreationSafety()
+        try testUntitledRename()
+        try testPropertySave()
+        testInvalidActions()
         print("File tree checks passed")
+    }
+
+    private func testDoubleClickRename() throws {
+        for path in ["A/Child.md", "A", "C.md"] {
+            let row = app.nav.row(for: path)!
+            let cell = tree.view(atColumn: 0, row: row, makeIfNecessary: true) as! FileRow
+            cell.layoutSubtreeIfNeeded()
+            let point = NSPoint(x: cell.name.frame.minX + 3, y: cell.name.frame.midY)
+            let doubleClick = NSEvent.mouseEvent(
+                with: .leftMouseDown, location: cell.convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: app.window.windowNumber,
+                context: nil, eventNumber: 2, clickCount: 2, pressure: 1)!
+            tree.mouseDown(with: doubleClick)
+            guard app.nav.renamingPath == path, let editor = app.window.firstResponder as? NSTextView,
+                editor.isFieldEditor
+            else { throw AppError("Double-click did not edit \(path)") }
+            precondition(
+                editor.string.slice(editor.selectedRange()) == path.ns.lastPathComponent.ns.deletingPathExtension)
+            app.nav.cancelRename()
+            precondition(!app.nav.isRenaming && exists(path))
+        }
     }
 
     private func mouse(_ type: NSEvent.EventType, at path: String, shift: Bool = false) -> NSEvent {
@@ -229,6 +254,72 @@ import ZirconiaStorage
         precondition(editor.source.hasSuffix("Before") && exists("Moved"))
         app.undo(redo: true)
         precondition(editor.source.hasSuffix("After"))
+    }
+
+    private func testUntitledRename() throws {
+        precondition(app.use(directory, blank: true))
+        app.create(in: "")
+        try wait(for: "the untitled file") { self.app.loaded && self.app.current == "untitled-1.md" }
+        app.rename(Entry(path: app.current), to: "test.md")
+        precondition(app.current == "test.md" && app.editor.source == "# Test" && app.flush())
+        precondition((try? Data(contentsOf: url("test.md"))) == Data("# Test".utf8))
+        app.undo(redo: false)
+        precondition(app.editor.source == "# " && app.flush())
+        app.undo(redo: true)
+        precondition(app.editor.source == "# Test" && app.flush())
+
+        let yaml = "---\r\ntags: [a]\r\n---\r\n"
+        try files.createDirectory(at: url("Titles"), withIntermediateDirectories: false)
+        for (index, example) in [
+            (yaml + "Body", yaml + "# API Notes\r\n\r\nBody"), ("# My Heading\n", "# My Heading\n"),
+            ("# \nBody\n", "# API Notes\nBody\n"), ("", "# API Notes\n\n"),
+        ].enumerated() {
+            let path = "Titles/untitled-\(index).md"
+            try Data(example.0.utf8).write(to: url(path))
+            app.rename(Entry(path: path), to: "API-notes")
+            precondition((try? Data(contentsOf: url("Titles/API-notes.md"))) == Data(example.1.utf8))
+            try files.removeItem(at: url("Titles/API-notes.md"))
+        }
+        app.create(in: "")
+        app.rename(Entry(path: "untitled-1.md"), to: "Exact Name")
+        try wait(for: "the newly renamed title") {
+            self.app.loaded && self.app.current == "Exact Name.md" && self.app.editor.source == "# Exact Name"
+        }
+        precondition(app.flush() && exists("Exact Name.md"))
+    }
+
+    private func testPropertySave() throws {
+        let source = "---\nname: 'Alice'\n---\n# Book\n\nText"
+        try Data(source.utf8).write(to: url("Book.md"))
+        app.open("Book.md")
+        try wait(for: "the properties panel") { self.app.loaded && self.app.editor.frontmatter != nil }
+        let field = try ViewChecks.editProperty("Alice", in: app.editor)
+        field.insertText("Bob", replacementRange: field.selectedRange())
+        precondition(app.flush())
+        precondition(
+            (try? Data(contentsOf: url("Book.md"))) == Data(source.replacingOccurrences(of: "Alice", with: "Bob").utf8))
+        app.undo(redo: false)
+        precondition(app.flush() && (try? Data(contentsOf: url("Book.md"))) == Data(source.utf8))
+    }
+
+    private func testInvalidActions() {
+        let settings = manager.settings
+        let editor = app.editor
+        let text = editor.text
+        let before = editor.source
+        let backward = #selector(NSResponder.deleteBackward(_:))
+        let forward = #selector(NSResponder.deleteForward(_:))
+        precondition(settings.alertSounds.state == .on && text.playAlertSounds)
+        settings.alertSounds.performClick(nil)
+        precondition(!manager.prefs.playAlertSounds && !text.playAlertSounds)
+        text.setSelectedRange(NSRange(location: 0, length: 0))
+        precondition(editor.textView(text, doCommandBy: backward) && !editor.textView(text, doCommandBy: forward))
+        precondition(!editor.textView(text, shouldChangeTextIn: text.selectedRange(), replacementString: "\0"))
+        text.setSelectedRange(NSRange(location: text.string.units, length: 0))
+        precondition(editor.textView(text, doCommandBy: forward) && !editor.textView(text, doCommandBy: backward))
+        precondition(editor.source == before)
+        settings.alertSounds.performClick(nil)
+        precondition(text.playAlertSounds && !editor.textView(text, doCommandBy: forward))
     }
 
     private func testCreationSafety() throws {

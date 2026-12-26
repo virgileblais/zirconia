@@ -31,6 +31,7 @@ class InlineContent: HoverPanel {
 
 final class NoteTextView: NSTextView {
     weak var editor: SourceEditor?
+    var playAlertSounds: Bool { ((window?.delegate as? Workspace)?.prefs ?? .standard).playAlertSounds }
     static let attachmentTypes: [NSPasteboard.PasteboardType] = [
         .fileURL, .init(UTType.gif.identifier), .init(UTType.webP.identifier), .png,
         .init(UTType.jpeg.identifier), .init(UTType.heic.identifier), .tiff,
@@ -54,6 +55,7 @@ final class NoteTextView: NSTextView {
     }
 
     override func copy(_ sender: Any?) {
+        if selectedRange().length == 0 && !playAlertSounds { return }
         guard let editor, selectedRange().length > 0 else {
             super.copy(sender)
             return
@@ -61,6 +63,7 @@ final class NoteTextView: NSTextView {
         editor.transferSelection(to: .general, cut: false)
     }
     override func cut(_ sender: Any?) {
+        if selectedRange().length == 0 && !playAlertSounds { return }
         guard let editor, selectedRange().length > 0 else {
             super.cut(sender)
             return
@@ -105,13 +108,17 @@ final class NoteTextView: NSTextView {
         {
             return
         }
-        if let string = NSPasteboard.general.string(forType: .string) {
-            super.insertText(
-                string.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\0", with: ""),
-                replacementRange: selectedRange())
-        } else {
-            super.pasteAsPlainText(sender)
-        }
+        pasteAsPlainText(sender)
+    }
+    override func pasteAsPlainText(_ sender: Any?) {
+        if !pasteText(from: .general) { super.pasteAsPlainText(sender) }
+    }
+    func pasteText(from board: NSPasteboard) -> Bool {
+        guard let string = board.string(forType: .string) else { return false }
+        let text = string.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\0", with: "")
+        if isEditable, let editor, editor.pasteListItem(text, replacing: editor.sourceSelection) { return true }
+        super.insertText(text, replacementRange: selectedRange())
+        return true
     }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         if editor?.markdown == true && sender.draggingPasteboard.availableType(from: Self.attachmentTypes) != nil {
@@ -183,7 +190,13 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
     }
     private(set) var projection = Projection(source: "", model: Markdown(), live: false, active: nil, folded: [])
     private(set) var folds = Set<Int>()
-    private(set) var large = false
+    private(set) var large = false {
+        didSet {
+            // Estimated line heights make the document grow during momentum
+            // scrolling. Reserve lazy layout for oversized source-only files.
+            if large != oldValue { text.layoutManager?.allowsNonContiguousLayout = large }
+        }
+    }
     var fontSize: CGFloat = 16.5
     var fullWidth = false { didSet { if oldValue != fullWidth { needsLayout = true } } }
     var sourceSelection: NSRange {
@@ -201,6 +214,7 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
 
     private var editingLine: NSRange?
     private var continuedHeading: (line: Int, level: Int)?
+    private var editingCode: NSRange?
     private var updating = false
     private(set) var revision = 0
     private var parsed = 0
@@ -225,7 +239,7 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         let container = NSTextContainer(containerSize: NSSize(width: 640, height: CGFloat.greatestFiniteMagnitude))
         storage.addLayoutManager(layout)
         layout.addTextContainer(container)
-        layout.allowsNonContiguousLayout = true
+        layout.allowsNonContiguousLayout = false
         layout.usesFontLeading = true
         container.widthTracksTextView = true
         container.lineFragmentPadding = 0
@@ -336,6 +350,9 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         super.layout()
         guard bounds.width > 0, !updating else { return }
         let changed = setInsets()
+        if changed, !large, let container = text.textContainer {
+            text.layoutManager?.ensureLayout(for: container)
+        }
         let resizedMedia = abs(lastMediaHeight - viewportHeight) > 1 && embeds.contains { $0 is EmbedWidget }
         if (changed && !activeBlocks.isEmpty) || resizedMedia {
             repaint?.cancel()
@@ -362,8 +379,21 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         // Body edits reparse the note. Keep the card's scroll and text selection
         // intact when the front matter itself has not changed.
         guard frontmatter?.header != header else { return }
+        let top = frontmatter?.values.visibleRect.minY ?? 0
         frontmatter?.removeFromSuperview()
         let card = FrontmatterPanel(header: header, fields: model.fields)
+        card.pendingTop = top
+        card.onNotice = { [weak self] message in self?.onNotice?(message) }
+        card.onEdit = { [weak self, weak card] patch in
+            guard let self, let card, self.frontmatter === card,
+                self.source.utf8.starts(with: card.header.utf8)
+            else { return }
+            var selection = self.sourceSelection
+            if selection.location >= patch.range.end {
+                selection.location += patch.text.units - patch.range.length
+            }
+            self.replace(patch.range, with: patch.text, select: selection, reveal: false)
+        }
         frontmatter = card
         addSubview(card)
         needsLayout = true
@@ -375,7 +405,8 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         let w = max(100, scroll.contentSize.width)
         let horizontal = fullWidth ? 22 : max(w < 560 ? 22 : 42, (w - (live ? 760 : 980)) / 2)
         let next = max(60, w - 2 * horizontal)
-        text.textContainerInset = NSSize(width: floor(horizontal), height: live ? 23 : 19)
+        let inset = NSSize(width: floor(horizontal), height: live ? 23 : 19)
+        if text.textContainerInset != inset { text.textContainerInset = inset }
         let changed = abs(lastWidth - next) > 1
         lastWidth = next
         return changed
@@ -384,7 +415,7 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
     private var style: EditorStyle { EditorStyle(size: fontSize, live: live) }
 
     func setLive(_ value: Bool) {
-        guard markdown else { return }
+        guard markdown, frontmatter?.finishEditing() != false else { return }
         suggestions.dismiss()
         if large && value {
             onNotice?("Live view is paused above 1 MiB. You can still edit the Markdown source.")
@@ -547,14 +578,15 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         let shown = projection.visibleRange(raw).clamped(to: attributed.length)
         text.setSelectedRange(shown)
         setTypingStyle(at: raw.location)
-        // TextKit can lay out ordinary documents incrementally. Embedded views
-        // need actual glyph positions, so complete layout only in that case.
-        if !large, !placements.isEmpty, let manager = text.layoutManager, let container = text.textContainer {
+        // Establish the full scroll range before the first scroll event.
+        if !large, let manager = text.layoutManager, let container = text.textContainer {
             manager.ensureLayout(for: container)
             timing.mark("Layout text")
-            let height = ceil(manager.usedRect(for: container).maxY + 2 * text.textContainerInset.height + 44)
-            text.setFrameSize(
-                NSSize(width: max(1, scroll.contentSize.width), height: max(height, viewportHeight)))
+            if !placements.isEmpty {
+                let height = ceil(manager.usedRect(for: container).maxY + 2 * text.textContainerInset.height + 44)
+                text.setFrameSize(
+                    NSSize(width: max(1, scroll.contentSize.width), height: max(height, viewportHeight)))
+            }
             for (i, widget, size) in placements {
                 let glyph = manager.glyphIndexForCharacter(at: i)
                 let rect = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
@@ -630,7 +662,13 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
     private func setTypingStyle(at caret: Int) {
         continuedHeading = nil
         var attributes = style.typing
-        if live,
+        editingCode =
+            live
+            ? model.spans.first { $0.kind == "codeblock" && $0.start <= caret && caret <= $0.end }?.range
+            : nil
+        if editingCode != nil {
+            attributes.merge(style.code) { _, new in new }
+        } else if live,
             let heading = model.headings.first(where: {
                 $0.start <= caret && (caret < $0.body || (caret == $0.body && editingLine?.location == $0.start))
             })
@@ -657,6 +695,14 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         var visible = projection.visibleRange(line).clamped(to: storage.length)
         let body = style.typing
         var next = body
+        // A full parse arrives after the key event. Keep the inserted glyphs
+        // and their line breaks in the same font throughout that interval.
+        if let editingCode, editingCode.includes(line.location) {
+            next.merge(style.code) { _, new in new }
+            storage.addAttributes(style.code, range: inserted.clamped(to: storage.length))
+            text.typingAttributes = next
+            return
+        }
         storage.beginEditing()
         // A newline typed at the end of a heading can inherit its font.
         // Normalize just the line breaks bordering this edit, including the
@@ -696,7 +742,7 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         if updating { return false }
         guard let replacementString else { return true }
         guard !replacementString.utf8.contains(0) else {
-            NSSound.beep()
+            if text.playAlertSounds { NSSound.beep() }
             return false
         }
         pendingChange = (affectedCharRange, replacementString)
@@ -875,6 +921,13 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
     }
 
     private func shiftSourceMarkers(_ range: NSRange, by delta: Int) {
+        if let code = editingCode {
+            if range.location >= code.location && range.end <= code.end {
+                editingCode = NSRange(location: code.location, length: code.length + delta)
+            } else {
+                editingCode = nil
+            }
+        }
         for (id, position) in attachmentPositions {
             if range.end <= position.location {
                 attachmentPositions[id] = NSRange(location: position.location + delta, length: position.length)
@@ -1100,6 +1153,19 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
             if suggestions.handle(commandSelector) { return true }
             if commandSelector == #selector(NSResponder.insertBacktab(_:)) { return indentList(outdent: true) }
             if commandSelector == #selector(NSResponder.insertTab(_:)) { return indentList(outdent: false) }
+        }
+        // NSTextView beeps directly for certain boundary commands, before
+        // the application gets a chance to handle an unclaimed key.
+        if !text.hasMarkedText() && !text.playAlertSounds {
+            let selection = text.selectedRange()
+            switch commandSelector {
+            case #selector(NSResponder.cancelOperation(_:)): return true
+            case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteWordBackward(_:)):
+                return selection.end == 0
+            case #selector(NSResponder.deleteForward(_:)), #selector(NSResponder.deleteWordForward(_:)):
+                return selection.location == storage.length
+            default: break
+            }
         }
         guard commandSelector == #selector(NSResponder.insertNewline(_:)), !text.hasMarkedText() else { return false }
         return continueLine()

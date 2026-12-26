@@ -19,17 +19,19 @@ private final class TreeNode: NSObject {
 
 private final class FileOutline: NSOutlineView {
     var openTab: ((String) -> Void)?
+    var rename: ((Entry) -> Void)?
     private weak var rangeAnchor: TreeNode?
 
-    // row(at:) includes both source-list gutters and the indentation before a
-    // nested item. Only the cell and a folder's disclosure control are targets.
+    // The source-list highlight includes the indentation, icon padding and
+    // trailing space outside frameOfCell. Exclude only its actual gutters.
     func nodeHit(at locationInWindow: NSPoint) -> (row: Int, disclosure: Bool)? {
         let point = convert(locationInWindow, from: nil)
         guard !isHiddenOrHasHiddenAncestor, visibleRect.contains(point) else { return nil }
         let row = row(at: point)
         guard row >= 0 else { return nil }
-        if frameOfCell(atColumn: 0, row: row).contains(point) { return (row, false) }
-        return frameOfOutlineCell(atRow: row).contains(point) ? (row, true) : nil
+        let highlight = rect(ofRow: row).insetBy(dx: 10, dy: 0)
+        guard NSBezierPath(roundedRect: highlight, xRadius: 7, yRadius: 7).contains(point) else { return nil }
+        return (row, frameOfOutlineCell(atRow: row).contains(point))
     }
     @discardableResult func clearRange() -> Bool {
         guard numberOfSelectedRows > 1 else { return false }
@@ -46,10 +48,11 @@ private final class FileOutline: NSOutlineView {
         return true
     }
     override func mouseDown(with event: NSEvent) {
-        guard let end = nodeHit(at: event.locationInWindow)?.row else {
+        guard let hit = nodeHit(at: event.locationInWindow) else {
             clearRange()
             return
         }
+        let end = hit.row
         if event.modifierFlags.contains(.command) && tryOpenTab(end) { return }
         if event.modifierFlags.contains(.shift), selectedRow >= 0 {
             // Keep the original endpoint as the user extends, shrinks or
@@ -62,6 +65,15 @@ private final class FileOutline: NSOutlineView {
             return
         }
         rangeAnchor = nil
+        if event.clickCount == 2, !hit.disclosure, !event.modifierFlags.contains(.control),
+            let node = item(atRow: end) as? TreeNode,
+            let cell = view(atColumn: 0, row: end, makeIfNecessary: true) as? FileRow,
+            cell.name.bounds.contains(cell.name.convert(event.locationInWindow, from: nil))
+        {
+            selectRowIndexes(IndexSet(integer: end), byExtendingSelection: false)
+            rename?(node.entry)
+            return
+        }
         super.mouseDown(with: event)
     }
     override func otherMouseDown(with event: NSEvent) {
@@ -262,6 +274,7 @@ final class Navigator: Panel, NSOutlineViewDataSource, NSOutlineViewDelegate, NS
         tree.action = #selector(pick)
         tree.context = { [weak self] in self?.context?($0) }
         tree.openTab = { [weak self] in self?.openTab?($0) }
+        tree.rename = { [weak self] in self?.beginRename($0) }
         tree.onCopy = { [weak self] in self?.onCopy?($0, $1) }
         tree.canPaste = { [weak self] in self?.canPaste?() == true }
         tree.onPaste = { [weak self] in

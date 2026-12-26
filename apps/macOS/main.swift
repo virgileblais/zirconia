@@ -1,7 +1,7 @@
 import AppKit
 
 let delegate = AppDelegate()
-let app = NSApplication.shared
+let app = ZirconiaApplication.shared
 // New Window must stay independent even when the system prefers tabs.
 // Explicit New Tab commands use AppKit's native window groups.
 NSWindow.allowsAutomaticWindowTabbing = false

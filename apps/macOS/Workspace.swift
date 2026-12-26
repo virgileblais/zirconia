@@ -226,7 +226,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         setLive(current.supportsSourcePreview ? file != nil : !editor.live)
     }
     func setLive(_ on: Bool) {
-        commitFieldEdit()
+        guard commitFieldEdit() else { return }
         if current.supportsSourcePreview && loaded {
             if on != (file == nil) { open(current, record: false, asSource: !on) }
             view.mode.selectedSegment = file == nil ? 0 : 1
@@ -331,7 +331,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         let observed = file.url
         file.checkExternalChange { [weak self] changed in
             guard let self, self.file === file, file.url == observed, changed else { return }
-            self.commitFieldEdit()
+            guard self.commitFieldEdit() else { return }
             if self.edited || !FileManager.default.fileExists(atPath: file.url.path) {
                 self.reviewExternalChange()
             } else {
@@ -631,6 +631,12 @@ final class Workspace: NSObject, NSWindowDelegate {
         headingChanged = false
         headingOnDisk = heading
     }
+    func insertInitialHeading(_ patch: TextPatch) {
+        editor.replace(patch.range, with: patch.text, reveal: false)
+        // The user chose the filename explicitly. Don't slugify it on save.
+        resetHeading(editor.currentHeading)
+        _ = flush(updateName: false)
+    }
     private func applyHeading() {
         guard headingChanged, !edited, !saveBlocked, loaded, let file, editor.markdown,
             editor.path == current, !editor.text.hasMarkedText()
@@ -662,16 +668,18 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
     }
 
-    private func commitFieldEdit() {
+    private func commitFieldEdit() -> Bool {
+        guard editor.frontmatter?.finishEditing() != false else { return false }
         if let responder = window.firstResponder as? NSTextView, responder.isFieldEditor,
             responder.isDescendant(of: editor.text)
         {
             window.makeFirstResponder(editor.text)
         }
+        return true
     }
 
     @discardableResult func flush(updateName: Bool = true) -> Bool {
-        commitFieldEdit()
+        guard commitFieldEdit() else { return false }
         editor.finishCalculations()
         autoSave?.cancel()
         defer { if updateName { applyHeading() } }

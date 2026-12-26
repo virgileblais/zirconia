@@ -6,11 +6,11 @@
 
 Press **⌘N** and type a title into the first heading. A title of **Foo Bar** names the note **foo-bar.md**. In Live view, move the cursor into a line to see its Markdown. **⌘⇧E** switches the whole note between Live and Raw. Click a checked box to toggle it, or press Return to continue a list.
 
-Select text and try the highlighter. You can write ==blue:blue== or ==green:green== highlights, *italics*, **bold**, ~~strikeout~~, H~2~O and x^2^. Right-click the highlighter to change a color.
+Select text and try the highlighter. You can write ==blue:blue== or ==green:green== highlights, *italics*, **bold**, <u>underline</u>, ~~strikeout~~, H~2~O and x^2^. Right-click the highlighter to change a color.
 
-Open [[The color of light]] in Live view to see its front matter in the **Properties** panel on the right. Switch to Raw to edit it.
+Open [[The color of light]] in Live view to see its front matter in the **Properties** panel on the right. Double-click a name or value to edit it. Return saves the change and Escape cancels it.
 
-Choose **View → Customize Toolbar…** and drag a button, divider or spacer onto the formatting bar. Use Font or Text Color on a selection. The Mermaid button inserts a diagram in the note. Click a diagram to edit its source, then move the caret outside it to render it again.
+Choose **View → Customize Toolbar…** and drag a button, divider or spacer onto the formatting bar. Use Font or Text Color on a selection. Choose **Format → Insert Mermaid Diagram** to add a diagram to the note. Click a diagram to edit its source, then move the caret outside it to render it again.
 
 Type `12*8=` and press Tab to accept **96**. Define `speed = 12` on its own line, then type `speed*8=` on another. Changing `speed` updates accepted results.
 
@@ -34,6 +34,8 @@ For images, pinch or hold Shift and scroll. For models, scroll to zoom or click 
 ## Tables
 
 The first row below the header is row 1. Double-click a cell to edit it in place. Press Return to insert a row below it. Tab adds a column at the right edge. Double-click a row heading to name it. Drag across cells to select a rectangle and use **⌘X** or **⌘C** to cut or copy it. Drag a row number or a column heading to reorder the table. Paste cells from a spreadsheet with **⌘V**. The table menu includes sorting, Fill Down, Fill Right and conditional formatting. Relative references move with a filled formula. Use a dollar sign to keep a row fixed.
+
+Drag the edge of a row or column to resize it. Double-click the border to fit the contents.
 
 Open [[Prism study]] for a working table and an interactive 3D model.
 

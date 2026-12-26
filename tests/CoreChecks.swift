@@ -12,21 +12,183 @@ import ZirconiaStorage
             exit(1)
         }
     }
+    private static func testPropertyEditing() throws {
+        let header = "---\ntitle: 'Marie''s 🌻'  # name\nempty:\ntags: [a, b]\nowner:\n  name: Zoë\n---\n"
+        for separator in ["\n", "\r\n"] {
+            let source = header.replacingOccurrences(of: "\n", with: separator)
+            let fields = try Markdown.parse(source).fields
+            for (index, key, input, old, new) in [
+                (0, false, "Sam's ❤️", "'Marie''s 🌻'", "'Sam''s ❤️'"),
+                (1, false, "Filled", "empty:", "empty: Filled"), (2, false, "[a, c]", "[a, b]", "[a, c]"),
+                (3, false, "\n  name: Anne\n  age: 9", "  name: Zoë", "  name: Anne\(separator)  age: 9"),
+                (3, true, "author", "owner:", "author:"),
+            ] {
+                let edit = FrontmatterEdit(header: source, field: fields[index], key: key)
+                let unchanged = try edit.patch(edit.text)
+                precondition(unchanged == nil)
+                let patch = try edit.patch(input)!
+                precondition(
+                    source.replacing(patch.range, with: patch.text) == source.replacingOccurrences(of: old, with: new))
+            }
+            for (key, input) in [(true, "owner"), (true, ""), (false, "Bad\n---\nBody"), (false, "A\nprop: X")] {
+                let edit = FrontmatterEdit(header: source, field: fields[1], key: key)
+                do {
+                    _ = try edit.patch(input)
+                    preconditionFailure("A field edit escaped its property")
+                } catch is AppError {}
+            }
+        }
+    }
+
+    private static func testListPaste() {
+        for (before, inserted, expected) in [
+            ("-", "- some item", "- some item"),
+            ("- ", "- [x] Done", "- [x] Done"),
+            ("- Parent\n\t- ", "- A\n  - B\n- C", "- Parent\n\t- A\n\t  - B\n\t- C"),
+            ("1. ", "1. One\n2. Two", "1. One\n2. Two"),
+            ("- [ ] ", "- [x] Checked", "- [x] Checked"),
+        ] {
+            let buffer = NoteBuffer(before, markdown: true)
+            buffer.sourceSelection = NSRange(location: before.units, length: 0)
+            precondition(buffer.pasteListItem(inserted, replacing: buffer.sourceSelection))
+            precondition(buffer.source == expected, buffer.source)
+            buffer.undo()
+            precondition(buffer.source == before)
+        }
+        for before in ["- Existing", "word-", "~~~sh\n- ", "---"] {
+            let buffer = NoteBuffer(before, markdown: true)
+            precondition(!buffer.pasteListItem("- A", replacing: .init(location: before.units, length: 0)))
+        }
+    }
+
+    private static func testListFormatting() {
+        let plain = "- First\n  - [ ] Green 🟢\n1. Third\n\n+ Last  \n"
+        let styles: [(String, String, String, (NoteBuffer) -> Void)] = [
+            ("bold", "**", "**", { $0.wrap("**") }),
+            ("italic", "*", "*", { $0.wrap("*") }),
+            ("strike", "~~", "~~", { $0.wrap("~~") }),
+            ("underline", "<u>", "</u>", { $0.wrap("<u>", "</u>") }),
+            ("highlight", "==blue:", "==", { $0.highlight("blue") }),
+            ("textColor", "<span style=\"color:#ff1234\">", "</span>", { $0.textColor("#ff1234") }),
+            ("font", "<span style=\"font-family:Menlo\">", "</span>", { $0.fontFace("Menlo") }),
+        ]
+        for (kind, opening, closing, apply) in styles {
+            let note = NoteBuffer(plain, markdown: true)
+            note.sourceSelection = NSRange(location: 0, length: plain.units)
+            apply(note)
+            let marked = ["First", "Green 🟢", "Third", "Last"].reduce(plain) {
+                $0.replacingOccurrences(of: $1, with: opening + $1 + closing)
+            }
+            precondition(note.source == marked && note.undoDepth == 1, note.source)
+            apply(note)
+            precondition(note.source == plain, note.source)
+            note.undo()
+            precondition(note.source == marked)
+            note.undo()
+            precondition(note.source == plain)
+
+            // Reuse the selection left by the first action. Its two outer
+            // delimiters are hidden in Live view, but still part of the item.
+            for (other, _, _, combine) in styles where kind != other {
+                let list = NoteBuffer("- One two\n- Three\n- Four five", markdown: true)
+                list.sourceSelection = NSRange(location: 0, length: list.source.units)
+                apply(list)
+                let first = list.source
+                for partial in [false, true] {
+                    if partial {
+                        list.sourceSelection = NSUnionRange(first.ns.range(of: "two"), first.ns.range(of: "Four"))
+                    }
+                    combine(list)
+                    let model = list.commandModel
+                    let view = Projection(source: list.source, model: model, live: true, active: nil, folded: [])
+                    precondition(view.display == "• One two\n• Three\n• Four five", list.source)
+                    for name in [kind, other] {
+                        precondition(model.spans.filter { $0.kind == name }.count == 3, list.source)
+                    }
+                    let start = list.source.ns.range(of: "One").location
+                    let end = list.source.ns.range(of: "five").location
+                    for offset in [start, end] {
+                        precondition(model.spans.contains { $0.kind == other && $0.range.includes(offset) } == !partial)
+                    }
+                    combine(list)
+                    precondition(list.source == first, list.source)
+                }
+            }
+        }
+        let crossing = "- **One two** plain\n- plain **Three four**"
+        let selection = NoteBuffer(crossing, markdown: true)
+        selection.sourceSelection = crossing.ns.range(of: "two** plain\n- plain **Three")
+        selection.wrap("~~")
+        precondition(
+            selection.source == "- **One ~~two~~** ~~plain~~\n- ~~plain~~ **~~Three~~ four**", selection.source)
+        selection.wrap("~~")
+        precondition(selection.source == crossing)
+        let partial = NoteBuffer("- First word\n- Last word", markdown: true)
+        partial.sourceSelection = partial.source.ns.range(of: "word\n- Last")
+        partial.wrap("**")
+        precondition(partial.source == "- First **word**\n- **Last** word")
+        partial.wrap("**")
+        precondition(partial.source == "- First word\n- Last word")
+        let words = NoteBuffer("- **One two**\n- **Three four**", markdown: true)
+        words.sourceSelection = words.source.ns.range(of: "two**\n- **Three")
+        words.wrap("**")
+        precondition(words.source == "- **One** two\n- Three **four**", words.source)
+        precondition(words.source.slice(words.sourceSelection) == "two\n- Three")
+        words.undo()
+        precondition(words.source == "- **One two**\n- **Three four**")
+        let split = NoteBuffer("- **One two**\n- Three", markdown: true)
+        split.sourceSelection = split.source.ns.range(of: "ne two**\n- Three")
+        split.wrap("**")
+        precondition(split.source == "- **One two**\n- **Three**", split.source)
+        let mixed = NoteBuffer("- **A**\n- B", markdown: true)
+        mixed.sourceSelection = NSRange(location: 0, length: mixed.source.units)
+        mixed.wrap("**")
+        precondition(mixed.source == "- **A**\n- **B**")
+        mixed.wrap("**")
+        precondition(mixed.source == "- A\n- B")
+        precondition(mixed.surroundSelection(with: "*") && mixed.surroundSelection(with: "*"))
+        precondition(mixed.source == "- **A**\n- **B**")
+        for (source, expected) in [
+            ("- __A__\n- **B**", "- A\n- B"),
+            ("- **First** half\n- Second", "- **First half**\n- **Second**"),
+            ("- First **half**\n- __Second__", "- **First half**\n- **Second**"),
+            ("- **First** **half**\n- __Second__", "- First half\n- Second"),
+            ("- ***One***\n- **_Two_**", "- *One*\n- _Two_"),
+            ("- **First\n  continued**\n- **Next**", "- First\n  continued\n- Next"),
+            ("- **First\n  continued**\n- Next", "- **First**\n  **continued**\n- **Next**"),
+            ("- **A**\n\n~~~\n- example\n~~~\n\n- B", "- **A**\n\n~~~\n- example\n~~~\n\n- **B**"),
+        ] {
+            let note = NoteBuffer(source, markdown: true)
+            note.sourceSelection = NSRange(location: 0, length: source.units)
+            note.wrap("**")
+            precondition(note.source == expected, note.source)
+            note.undo()
+            precondition(note.source == source)
+        }
+    }
+
     private static func testFormattingLayout() {
         let standard = FormattingTool.standard
         let wide = FormattingLayout(tools: standard)
         precondition(wide.slots.map(\.tool) == standard)
-        precondition(wide.overflow == [.callout, .codeBlock, .divider])
+        precondition(standard == [.text, .font, .bold, .italic, .underline, .textColor, .highlight, .list])
+        precondition(wide.overflow.contains(.mermaid) && wide.overflow.contains(.width))
         let first = wide.destination(at: CGPoint(x: 2, y: 10))
         let end = wide.destination(at: CGPoint(x: wide.width - 1, y: 12))
         let outside = wide.destination(at: CGPoint(x: 42, y: 80))
-        precondition(wide.placing(.width, at: first) == [.width] + standard.dropLast())
+        precondition(wide.placing(.width, at: first) == [.width] + standard)
         precondition(wide.placing(.text, at: end) == standard.dropFirst() + [.text])
         precondition(wide.placing(.italic, at: outside) == standard.filter { $0 != .italic })
         let saved = wide.placing(.divider, at: first)
         precondition(FormattingTool.restore(saved.map(\.rawValue) + ["removed", "divider"]) == saved)
         precondition(FormattingTool.restore([]) == [] && FormattingTool.restore(nil) == standard)
-        let previous = standard.filter { $0 != .font && $0 != .textColor }
+        let prior: [FormattingTool] = [
+            .text, .separator, .font, .bold, .italic, .textColor, .highlight, .strike, .code, .superscript,
+            .subscriptText,
+            .separator, .link, .quote, .list, .table, .mermaid, .attachment, .separator, .width,
+        ]
+        precondition(FormattingTool.restore(prior.map(\.rawValue), version: 2) == standard)
+        let previous = prior.filter { $0 != .font && $0 != .textColor }
         let legacy = previous.filter { !$0.isLayoutItem && $0 != .mermaid }.map(\.rawValue)
         precondition(FormattingTool.restore(legacy, version: 0) == standard)
         precondition(FormattingTool.restore(previous.map(\.rawValue), version: 1) == standard)
@@ -53,17 +215,17 @@ import ZirconiaStorage
         let hidden = FormattingLayout(tools: [], available: 65)
         precondition(hidden.slots.isEmpty && hidden.width <= 65)
         let compact = FormattingLayout(tools: standard, available: 176)
-        precondition(compact.slots.map(\.tool) == [.text, .highlight, .width])
-        let reordered = compact.placing(.width, at: .insert(1))
-        precondition(reordered == [.text, .width] + standard.dropFirst().dropLast())
-        let removed = FormattingLayout(tools: compact.placing(.width, at: .remove), available: 176)
-        precondition(!removed.slots.contains { $0.tool == .width } && !removed.overflow.contains(.width))
+        precondition(compact.slots.map(\.tool) == [.text, .font, .highlight])
+        let reordered = compact.placing(.list, at: .insert(1))
+        precondition(reordered == [.text, .list] + standard.dropFirst().dropLast())
+        let removed = FormattingLayout(tools: compact.placing(.font, at: .remove), available: 176)
+        precondition(!removed.slots.contains { $0.tool == .font } && !removed.overflow.contains(.font))
         for available in 48...1000 {
             let layout = FormattingLayout(tools: standard, available: CGFloat(available))
             let all = layout.slots.map(\.tool).filter { !$0.isLayoutItem } + layout.overflow
             let visible = layout.slots.map(\.tool)
-            if available >= 103 { precondition(visible.contains(.width) && visible.contains(.highlight)) }
-            if available >= 240 { precondition(visible.contains(.mermaid)) }
+            if available >= 103 { precondition(visible.contains(.highlight)) }
+            if CGFloat(available) >= wide.width { precondition(visible == standard) }
             precondition(layout.slots.map { standard[$0.index] } == visible)
             precondition(!layout.overflow.contains { $0.isLayoutItem })
             precondition(layout.slots.map(\.index) == layout.slots.map(\.index).sorted())
@@ -187,6 +349,9 @@ import ZirconiaStorage
     private static func run() throws {
         testHistory()
         try TextKitChecks.run()
+        testListPaste()
+        try testPropertyEditing()
+        testListFormatting()
         testFormattingLayout()
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("ZirconiaCheck-\(UUID().uuidString)")
         let folder = path.appendingPathComponent("Workspace")

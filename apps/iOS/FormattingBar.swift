@@ -5,15 +5,13 @@ import ZirconiaShared
 import ZirconiaStorage
 
 extension FormattingTool {
-    static var touchOrder: [Self] {
-        [
-            .text, .bold, .italic, .list, .link, .highlight, .attachment, .separator, .table, .quote, .callout, .code,
-            .strike,
-            .font, .textColor, .subscriptText, .superscript, .divider, .mermaid, .codeBlock, .width,
-        ]
+    static var defaults: String { standard.map(\.rawValue).joined(separator: ",") }
+    static func decode(_ value: String) -> [Self] {
+        let previous =
+            "text,bold,italic,list,link,highlight,attachment,separator,table,quote,callout,code,strike,"
+            + "font,textColor,subscriptText,superscript,divider,mermaid,codeBlock,width"
+        return value == previous ? standard : restore(value.components(separatedBy: ","))
     }
-    static var defaults: String { touchOrder.map(\.rawValue).joined(separator: ",") }
-    static func decode(_ value: String) -> [Self] { restore(value.components(separatedBy: ",")) }
 }
 
 struct FormattingBar: View {
@@ -97,6 +95,12 @@ struct ToolButton: View {
     @ViewBuilder var glyph: some View {
         if inMenu {
             Label(item.title, systemImage: item.symbol)
+        } else if item == .textColor {
+            VStack(spacing: 1) {
+                Text("A").font(.system(size: 16, weight: .semibold))
+                Capsule().fill(Color(uiColor: space.lastTextColor.map { UIColor.named($0) } ?? .ink))
+                    .frame(width: 17, height: 3)
+            }.frame(width: 44, height: 44).contentShape(Rectangle()).accessibilityLabel(item.title)
         } else {
             Image(systemName: item.symbol).frame(width: 44, height: 44)
                 .contentShape(Rectangle()).accessibilityLabel(item.title)
@@ -167,8 +171,8 @@ struct FormatMenu: View {
         Section {
             ForEach(
                 [
-                    FormattingTool.text, .list, .quote, .bold, .italic, .highlight, .strike, .code, .font, .textColor,
-                    .superscript, .subscriptText,
+                    FormattingTool.text, .list, .quote, .bold, .italic, .underline, .highlight, .strike, .code, .font,
+                    .textColor, .superscript, .subscriptText, .width,
                 ], id: \.rawValue
             ) { item in
                 ToolButton(item: item, space: space, buffer: buffer, inMenu: true)
