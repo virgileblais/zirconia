@@ -57,6 +57,53 @@ final class WritingTests: XCTestCase {
         return editor
     }
 
+    private func rename(_ entry: String, to name: String) async throws {
+        workspace.files.rename = Entry(path: entry)
+        workspace.files.name = name
+        workspace.finishNaming()
+        _ = try await ready { self.workspace.files.busy ? nil : true }
+        XCTAssertNil(workspace.error)
+    }
+
+    func testRenameNewNoteKeepsExplicitNameAndUndo() async throws {
+        await workspace.createNote()
+        let suffix = Int.random(in: 1_000_000...9_999_999)
+        let name = "API Notes_\(suffix)"
+        let heading = "# API Notes \(suffix)"
+        try await rename(tab.path, to: name)
+        XCTAssertEqual(tab.path, name + ".md")
+        XCTAssertEqual(tab.buffer?.source, heading)
+        XCTAssertEqual(try String(contentsOf: home.appending(path: tab.path), encoding: .utf8), heading)
+        workspace.undo()
+        XCTAssertEqual(tab.buffer?.source, "# ")
+        workspace.undo(redo: true)
+        XCTAssertEqual(tab.buffer?.source, heading)
+        let saved = await tab.save()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(tab.path, name + ".md")
+    }
+
+    func testRenameClosedNotePreservesEncodingAndHeader() async throws {
+        let suffix = Int.random(in: 1_000_000...9_999_999)
+        let original = "untitled-\(suffix).md"
+        let header = "\u{feff}---\r\ntags: [a]\r\n---\r\n"
+        try Data((header + "Body").utf8).write(to: home.appending(path: original), options: .withoutOverwriting)
+        let name = "API-notes-\(suffix)"
+        try await rename(original, to: name)
+        let stored = try Data(contentsOf: home.appending(path: name + ".md"))
+        XCTAssertEqual(stored, Data((header + "# API Notes \(suffix)\r\n\r\nBody").utf8))
+    }
+
+    func testRenamingDuringAnEditSavesThePendingText() async throws {
+        let suffix = Int.random(in: 1_000_000...9_999_999)
+        let name = "Draft \(suffix).md"
+        _ = try await open("# Existing\n")
+        tab.buffer?.replace(NSRange(location: 2, length: 8), with: "Revised")
+        try await rename(tab.path, to: name)
+        XCTAssertEqual(tab.path, name)
+        XCTAssertEqual(try String(contentsOf: home.appending(path: name), encoding: .utf8), "# Revised\n")
+    }
+
     func testUnderlineWithoutAnInsertionCaret() async throws {
         let editor = try await open("Blue ink.")
         let commands = try XCTUnwrap(workspace.commands)

@@ -243,7 +243,7 @@ private struct Opened {
         }
     }
 
-    @discardableResult func save(overwrite: Bool = false) async -> Bool {
+    @discardableResult func save(overwrite: Bool = false, updateName: Bool = true) async -> Bool {
         if let writing {
             guard await writing.value else { return false }
         }
@@ -269,7 +269,13 @@ private struct Opened {
                     self.conflict = false
                     self.kept = false
                     if buffer.revision == revision {
-                        await self.renameForHeading(heading, file: file)
+                        if updateName {
+                            await self.renameForHeading(heading, file: file)
+                        } else {
+                            // Saving a generated heading must preserve the exact
+                            // filename, including spaces and capitalization.
+                            self.titleOnDisk = heading
+                        }
                         if buffer.revision == revision { self.dirty = false }
                     }
                     if let vault = self.book.vault { self.creations.saved(self.path, in: vault) }
