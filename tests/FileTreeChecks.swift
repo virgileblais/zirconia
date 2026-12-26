@@ -45,6 +45,7 @@ import ZirconiaStorage
         try testCreationHistory()
         try testCreationSafety()
         try testUntitledRename()
+        try testPropertySave()
         print("File tree checks passed")
     }
 
@@ -284,6 +285,20 @@ import ZirconiaStorage
             self.app.loaded && self.app.current == "Exact Name.md" && self.app.editor.source == "# Exact Name"
         }
         precondition(app.flush() && exists("Exact Name.md"))
+    }
+
+    private func testPropertySave() throws {
+        let source = "---\nname: 'Alice'\n---\n# Book\n\nText"
+        try Data(source.utf8).write(to: url("Book.md"))
+        app.open("Book.md")
+        try wait(for: "the properties panel") { self.app.loaded && self.app.editor.frontmatter != nil }
+        let field = try ViewChecks.editProperty("Alice", in: app.editor)
+        field.insertText("Bob", replacementRange: field.selectedRange())
+        precondition(app.flush())
+        precondition(
+            (try? Data(contentsOf: url("Book.md"))) == Data(source.replacingOccurrences(of: "Alice", with: "Bob").utf8))
+        app.undo(redo: false)
+        precondition(app.flush() && (try? Data(contentsOf: url("Book.md"))) == Data(source.utf8))
     }
 
     private func testCreationSafety() throws {

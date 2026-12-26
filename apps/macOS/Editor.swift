@@ -362,8 +362,21 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
         // Body edits reparse the note. Keep the card's scroll and text selection
         // intact when the front matter itself has not changed.
         guard frontmatter?.header != header else { return }
+        let top = frontmatter?.values.visibleRect.minY ?? 0
         frontmatter?.removeFromSuperview()
         let card = FrontmatterPanel(header: header, fields: model.fields)
+        card.pendingTop = top
+        card.onNotice = { [weak self] message in self?.onNotice?(message) }
+        card.onEdit = { [weak self, weak card] patch in
+            guard let self, let card, self.frontmatter === card,
+                self.source.utf8.starts(with: card.header.utf8)
+            else { return }
+            var selection = self.sourceSelection
+            if selection.location >= patch.range.end {
+                selection.location += patch.text.units - patch.range.length
+            }
+            self.replace(patch.range, with: patch.text, select: selection, reveal: false)
+        }
         frontmatter = card
         addSubview(card)
         needsLayout = true
@@ -384,7 +397,7 @@ final class SourceEditor: Panel, NSTextViewDelegate, MarkdownEditing {
     private var style: EditorStyle { EditorStyle(size: fontSize, live: live) }
 
     func setLive(_ value: Bool) {
-        guard markdown else { return }
+        guard markdown, frontmatter?.finishEditing() != false else { return }
         suggestions.dismiss()
         if large && value {
             onNotice?("Live view is paused above 1 MiB. You can still edit the Markdown source.")

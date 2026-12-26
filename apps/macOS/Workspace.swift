@@ -226,7 +226,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         setLive(current.supportsSourcePreview ? file != nil : !editor.live)
     }
     func setLive(_ on: Bool) {
-        commitFieldEdit()
+        guard commitFieldEdit() else { return }
         if current.supportsSourcePreview && loaded {
             if on != (file == nil) { open(current, record: false, asSource: !on) }
             view.mode.selectedSegment = file == nil ? 0 : 1
@@ -331,7 +331,7 @@ final class Workspace: NSObject, NSWindowDelegate {
         let observed = file.url
         file.checkExternalChange { [weak self] changed in
             guard let self, self.file === file, file.url == observed, changed else { return }
-            self.commitFieldEdit()
+            guard self.commitFieldEdit() else { return }
             if self.edited || !FileManager.default.fileExists(atPath: file.url.path) {
                 self.reviewExternalChange()
             } else {
@@ -668,16 +668,18 @@ final class Workspace: NSObject, NSWindowDelegate {
         }
     }
 
-    private func commitFieldEdit() {
+    private func commitFieldEdit() -> Bool {
+        guard editor.frontmatter?.finishEditing() != false else { return false }
         if let responder = window.firstResponder as? NSTextView, responder.isFieldEditor,
             responder.isDescendant(of: editor.text)
         {
             window.makeFirstResponder(editor.text)
         }
+        return true
     }
 
     @discardableResult func flush(updateName: Bool = true) -> Bool {
-        commitFieldEdit()
+        guard commitFieldEdit() else { return false }
         editor.finishCalculations()
         autoSave?.cancel()
         defer { if updateName { applyHeading() } }

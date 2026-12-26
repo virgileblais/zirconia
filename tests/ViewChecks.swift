@@ -18,6 +18,7 @@ import simd
             return
         }
         try testToolbar()
+        try testPropertyInput()
         try testSearch()
         testImageFit()
         testCube()
@@ -59,6 +60,63 @@ import simd
         precondition(editor.source == "- ~~First~~\n- ~~Second~~\n- ~~Third~~")
         editor.undo.undo()
         precondition(editor.source == plain)
+    }
+
+    static func editProperty(_ target: String, in editor: SourceEditor) throws -> NSTextView {
+        editor.layoutSubtreeIfNeeded()
+        guard let panel = editor.frontmatter, let layout = panel.values.layoutManager,
+            let container = panel.values.textContainer
+        else { throw AppError("No properties panel") }
+        let range = panel.values.string.ns.range(of: target)
+        precondition(range.location != NSNotFound)
+        let glyph = layout.glyphIndexForCharacter(at: range.location)
+        let box = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        let point = panel.values.convert(NSPoint(x: box.midX, y: box.midY), to: nil)
+        panel.values.mouseDown(
+            with: NSEvent.mouseEvent(
+                with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 1, windowNumber: 0,
+                context: nil, eventNumber: 1, clickCount: 2, pressure: 1)!)
+        guard let field = panel.input, let input = field.currentEditor() as? NSTextView else {
+            throw AppError("Double click didn't begin editing \(target)")
+        }
+        precondition(field.frame.width > 100 && field.frame.height >= 22 && panel.values.bounds.contains(field.frame))
+        return input
+    }
+
+    private static func testPropertyInput() throws {
+        let frame = NSRect(x: 0, y: 0, width: 920, height: 540)
+        let host = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        let editor = SourceEditor(frame: frame)
+        host.contentView = editor
+        let original = "---\nstatus: 'Draft' # comment\nempty:\ntags: [a, b]\n---\n# Heading\n\nBody"
+        editor.load(original, path: "Properties.md", live: true)
+        editor.focus(original.ns.range(of: "Body"), edit: false)
+        let field = try editProperty("Draft", in: editor)
+        precondition(field.string == "Draft" && field.selectedRange().length == 5)
+        field.insertText("Approved", replacementRange: field.selectedRange())
+        field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        let saved = original.replacingOccurrences(of: "'Draft'", with: "'Approved'")
+        precondition(editor.source == saved && editor.source.slice(editor.sourceSelection) == "Body")
+        precondition(editor.frontmatter?.input == nil && !editor.text.string.contains("---"))
+        editor.undo.undo()
+        precondition(editor.source == original)
+        editor.undo.redo()
+        precondition(editor.source == saved)
+        let empty = try editProperty("—", in: editor)
+        empty.insertText("Don't save", replacementRange: empty.selectedRange())
+        empty.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        precondition(editor.source == saved && editor.frontmatter?.input == nil)
+        let key = try editProperty("empty", in: editor)
+        key.insertText("owner", replacementRange: key.selectedRange())
+        host.makeFirstResponder(editor.text)
+        precondition(editor.source == saved.replacingOccurrences(of: "empty", with: "owner"))
+        let tags = try editProperty("#a", in: editor)
+        precondition(tags.string == "[a, b]")
+        tags.insertText("[a, c]", replacementRange: tags.selectedRange())
+        editor.setLive(false)
+        precondition(editor.text.string == editor.source && editor.source.contains("tags: [a, c]"))
     }
 
     private static func testFrontmatter() throws {
