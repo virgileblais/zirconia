@@ -10,6 +10,15 @@ private let inlineKinds = [
     "^": "sup", "~": "sub", "<u>": "underline", "==": "highlight", "`": "code",
 ]
 
+private struct ListPiece {
+    let selected: NSRange
+    var range: NSRange
+    var body: String
+    var matches: Bool
+    var before = ""
+    var after = ""
+}
+
 /// TextKit implementations supply source coordinates and one undoable edit.
 /// Markdown transformations stay identical across input devices.
 package protocol MarkdownEditing: AnyObject {
@@ -265,55 +274,110 @@ extension MarkdownEditing {
         var index = 0
         var skip = 0
         let specific = ["highlight", "textColor", "font"].contains(kind)
-        var pieces = [(range: NSRange, body: String, matches: Bool)]()
-        for slice in slices {
+        func visibleText(from start: Int, to end: Int) -> Bool {
+            var offset = start
+            while offset < end {
+                if let next = opens[offset], next > offset, next <= end {
+                    offset = next
+                } else if text.character(at: offset) == 32 || text.character(at: offset) == 9 {
+                    offset += 1
+                } else {
+                    return true
+                }
+            }
+            return false
+        }
+        var pieces = [ListPiece]()
+        for (line, slice) in slices.enumerated() {
             while skip < excluded.count && excluded[skip].end <= slice.location { skip += 1 }
             if skip < excluded.count && excluded[skip].includes(slice.location) { continue }
             while index < marks.count && marks[index].end <= slice.location { index += 1 }
             // Flatten any already-styled runs inside this slice before
             // wrapping the whole item. Otherwise a partly bold item can
             // acquire four adjacent asterisks and stop parsing as intended.
-            var range = slice
+            var piece = ListPiece(selected: slice, range: slice, body: "", matches: true)
             var cursor = slice.location
-            var body = ""
-            var matches = true
             var found = false
             while index < marks.count && marks[index].start < slice.end {
                 let mark = marks[index]
                 index += 1
                 guard let start = opens[mark.start], let end = closes[mark.end], end >= start,
-                    slice.location <= start && slice.end >= end, cursor <= start
+                    start < slice.end, end > cursor, mark.end <= text.length,
+                    !typing || (slice.location <= start && slice.end >= end)
                 else { continue }
                 if cursor < mark.start {
-                    let gap = text.substring(with: NSRange(location: cursor, length: mark.start - cursor))
-                    if !gap.trimmed.isEmpty { matches = false }
-                    body += gap
+                    if visibleText(from: cursor, to: mark.start) { piece.matches = false }
+                    piece.body += text.substring(with: NSRange(location: cursor, length: mark.start - cursor))
                 }
-                range = NSUnionRange(range, mark.range)
-                let content = text.substring(with: NSRange(location: start, length: end - start))
-                if specific && text.substring(with: mark.range) != left + content + right { matches = false }
-                body += content
+                // A single Markdown span can cover continuation lines of an
+                // item. Consume each line once, with the real delimiters only
+                // at the outer ends. Preserve indentation in the gaps.
+                let continuesBefore = line > 0 && mark.start < slices[line - 1].end
+                let continuesAfter = line + 1 < slices.count && mark.end > slices[line + 1].location
+                let first = continuesBefore ? slice.location : mark.start
+                let last = continuesAfter ? slice.end : mark.end
+                piece.range = NSUnionRange(piece.range, NSRange(location: first, length: last - first))
+                let opening = text.substring(with: NSRange(location: mark.start, length: start - mark.start))
+                let closing = text.substring(with: NSRange(location: end, length: mark.end - end))
+                if specific && (opening != left || closing != right) { piece.matches = false }
+                // The selection can cut into the first and last formatted
+                // runs. Reclose the untouched words, leaving spaces outside
+                // the delimiters so Markdown can still parse both halves.
+                var a = max(start, first)
+                var b = min(end, last)
+                if a < slice.location && visibleText(from: start, to: slice.location) {
+                    a = slice.location
+                    let prefix = text.substring(with: NSRange(location: start, length: a - start))
+                    let gap = prefix.reversed().prefix(while: \.isWhitespace).count
+                    piece.before = opening + prefix.dropLast(gap) + closing + prefix.suffix(gap)
+                }
+                if b > slice.end && visibleText(from: slice.end, to: end) {
+                    b = slice.end
+                    let suffix = text.substring(with: NSRange(location: b, length: end - b))
+                    let gap = suffix.prefix(while: \.isWhitespace)
+                    piece.after = gap + opening + suffix.dropFirst(gap.count) + closing
+                }
+                piece.body += text.substring(with: NSRange(location: a, length: b - a))
                 found = true
-                cursor = mark.end
+                cursor = last
+                if continuesAfter {
+                    index -= 1
+                    break
+                }
             }
-            if cursor < range.end {
-                body += text.substring(with: NSRange(location: cursor, length: range.end - cursor))
-                matches = false
+            if cursor < piece.range.end {
+                piece.body += text.substring(with: NSRange(location: cursor, length: piece.range.end - cursor))
+                if visibleText(from: cursor, to: piece.range.end) { piece.matches = false }
             }
-            pieces.append((range, typing ? text.substring(with: range) : body, matches && found))
+            if typing { piece.body = text.substring(with: piece.range) }
+            piece.matches = piece.matches && found
+            pieces.append(piece)
         }
         guard let first = pieces.first, let last = pieces.last else { return true }
         let remove = left.isEmpty || (!typing && pieces.allSatisfy(\.matches))
         var result = ""
+        var leading = first.before.units + (remove ? 0 : left.units)
+        var trailing = last.after.units + (remove ? 0 : right.units)
         var cursor = first.range.location
         for piece in pieces {
+            guard piece.range.location >= cursor else { return true }
             result += text.substring(with: .init(location: cursor, length: piece.range.location - cursor))
-            result += remove ? piece.body : left + piece.body + right
+            if !remove && !typing && piece.matches && (!piece.before.isEmpty || !piece.after.isEmpty) {
+                // A partly selected word may already be styled. Preserve its
+                // original run rather than creating adjacent delimiters.
+                result += text.substring(with: piece.range)
+                if piece.range == first.range { leading = piece.selected.location - piece.range.location }
+                if piece.range == last.range { trailing = piece.range.end - piece.selected.end }
+            } else {
+                result += piece.before
+                result += remove ? piece.body : left + piece.body + right
+                result += piece.after
+            }
             cursor = piece.range.end
         }
         let range = NSRange(location: first.range.location, length: last.range.end - first.range.location)
-        let start = range.location + (remove ? 0 : left.units)
-        let count = result.units - (remove ? 0 : left.units + right.units)
+        let start = range.location + leading
+        let count = result.units - leading - trailing
         if result != text.substring(with: range) {
             edit(range, with: result, select: NSRange(location: start, length: count))
         }

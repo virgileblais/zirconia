@@ -92,6 +92,17 @@ import ZirconiaStorage
         precondition(partial.source == "- First **word**\n- **Last** word")
         partial.wrap("**")
         precondition(partial.source == "- First word\n- Last word")
+        let words = NoteBuffer("- **One two**\n- **Three four**", markdown: true)
+        words.sourceSelection = words.source.ns.range(of: "two**\n- **Three")
+        words.wrap("**")
+        precondition(words.source == "- **One** two\n- Three **four**", words.source)
+        precondition(words.source.slice(words.sourceSelection) == "two\n- Three")
+        words.undo()
+        precondition(words.source == "- **One two**\n- **Three four**")
+        let split = NoteBuffer("- **One two**\n- Three", markdown: true)
+        split.sourceSelection = split.source.ns.range(of: "ne two**\n- Three")
+        split.wrap("**")
+        precondition(split.source == "- **One two**\n- **Three**", split.source)
         let mixed = NoteBuffer("- **A**\n- B", markdown: true)
         mixed.sourceSelection = NSRange(location: 0, length: mixed.source.units)
         mixed.wrap("**")
@@ -105,6 +116,9 @@ import ZirconiaStorage
             ("- **First** half\n- Second", "- **First half**\n- **Second**"),
             ("- First **half**\n- __Second__", "- **First half**\n- **Second**"),
             ("- **First** **half**\n- __Second__", "- First half\n- Second"),
+            ("- ***One***\n- **_Two_**", "- *One*\n- _Two_"),
+            ("- **First\n  continued**\n- **Next**", "- First\n  continued\n- Next"),
+            ("- **First\n  continued**\n- Next", "- **First**\n  **continued**\n- **Next**"),
             ("- **A**\n\n~~~\n- example\n~~~\n\n- B", "- **A**\n\n~~~\n- example\n~~~\n\n- **B**"),
         ] {
             let note = NoteBuffer(source, markdown: true)
