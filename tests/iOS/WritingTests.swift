@@ -222,6 +222,41 @@ final class WritingTests: XCTestCase {
         XCTAssertEqual(tab.buffer?.source, "Blue ink.")
     }
 
+    func testLargeMarkdownKeepsViewportLayout() async throws {
+        let source = String(repeating: "Paragraph with **text** and a [[link]].\n", count: 27_000)
+        XCTAssertGreaterThan(source.utf8.count, PreparedSource.liveLimit)
+        let editor = try await open(source)
+        XCTAssertTrue(tab.raw)
+        XCTAssertTrue(editor.layoutManager.allowsNonContiguousLayout)
+        XCTAssertEqual(editor.textStorage.length, source.units)
+    }
+
+    func testPartialListStylesFromTheLiveSelection() async throws {
+        let source = "- **One two**\n- **Three four**"
+        let editor = try await open(source)
+        let display = editor.textStorage.string
+        XCTAssertEqual(display, "• One two\n• Three four")
+        editor.selectedRange = display.ns.range(of: "two\n• Three")
+        editor.textViewDidChangeSelection(editor)
+        workspace.format(.bold)
+        let buffer = try XCTUnwrap(tab.buffer)
+        XCTAssertEqual(buffer.source, "- **One** two\n- Three **four**")
+        XCTAssertEqual(buffer.source.slice(buffer.sourceSelection), "two\n- Three")
+        workspace.undo()
+        XCTAssertEqual(buffer.source, source)
+    }
+
+    func testToolbarUpgradeKeepsCustomLayouts() {
+        let old =
+            "text,bold,italic,list,link,highlight,attachment,separator,table,quote,callout,code,strike,"
+            + "font,textColor,subscriptText,superscript,divider,mermaid,codeBlock,width"
+        XCTAssertEqual(
+            FormattingTool.decode(old),
+            [.text, .font, .bold, .italic, .underline, .textColor, .highlight, .list])
+        XCTAssertEqual(FormattingTool.decode("table,italic,highlight"), [.table, .italic, .highlight])
+        XCTAssertTrue(FormattingTool.decode("").isEmpty)
+    }
+
     func testStableLiveScrollRange() async throws {
         let source = (0..<130).map {
             "## Section \($0)\n\n- One\n- Two\n- Three\n\n" + String(repeating: "wrapped text ", count: 13) + "\n\n"
