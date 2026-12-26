@@ -136,7 +136,12 @@ struct InkPicker: View {
             }
     }
     func apply(_ value: String?) {
-        if highlight { buffer.highlight(value) } else { buffer.textColor(value) }
+        if highlight {
+            buffer.highlight(value)
+        } else {
+            buffer.textColor(value)
+            space.lastTextColor = value
+        }
         space.panel = nil
     }
 }

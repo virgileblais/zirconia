@@ -98,7 +98,8 @@ struct ToolButton: View {
         } else if item == .textColor {
             VStack(spacing: 1) {
                 Text("A").font(.system(size: 16, weight: .semibold))
-                Capsule().fill(.red).frame(width: 17, height: 3)
+                Capsule().fill(Color(uiColor: space.lastTextColor.map { UIColor.named($0) } ?? .ink))
+                    .frame(width: 17, height: 3)
             }.frame(width: 44, height: 44).contentShape(Rectangle()).accessibilityLabel(item.title)
         } else {
             Image(systemName: item.symbol).frame(width: 44, height: 44)

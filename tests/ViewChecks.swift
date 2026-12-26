@@ -285,8 +285,10 @@ import simd
         let foreground = toolbar.submenu(.textColor)!
         foreground.performActionForItem(at: foreground.indexOfItem(withTitle: "Red"))
         precondition(editor.source == "<span style=\"color:#E04343\">Sample</span>")
+        let redInk = toolbar.buttons[.textColor]!.image!.tiffRepresentation
         foreground.performActionForItem(at: foreground.indexOfItem(withTitle: "Blue"))
         precondition(editor.source == "<span style=\"color:#3478F6\">Sample</span>")
+        precondition(redInk != nil && toolbar.buttons[.textColor]!.image!.tiffRepresentation != redInk)
         foreground.performActionForItem(at: foreground.indexOfItem(withTitle: "Use Default Text Color"))
         precondition(editor.source == "Sample")
         let fonts = FontPicker()

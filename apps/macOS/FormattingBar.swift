@@ -29,7 +29,7 @@ private final class ToolbarGap: Panel {
     }
 }
 
-func toolbarImage(_ tool: FormattingTool, size: CGFloat = 14) -> NSImage? {
+func toolbarImage(_ tool: FormattingTool, size: CGFloat = 14, swatch: NSColor = .systemRed) -> NSImage? {
     guard tool == .textColor else { return symbol(tool.symbol, size) }
     let side = size + 4
     return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
@@ -38,7 +38,7 @@ func toolbarImage(_ tool: FormattingTool, size: CGFloat = 14) -> NSImage? {
         let letter = "A" as NSString
         let width = letter.size(withAttributes: attributes).width
         letter.draw(at: NSPoint(x: (side - width) / 2, y: 4 + font.descender), withAttributes: attributes)
-        NSColor.systemRed.setFill()
+        swatch.setFill()
         NSBezierPath(roundedRect: NSRect(x: 1, y: 0, width: rect.width - 2, height: 2.5), xRadius: 1, yRadius: 1)
             .fill()
         return true
@@ -406,12 +406,12 @@ final class FormattingBar: Panel {
                 ("Teal", "#128F97"), ("Blue", "#3478F6"), ("Purple", "#9856D4"), ("Pink", "#DF4C85"),
                 ("Gray", "#808080"),
             ] {
-                let entry = menu.entry(name) { [weak self] in self?.editor?.textColor(hex) }
+                let entry = menu.entry(name) { [weak self] in self?.applyTextColor(hex) }
                 entry.image = symbol("circle.fill", 13)?.withSymbolConfiguration(.init(paletteColors: [.named(hex)]))
             }
             menu.separator()
             menu.entry("Custom Color…", "eyedropper") { [weak self] in self?.chooseColor() }
-            menu.entry("Use Default Text Color", "eraser") { [weak self] in self?.editor?.textColor(nil) }
+            menu.entry("Use Default Text Color", "eraser") { [weak self] in self?.applyTextColor(nil) }
         case .attachment:
             menu.entry("Embed File…", "paperclip") { [weak self] in self?.onEmbed?() }
             menu.entry("Import and Embed…", "square.and.arrow.down") { [weak self] in self?.onImport?() }
@@ -451,6 +451,11 @@ final class FormattingBar: Panel {
         NSColorPanel.shared.orderFront(nil)
     }
 
+    private func applyTextColor(_ hex: String?) {
+        editor?.textColor(hex)
+        buttons[.textColor]?.image = toolbarImage(.textColor, swatch: hex.map { NSColor.named($0) } ?? .ink)
+    }
+
     @objc private func applyColor() {
         guard let request = colorRequest, let editor, editor.path == request.path, editor.revision == request.revision,
             editor.sourceSelection == request.selection, let color = textWell.color.usingColorSpace(.sRGB)
@@ -461,7 +466,7 @@ final class FormattingBar: Panel {
         let hex = [color.redComponent, color.greenComponent, color.blueComponent].map {
             String(format: "%02X", Int((min(1, max(0, $0)) * 255).rounded()))
         }.joined()
-        editor.textColor("#" + hex)
+        applyTextColor("#" + hex)
         colorRequest = (editor.revision, editor.sourceSelection, editor.path)
     }
 
@@ -483,7 +488,7 @@ final class FormattingBar: Panel {
             let title = tool == .width ? widthButton.toolTip ?? tool.title : tool.title
             if let nested = submenu(tool) {
                 let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
-                item.image = toolbarImage(tool)
+                item.image = tool == .textColor ? buttons[tool]?.image : toolbarImage(tool)
                 item.submenu = nested
             } else {
                 menu.entry(title, tool.symbol) { [weak self] in self?.buttons[tool]?.run?() }
