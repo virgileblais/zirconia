@@ -44,6 +44,7 @@ import ZirconiaStorage
         try testClipboard()
         try testCreationHistory()
         try testCreationSafety()
+        try testUntitledRename()
         print("File tree checks passed")
     }
 
@@ -251,6 +252,38 @@ import ZirconiaStorage
         precondition(editor.source.hasSuffix("Before") && exists("Moved"))
         app.undo(redo: true)
         precondition(editor.source.hasSuffix("After"))
+    }
+
+    private func testUntitledRename() throws {
+        precondition(app.use(directory, blank: true))
+        app.create(in: "")
+        try wait(for: "the untitled file") { self.app.loaded && self.app.current == "untitled-1.md" }
+        app.rename(Entry(path: app.current), to: "test.md")
+        precondition(app.current == "test.md" && app.editor.source == "# Test" && app.flush())
+        precondition((try? Data(contentsOf: url("test.md"))) == Data("# Test".utf8))
+        app.undo(redo: false)
+        precondition(app.editor.source == "# " && app.flush())
+        app.undo(redo: true)
+        precondition(app.editor.source == "# Test" && app.flush())
+
+        let yaml = "---\r\ntags: [a]\r\n---\r\n"
+        try files.createDirectory(at: url("Titles"), withIntermediateDirectories: false)
+        for (index, example) in [
+            (yaml + "Body", yaml + "# API Notes\r\n\r\nBody"), ("# My Heading\n", "# My Heading\n"),
+            ("# \nBody\n", "# API Notes\nBody\n"), ("", "# API Notes\n\n"),
+        ].enumerated() {
+            let path = "Titles/untitled-\(index).md"
+            try Data(example.0.utf8).write(to: url(path))
+            app.rename(Entry(path: path), to: "API-notes")
+            precondition((try? Data(contentsOf: url("Titles/API-notes.md"))) == Data(example.1.utf8))
+            try files.removeItem(at: url("Titles/API-notes.md"))
+        }
+        app.create(in: "")
+        app.rename(Entry(path: "untitled-1.md"), to: "Exact Name")
+        try wait(for: "the newly renamed title") {
+            self.app.loaded && self.app.current == "Exact Name.md" && self.app.editor.source == "# Exact Name"
+        }
+        precondition(app.flush() && exists("Exact Name.md"))
     }
 
     private func testCreationSafety() throws {

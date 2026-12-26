@@ -631,6 +631,12 @@ final class Workspace: NSObject, NSWindowDelegate {
         headingChanged = false
         headingOnDisk = heading
     }
+    func insertInitialHeading(_ patch: TextPatch) {
+        editor.replace(patch.range, with: patch.text, reveal: false)
+        // The user chose the filename explicitly. Don't slugify it on save.
+        resetHeading(editor.currentHeading)
+        _ = flush(updateName: false)
+    }
     private func applyHeading() {
         guard headingChanged, !edited, !saveBlocked, loaded, let file, editor.markdown,
             editor.path == current, !editor.text.hasMarkedText()
