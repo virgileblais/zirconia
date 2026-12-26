@@ -697,8 +697,10 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(picture.waitForExistence(timeout: 12))
         picture.doubleTap()
         waitForValue("200%", of: picture)
-        let point = picture.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0))
-        point.withOffset(CGVector(dx: 0, dy: -49)).tap()
+        // Aim at the first line of the paragraph. Its last line can contain
+        // the Visible spectrum link when the properties panel changes the width.
+        let start = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0))
+        start.withOffset(CGVector(dx: 0, dy: 92)).tap()
         XCTAssertTrue(button("writing.done").exists)
         editor.typeText("opal ")
         waitForText("opal")
