@@ -45,6 +45,11 @@ final class TabShortcutTests: XCTestCase {
         XCTAssertFalse(before.isEmpty)
         XCTAssertTrue(editor.becomeFirstResponder())
         XCTAssertTrue(editor.isFirstResponder)
+        editor.selectedRange = NSRange(location: editor.textStorage.length, length: 0)
+        let draft = before + "Lapis test."
+        editor.insertText("Lapis test.")
+        XCTAssertEqual(tab.buffer?.source, draft)
+        XCTAssertTrue(tab.dirty)
         let keys = try XCTUnwrap(editor.keyCommands)
         let create = try XCTUnwrap(keys.first { $0.input == "t" && $0.modifierFlags == .command })
         XCTAssertTrue(create.wantsPriorityOverSystemBehavior)
@@ -63,7 +68,12 @@ final class TabShortcutTests: XCTestCase {
         }
         try send(back)
         XCTAssertTrue(workspace.active === tab)
+        XCTAssertEqual(tab.buffer?.source, draft)
+        // Restore the fixture and prove this is still the original undo stack.
+        workspace.undo()
         XCTAssertEqual(tab.buffer?.source, before)
+        let saved = await tab.save()
+        XCTAssertTrue(saved)
         await workspace.close(blank)
         XCTAssertEqual(workspace.tabs.count, count)
     }

@@ -473,21 +473,39 @@ final class NotebookTests: XCTestCase {
         visibleButton("new.note").tap()
         waitForText("# ")
         XCTAssertTrue(app.buttons["writing.done"].waitForExistence(timeout: 6))
-        // Normal t keystrokes belong in the draft. A modified t must not
-        // insert another character, even when the caret is still active.
+        // Check the exact draft, including the ordinary t characters.
         let draft = "Blue\n\nLapis test."
         editor.typeText(draft)
         waitForValue(draft, of: editor)
         XCTAssertTrue(app.buttons["writing.done"].exists)
 
-        // Sending both at once can type an unmodified t on iOS 26.5.
-        XCUIElement.perform(withKeyModifiers: .command) {
-            editor.typeKey("t", modifierFlags: [])
+        if #available(iOS 27, *) {
+            XCUIElement.perform(withKeyModifiers: .command) {
+                editor.typeKey("t", modifierFlags: [])
+            }
+            XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+            shortcut("[", shift: true)
+            waitForValue(draft, of: editor)
+            shortcut("p")
+        } else {
+            // While the keyboard is up, XCUITest on 26.5 delivers a plain t
+            // even with Command held. Exercise the touch route here. The
+            // hosted test dispatches both shortcuts after typing on every OS.
+            button("document.more").tap()
+            button("New Tab").tap()
+            XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+            // A compact blank tab shows Files. A wide one shows the reader.
+            let tabs = app.buttons["tabs"].firstMatch
+            if tabs.exists && tabs.isHittable {
+                tabs.tap()
+            } else {
+                visibleButton("Tabs").tap()
+            }
+            XCTAssertTrue(button("tab.1").isSelected)
+            button("tab.0").tap()
+            waitForValue(draft, of: editor)
+            visibleButton("quick.open").tap()
         }
-        XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
-        shortcut("[", shift: true)
-        waitForValue(draft, of: editor)
-        shortcut("p")
         XCTAssertTrue(app.textFields["quick.input"].firstMatch.waitForExistence(timeout: 7))
     }
 
