@@ -57,6 +57,51 @@ final class WritingTests: XCTestCase {
         return editor
     }
 
+    func testPropertyDraftPreservesHeaderSelectionAndUndo() async throws {
+        let source = "---\ntype: 'Research' # keep\ntags: [blue, light]\n---\n## Findings\n\nBody"
+        _ = try await open(source)
+        let buffer = try XCTUnwrap(tab.buffer)
+        let header = try XCTUnwrap(tab.properties)
+        let first = try XCTUnwrap(header.fields.first)
+        let body = source.ns.range(of: "Body")
+        buffer.sourceSelection = body
+        tab.beginProperty(first, key: false, in: header)
+        XCTAssertEqual(tab.propertyDraft?.text, "Research")
+        tab.propertyDraft?.text = "Today's note"
+        XCTAssertTrue(tab.finishProperty())
+        XCTAssertEqual(buffer.source, source.replacingOccurrences(of: "'Research'", with: "'Today''s note'"))
+        XCTAssertEqual(buffer.source.slice(buffer.sourceSelection), "Body")
+        workspace.undo()
+        XCTAssertEqual(buffer.source, source)
+        XCTAssertEqual(buffer.sourceSelection, body)
+        tab.beginProperty(first, key: true, in: header)
+        tab.propertyDraft?.text = "tags"
+        XCTAssertFalse(tab.finishProperty())
+        XCTAssertNotNil(tab.propertyDraft?.message)
+        XCTAssertEqual(buffer.source, source)
+        tab.propertyDraft?.text = "topic"
+        XCTAssertTrue(tab.finishProperty())
+        XCTAssertEqual(buffer.source, source.replacingOccurrences(of: "type:", with: "topic:"))
+        let saved = await tab.save()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(try String(contentsOf: home.appending(path: tab.path), encoding: .utf8), buffer.source)
+    }
+
+    func testPropertyDraftRejectsStaleChanges() async throws {
+        let source = "---\nplaces:\n  - home\n  - work\n---\n# Body"
+        _ = try await open(source)
+        let buffer = try XCTUnwrap(tab.buffer)
+        let header = try XCTUnwrap(tab.properties)
+        tab.beginProperty(try XCTUnwrap(header.fields.first), key: false, in: header)
+        let list = try XCTUnwrap(tab.propertyDraft?.text)
+        XCTAssertTrue(list.contains("  - home"))
+        tab.propertyDraft?.text = list.replacingOccurrences(of: "work", with: "school")
+        buffer.replace(source.ns.range(of: "home"), with: "studio")
+        XCTAssertFalse(tab.finishProperty())
+        XCTAssertEqual(buffer.source, source.replacingOccurrences(of: "home", with: "studio"))
+        tab.propertyDraft = nil
+    }
+
     private func rename(_ entry: String, to name: String) async throws {
         workspace.files.rename = Entry(path: entry)
         workspace.files.name = name

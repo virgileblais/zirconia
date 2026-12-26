@@ -647,6 +647,40 @@ final class NotebookTests: XCTestCase {
         waitForValue("200%", of: picture)
     }
 
+    func testEditPropertiesInLiveAndFileDetails() {
+        let value = app.staticTexts["property.value.type"].firstMatch
+        if !value.exists { button("properties.toggle").tap() }
+        XCTAssertTrue(value.waitForExistence(timeout: 5))
+        value.doubleTap()
+        let input = app.textFields["property.input"].firstMatch
+        screenshot("Editing property value")
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        input.typeText("Experiment")
+        button("property.save").tap()
+        XCTAssertTrue(value.wait(for: \.label, toEqual: "Experiment", timeout: 6))
+        screenshot("Live properties")
+        button("document.menu").tap()
+        button("File Details").tap()
+        XCTAssertTrue(app.navigationBars["File Details"].waitForExistence(timeout: 6))
+        let key = app.staticTexts["property.name.type"].firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 6))
+        key.doubleTap()
+        screenshot("Editing property name")
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.typeText("other")
+        button("property.cancel").tap()
+        XCTAssertTrue(key.wait(for: \.label, toEqual: "type", timeout: 5))
+        key.doubleTap()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        input.typeText("category\n")
+        XCTAssertTrue(app.staticTexts["property.name.category"].firstMatch.waitForExistence(timeout: 6))
+        button("Edit Source").tap()
+        waitForText("category: Experiment")
+        waitForText("tags: [optics, light]")
+    }
+
     func testPropertiesAndPath() {
         button("document.menu").tap()
         button("File Details").tap()

@@ -5,7 +5,7 @@ import ZirconiaShared
 
 extension Workspace {
     var commandTab: NoteTab? {
-        guard let tab = active, panel == nil, !importing, !files.naming,
+        guard let tab = active, tab.propertyDraft == nil, panel == nil, !importing, !files.naming,
             files.pendingTrash == nil, !tab.conflict || tab.kept
         else { return nil }
         return tab

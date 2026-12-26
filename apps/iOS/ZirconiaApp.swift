@@ -154,7 +154,9 @@ struct WindowView: View {
                 .toolbar {
                     if !panel.handlesDismissal {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Close", systemImage: "xmark") { space.panel = nil }.disabled(space.sheetLocked)
+                            Button("Close", systemImage: "xmark") {
+                                if space.active?.finishProperty() != false { space.panel = nil }
+                            }.disabled(space.sheetLocked)
                         }
                     }
                 }
@@ -168,7 +170,12 @@ struct WindowView: View {
         space.editingBlock = nil
         // A sheet's text field can still own focus when the commands
         // are registered. Restore the reader after dismissal finishes.
-        space.commands?.focusReader()
+        if let tab = space.active, tab.editOnOpen, let focus = tab.focus {
+            tab.editOnOpen = false
+            focus(true)
+        } else {
+            space.commands?.focusReader()
+        }
     }
 
     private var showingError: Binding<Bool> {
@@ -297,7 +304,12 @@ struct DocumentView: View {
     private var moreMenu: some View {
         Menu {
             if tab.buffer != nil && (tab.kind == .markdown || tab.path.supportsSourcePreview) {
-                Picker("View", selection: $tab.raw) {
+                Picker(
+                    "View",
+                    selection: Binding(
+                        get: { tab.raw }, set: { value in if tab.finishProperty() { tab.raw = value } }
+                    )
+                ) {
                     Label("Live", systemImage: "text.page").tag(false)
                     Label("Raw", systemImage: "chevron.left.forwardslash.chevron.right").tag(true)
                 }.disabled(tab.buffer?.large == true && tab.kind.editable)
@@ -344,7 +356,7 @@ struct DocumentView: View {
     var body: some View {
         Group {
             if tab.isEditor, let buffer = tab.buffer {
-                NoteEditor(space: space, tab: tab, buffer: buffer, points: points).id(ObjectIdentifier(buffer))
+                LiveDocument(space: space, tab: tab, buffer: buffer, points: points).id(ObjectIdentifier(buffer))
             } else if let url = tab.url {
                 MediaPreview(url: url, path: tab.path, target: tab.target, focus: tab.previewFocus).id(url)
             } else {

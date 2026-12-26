@@ -301,16 +301,15 @@ struct FileInfo: View {
             }
             if let buffer = tab.buffer {
                 let md = buffer.commandModel
-                if !md.fields.isEmpty {
+                if let header = tab.properties {
                     Section("Properties") {
-                        ForEach(md.fields, id: \.start) { field in
-                            let item = FrontmatterItem(field, header: buffer.source.ns)
-                            LabeledContent(item.key, value: item.value).textSelection(.enabled)
-                        }
+                        PropertyRows(tab: tab, header: header)
                         Button("Edit Source", systemImage: "pencil") {
+                            guard tab.finishProperty(), let first = tab.properties?.fields.first else { return }
                             space.panel = nil
                             tab.raw = true
-                            tab.select(md.fields[0].range, edit: true)
+                            tab.select(first.range)
+                            tab.editOnOpen = true
                         }
                     }
                 }
@@ -333,6 +332,7 @@ struct FileInfo: View {
             }
         }
         .navigationTitle("File Details")
+        .interactiveDismissDisabled(tab.propertyDraft != nil)
         .task(id: tab.path) {
             if let vault = tab.book.vault {
                 let path = tab.path

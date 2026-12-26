@@ -399,6 +399,10 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) {
+        guard tab?.finishProperty() != false else {
+            textView.resignFirstResponder()
+            return
+        }
         if let tab, tab.find.visible { tab.find.close(tab) }
         tab?.previewFocus.selected = nil
         tab?.editing = true
