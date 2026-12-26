@@ -2,6 +2,9 @@ import Foundation
 import ZirconiaCore
 import ZirconiaShared
 
+private let listMarker = try! NSRegularExpression(
+    pattern: #"^([ \t]*)(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]+(?:\[[xX ]\](?:[ \t]+|$))?|$)"#)
+
 /// TextKit implementations supply source coordinates and one undoable edit.
 /// Markdown transformations stay identical across input devices.
 package protocol MarkdownEditing: AnyObject {
@@ -16,6 +19,39 @@ package protocol MarkdownEditing: AnyObject {
 extension MarkdownEditing {
     private func edit(_ range: NSRange, with replacement: String, select: NSRange? = nil) {
         replace(range, with: replacement, select: select, reveal: true)
+    }
+
+    /// Pasting into an empty item replaces the placeholder marker. Leave
+    /// ordinary text, selected text and literal code to the native paste path.
+    package func pasteListItem(_ text: String, replacing cursor: NSRange) -> Bool {
+        guard markdown, cursor.length == 0, cursor.location <= source.units else { return false }
+        let incoming = text.ns
+        var firstEnd = 0
+        incoming.getLineStart(nil, end: nil, contentsEnd: &firstEnd, for: .init(location: 0, length: 0))
+        guard firstEnd > 0,
+            let first = listMarker.firstMatch(
+                in: text, range: NSRange(location: 0, length: firstEnd))
+        else { return false }
+        var start = 0
+        var end = 0
+        var bodyEnd = 0
+        source.ns.getLineStart(&start, end: &end, contentsEnd: &bodyEnd, for: cursor)
+        let line = NSRange(location: start, length: bodyEnd - start)
+        let placeholder = source.slice(line)
+        guard let marker = listMarker.firstMatch(in: placeholder, range: .init(location: 0, length: line.length)),
+            marker.range.length == line.length, cursor.location > start + marker.range(at: 1).length,
+            !commandModel.spans.contains(where: { $0.kind == "codeblock" && $0.range.includes(start) })
+        else { return false }
+        let indent = placeholder.slice(marker.range(at: 1))
+        let prefix = text.slice(first.range(at: 1))
+        var lines = text.components(separatedBy: "\n")
+        if end > bodyEnd && lines.last == "" { lines.removeLast() }
+        for index in lines.indices where !lines[index].isEmpty {
+            if lines[index].hasPrefix(prefix) { lines[index].removeFirst(prefix.count) }
+            lines[index] = indent + lines[index]
+        }
+        edit(line, with: lines.joined(separator: "\n"))
+        return true
     }
 
     package func continueLine() -> Bool {

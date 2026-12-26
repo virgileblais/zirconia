@@ -353,7 +353,9 @@ final class WritingView: UITextView, UITextViewDelegate, UIGestureRecognizerDele
             return
         }
         if let text = pasteboard.string {
-            buffer.replace(projection.editingRange(selectedRange), with: text)
+            let selection = projection.editingRange(selectedRange)
+            let value = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\0", with: "")
+            if !buffer.pasteListItem(value, replacing: selection) { buffer.replace(selection, with: value) }
             return
         }
         super.paste(sender)

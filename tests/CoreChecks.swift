@@ -12,6 +12,27 @@ import ZirconiaStorage
             exit(1)
         }
     }
+    private static func testListPaste() {
+        for (before, inserted, expected) in [
+            ("-", "- some item", "- some item"),
+            ("- ", "- [x] Done", "- [x] Done"),
+            ("- Parent\n\t- ", "- A\n  - B\n- C", "- Parent\n\t- A\n\t  - B\n\t- C"),
+            ("1. ", "1. One\n2. Two", "1. One\n2. Two"),
+            ("- [ ] ", "- [x] Checked", "- [x] Checked"),
+        ] {
+            let buffer = NoteBuffer(before, markdown: true)
+            buffer.sourceSelection = NSRange(location: before.units, length: 0)
+            precondition(buffer.pasteListItem(inserted, replacing: buffer.sourceSelection))
+            precondition(buffer.source == expected, buffer.source)
+            buffer.undo()
+            precondition(buffer.source == before)
+        }
+        for before in ["- Existing", "word-", "~~~sh\n- ", "---"] {
+            let buffer = NoteBuffer(before, markdown: true)
+            precondition(!buffer.pasteListItem("- A", replacing: .init(location: before.units, length: 0)))
+        }
+    }
+
     private static func testFormattingLayout() {
         let standard = FormattingTool.standard
         let wide = FormattingLayout(tools: standard)
@@ -187,6 +208,7 @@ import ZirconiaStorage
     private static func run() throws {
         testHistory()
         try TextKitChecks.run()
+        testListPaste()
         testFormattingLayout()
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("ZirconiaCheck-\(UUID().uuidString)")
         let folder = path.appendingPathComponent("Workspace")

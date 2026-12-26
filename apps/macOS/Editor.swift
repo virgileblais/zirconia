@@ -106,9 +106,9 @@ final class NoteTextView: NSTextView {
             return
         }
         if let string = NSPasteboard.general.string(forType: .string) {
-            super.insertText(
-                string.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\0", with: ""),
-                replacementRange: selectedRange())
+            let text = string.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\0", with: "")
+            if isEditable, let editor, editor.pasteListItem(text, replacing: editor.sourceSelection) { return }
+            super.insertText(text, replacementRange: selectedRange())
         } else {
             super.pasteAsPlainText(sender)
         }
