@@ -235,7 +235,7 @@ extension MarkdownEditing {
         guard markdown, selection.length > 0 else { return false }
         let text = source.ns
         var offset = text.lineRange(for: selection).location
-        var slices = [NSRange]()
+        var lines = [NSRange]()
         var containsList = false
         while offset < selection.end {
             var end = 0
@@ -245,21 +245,30 @@ extension MarkdownEditing {
             let line = text.substring(with: NSRange(location: offset, length: bodyEnd - offset))
             let marker = listMarker.firstMatch(in: line, range: .init(location: 0, length: line.units))
             if marker != nil { containsList = true }
-            var a = max(offset + (marker?.range.length ?? 0), selection.location)
-            var b = min(bodyEnd, selection.end)
+            let content = offset + (marker?.range.length ?? 0)
+            lines.append(NSRange(location: content, length: bodyEnd - content))
+        }
+        guard containsList else { return false }
+        let model = commandModel
+        // The visible selection may leave only the outermost opening and
+        // closing delimiters behind. Include complete inline runs so a new
+        // style nests around them on every line instead of crossing them.
+        let selected = model.includingFormatting(selection, inlineOnly: true)
+        var slices = [NSRange]()
+        for line in lines {
+            var a = max(line.location, selected.location)
+            var b = min(line.end, selected.end)
             while a < b && (text.character(at: a) == 32 || text.character(at: a) == 9) { a += 1 }
             while a < b && (text.character(at: b - 1) == 32 || text.character(at: b - 1) == 9) { b -= 1 }
             if b > a { slices.append(NSRange(location: a, length: b - a)) }
         }
-        guard containsList else { return false }
-        let model = commandModel
         // In Live view the first and last hidden delimiter can be just
         // outside the selection. Recover their source ranges from the parser.
         var opens = [Int: Int]()
         var closes = [Int: Int]()
         var marks = [Span]()
         var excluded = model.blocks.filter { $0.kind == "meta" }.map(\.range)
-        for span in model.spans where span.end > selection.location || span.kind == "hide" {
+        for span in model.spans where span.end > selected.location || span.kind == "hide" {
             if span.kind == "hide" {
                 opens[span.start] = span.end
                 closes[span.end] = span.start

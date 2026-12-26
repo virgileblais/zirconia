@@ -43,7 +43,7 @@ extension Markdown {
     // Copy an entire Markdown construct with its delimiters when all of its
     // content is selected. Process inner spans first so **_words_** keeps
     // both wrappers. A partial word or a selection of just a marker is exact.
-    package func includingFormatting(_ selection: NSRange) -> NSRange {
+    package func includingFormatting(_ selection: NSRange, inlineOnly: Bool = false) -> NSRange {
         guard selection.length > 0 else { return selection }
         var starts = [Int: Int]()
         var ends = [Int: Int]()
@@ -54,8 +54,10 @@ extension Markdown {
                 ends[span.end] = min(ends[span.end] ?? span.end, span.start)
             } else if span.end > selection.location && span.start < selection.end {
                 switch span.kind {
-                case "heading", "bold", "italic", "underline", "strike", "sub", "sup", "highlight", "font", "textColor",
-                    "code", "codeblock", "link", "quote":
+                case "heading", "codeblock", "quote":
+                    if !inlineOnly { wrappers.append(span.range) }
+                case "bold", "italic", "underline", "strike", "sub", "sup", "highlight", "font", "textColor",
+                    "code", "link":
                     wrappers.append(span.range)
                 default: break
                 }

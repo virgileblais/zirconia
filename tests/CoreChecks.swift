@@ -63,15 +63,16 @@ import ZirconiaStorage
 
     private static func testListFormatting() {
         let plain = "- First\n  - [ ] Green 🟢\n1. Third\n\n+ Last  \n"
-        for (opening, closing, apply) in [
-            ("**", "**", { (b: NoteBuffer) in b.wrap("**") }),
-            ("*", "*", { $0.wrap("*") }),
-            ("~~", "~~", { $0.wrap("~~") }),
-            ("<u>", "</u>", { $0.wrap("<u>", "</u>") }),
-            ("==blue:", "==", { $0.highlight("blue") }),
-            ("<span style=\"color:#ff1234\">", "</span>", { $0.textColor("#ff1234") }),
-            ("<span style=\"font-family:Menlo\">", "</span>", { $0.fontFace("Menlo") }),
-        ] as [(String, String, (NoteBuffer) -> Void)] {
+        let styles: [(String, String, String, (NoteBuffer) -> Void)] = [
+            ("bold", "**", "**", { $0.wrap("**") }),
+            ("italic", "*", "*", { $0.wrap("*") }),
+            ("strike", "~~", "~~", { $0.wrap("~~") }),
+            ("underline", "<u>", "</u>", { $0.wrap("<u>", "</u>") }),
+            ("highlight", "==blue:", "==", { $0.highlight("blue") }),
+            ("textColor", "<span style=\"color:#ff1234\">", "</span>", { $0.textColor("#ff1234") }),
+            ("font", "<span style=\"font-family:Menlo\">", "</span>", { $0.fontFace("Menlo") }),
+        ]
+        for (kind, opening, closing, apply) in styles {
             let note = NoteBuffer(plain, markdown: true)
             note.sourceSelection = NSRange(location: 0, length: plain.units)
             apply(note)
@@ -85,6 +86,24 @@ import ZirconiaStorage
             precondition(note.source == marked)
             note.undo()
             precondition(note.source == plain)
+
+            // Reuse the selection left by the first action. Its two outer
+            // delimiters are hidden in Live view, but still part of the item.
+            for (other, _, _, combine) in styles where kind != other {
+                let list = NoteBuffer("- One\n- Two\n- Three", markdown: true)
+                list.sourceSelection = NSRange(location: 0, length: list.source.units)
+                apply(list)
+                let first = list.source
+                combine(list)
+                let model = list.commandModel
+                let view = Projection(source: list.source, model: model, live: true, active: nil, folded: [])
+                precondition(view.display == "• One\n• Two\n• Three", list.source)
+                for name in [kind, other] {
+                    precondition(model.spans.filter { $0.kind == name }.count == 3, list.source)
+                }
+                combine(list)
+                precondition(list.source == first, list.source)
+            }
         }
         let partial = NoteBuffer("- First word\n- Last word", markdown: true)
         partial.sourceSelection = partial.source.ns.range(of: "word\n- Last")
