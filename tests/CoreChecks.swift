@@ -100,6 +100,20 @@ import ZirconiaStorage
         precondition(mixed.source == "- A\n- B")
         precondition(mixed.surroundSelection(with: "*") && mixed.surroundSelection(with: "*"))
         precondition(mixed.source == "- **A**\n- **B**")
+        for (source, expected) in [
+            ("- __A__\n- **B**", "- A\n- B"),
+            ("- **First** half\n- Second", "- **First half**\n- **Second**"),
+            ("- First **half**\n- __Second__", "- **First half**\n- **Second**"),
+            ("- **First** **half**\n- __Second__", "- First half\n- Second"),
+            ("- **A**\n\n~~~\n- example\n~~~\n\n- B", "- **A**\n\n~~~\n- example\n~~~\n\n- **B**"),
+        ] {
+            let note = NoteBuffer(source, markdown: true)
+            note.sourceSelection = NSRange(location: 0, length: source.units)
+            note.wrap("**")
+            precondition(note.source == expected, note.source)
+            note.undo()
+            precondition(note.source == source)
+        }
     }
 
     private static func testFormattingLayout() {

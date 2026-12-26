@@ -261,22 +261,46 @@ extension MarkdownEditing {
             }
         }
         marks.sort { $0.start < $1.start }
+        excluded.sort { $0.location < $1.location }
         var index = 0
+        var skip = 0
+        let specific = ["highlight", "textColor", "font"].contains(kind)
         var pieces = [(range: NSRange, body: String, matches: Bool)]()
         for slice in slices {
-            if excluded.contains(where: { $0.includes(slice.location) }) { continue }
+            while skip < excluded.count && excluded[skip].end <= slice.location { skip += 1 }
+            if skip < excluded.count && excluded[skip].includes(slice.location) { continue }
             while index < marks.count && marks[index].end <= slice.location { index += 1 }
-            if index < marks.count, marks[index].start <= slice.location, marks[index].end >= slice.end,
-                let start = opens[marks[index].start], let end = closes[marks[index].end], end >= start,
-                slice.location <= start && slice.end >= end
-            {
-                let range = marks[index].range
-                let body = text.substring(with: .init(location: start, length: end - start))
-                let original = text.substring(with: range)
-                pieces.append((range, typing ? original : body, original == left + body + right))
-            } else {
-                pieces.append((slice, text.substring(with: slice), false))
+            // Flatten any already-styled runs inside this slice before
+            // wrapping the whole item. Otherwise a partly bold item can
+            // acquire four adjacent asterisks and stop parsing as intended.
+            var range = slice
+            var cursor = slice.location
+            var body = ""
+            var matches = true
+            var found = false
+            while index < marks.count && marks[index].start < slice.end {
+                let mark = marks[index]
+                index += 1
+                guard let start = opens[mark.start], let end = closes[mark.end], end >= start,
+                    slice.location <= start && slice.end >= end, cursor <= start
+                else { continue }
+                if cursor < mark.start {
+                    let gap = text.substring(with: NSRange(location: cursor, length: mark.start - cursor))
+                    if !gap.trimmed.isEmpty { matches = false }
+                    body += gap
+                }
+                range = NSUnionRange(range, mark.range)
+                let content = text.substring(with: NSRange(location: start, length: end - start))
+                if specific && text.substring(with: mark.range) != left + content + right { matches = false }
+                body += content
+                found = true
+                cursor = mark.end
             }
+            if cursor < range.end {
+                body += text.substring(with: NSRange(location: cursor, length: range.end - cursor))
+                matches = false
+            }
+            pieces.append((range, typing ? text.substring(with: range) : body, matches && found))
         }
         guard let first = pieces.first, let last = pieces.last else { return true }
         let remove = left.isEmpty || (!typing && pieces.allSatisfy(\.matches))
