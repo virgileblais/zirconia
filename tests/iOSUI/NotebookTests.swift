@@ -411,6 +411,25 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(element("grid.B1").waitForExistence(timeout: 7))
     }
 
+    func testResizeInlineTableWithoutOpeningIt() {
+        let item = element("inline.A1")
+        if !item.exists || !item.isHittable { editor.swipeUp() }
+        XCTAssertTrue(item.waitForExistence(timeout: 12))
+        let header = element("inline.Column A")
+        let before = item.frame.width
+        let border = header.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5))
+        border.press(forDuration: 0.08, thenDragTo: border.withOffset(CGVector(dx: 30, dy: 0)))
+        XCTAssertEqual(item.frame.width, before + 30, accuracy: 4)
+        header.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).doubleTap()
+        XCTAssertLessThan(item.frame.width, before)
+        let fitted = item.frame.width
+        XCTAssertFalse(app.buttons["grid.done"].exists)
+        item.tap()
+        let enlarged = element("grid.A1")
+        XCTAssertTrue(enlarged.waitForExistence(timeout: 8))
+        XCTAssertEqual(enlarged.frame.width, fitted, accuracy: 1)
+    }
+
     func testDragAndFitTableDividers() {
         openTable()
         let first = element("grid.A1")

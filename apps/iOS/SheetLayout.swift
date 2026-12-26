@@ -152,7 +152,7 @@ extension SheetLayout {
         // Wider handles in the headers. Leave most of each data cell for
         // selecting, moving ranges and scrolling with a finger.
         let body: CGFloat = precise ? 3 : 4
-        let x = dx <= (point.y <= top ? radius : body)
+        let x = (column >= 0 || gutter > 0) && dx <= (point.y <= top ? radius : body)
         let y = dy <= (point.x <= left ? radius : body)
         if x && (!y || dx <= dy) { return .column(column) }
         return y ? .row(row) : nil

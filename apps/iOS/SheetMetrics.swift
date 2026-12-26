@@ -62,7 +62,9 @@ struct SheetMetrics {
         return height
     }
 
-    func fitting(_ edge: TableSizing.Edge?, in sheet: Sheet, sizing: TableSizing, viewport: CGSize) -> TableSizing {
+    func fitting(
+        _ edge: TableSizing.Edge?, in sheet: Sheet, sizing: TableSizing, viewport: CGSize, editing: Bool = true
+    ) -> TableSizing {
         var next = sizing
         func set(_ edge: TableSizing.Edge, _ value: CGFloat) {
             next[edge] = Self.constrained(value, edge: edge, viewport: viewport)
@@ -75,8 +77,10 @@ struct SheetMetrics {
             for c in -1..<sheet.headers.count { set(.column(c), fittedWidth(c, in: sheet)) }
         }
         // Fit columns first. Wrapped heights depend on the final widths.
-        let gutter = next[.column(-1)] ?? (sheet.rowTitles.contains { !$0.isEmpty } ? 95 : 54)
-        let standard = Self.standardWidth(viewport.width, gutter: gutter, columns: sheet.headers.count, editing: true)
+        let named = sheet.rowTitles.contains { !$0.isEmpty }
+        let gutter = !editing && !named ? 0 : next[.column(-1)] ?? (named ? 95 : 54)
+        let standard = Self.standardWidth(
+            viewport.width, gutter: gutter, columns: sheet.headers.count, editing: editing)
         func width(_ column: Int) -> CGFloat { column < 0 ? gutter : next[.column(column)] ?? standard }
         if case .row(let r) = edge {
             if (-1..<sheet.rows.count).contains(r) { set(.row(r), fittedHeight(r, in: sheet, width: width)) }
