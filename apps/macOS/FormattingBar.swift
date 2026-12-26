@@ -29,6 +29,22 @@ private final class ToolbarGap: Panel {
     }
 }
 
+func toolbarImage(_ tool: FormattingTool, size: CGFloat = 14) -> NSImage? {
+    guard tool == .textColor else { return symbol(tool.symbol, size) }
+    let side = size + 4
+    return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+        let font = NSFont.systemFont(ofSize: size, weight: .semibold)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.ink]
+        let letter = "A" as NSString
+        let width = letter.size(withAttributes: attributes).width
+        letter.draw(at: NSPoint(x: (side - width) / 2, y: 4 + font.descender), withAttributes: attributes)
+        NSColor.systemRed.setFill()
+        NSBezierPath(roundedRect: NSRect(x: 1, y: 0, width: rect.width - 2, height: 2.5), xRadius: 1, yRadius: 1)
+            .fill()
+        return true
+    }
+}
+
 final class FormattingBar: Panel {
     private let glass = Glass(radius: FormattingLayout.height / 2)
     private let viewport = NSScrollView()
@@ -279,9 +295,19 @@ final class FormattingBar: Panel {
 
     private func makeButton(_ tool: FormattingTool) -> ActionButton {
         if tool == .text {
-            let button = ActionButton(title: "Text ", tip: tool.title, size: 12, weight: .medium)
-            button.imagePosition = .imageTrailing
-            button.image = symbol("chevron.down", 9, weight: .medium)
+            // Use the same centered image cell as the neighboring glyphs.
+            // A trailing-image button otherwise inherits the bezel's text inset.
+            let button = ActionButton(tip: tool.title, color: .ink)
+            let image = NSImage(size: NSSize(width: 42, height: 18), flipped: false) { rect in
+                let label = "Text" as NSString
+                let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium)]
+                let y = (rect.height - label.size(withAttributes: attributes).height) / 2
+                label.draw(at: NSPoint(x: 0, y: y), withAttributes: attributes)
+                symbol("chevron.down", 9, weight: .medium)?.draw(in: NSRect(x: 31, y: 6, width: 10, height: 6))
+                return true
+            }
+            image.isTemplate = true
+            button.image = image
             return button
         }
         let tips: [FormattingTool: String] = [
@@ -292,6 +318,7 @@ final class FormattingBar: Panel {
             .mermaid: "Insert Mermaid Diagram",
         ]
         let button = ActionButton(tool.symbol, tip: tips[tool] ?? tool.title, size: 14, color: .ink)
+        if tool == .textColor { button.image = toolbarImage(tool) }
         if tool == .list, let list = button.image, let chevron = symbol("chevron.down", 8, weight: .medium) {
             let image = NSImage(size: NSSize(width: 31, height: 18), flipped: false) { _ in
                 list.draw(in: NSRect(x: 0, y: 2, width: 18, height: 14))
@@ -456,7 +483,7 @@ final class FormattingBar: Panel {
             let title = tool == .width ? widthButton.toolTip ?? tool.title : tool.title
             if let nested = submenu(tool) {
                 let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
-                item.image = symbol(tool.symbol)
+                item.image = toolbarImage(tool)
                 item.submenu = nested
             } else {
                 menu.entry(title, tool.symbol) { [weak self] in self?.buttons[tool]?.run?() }

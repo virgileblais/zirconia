@@ -37,17 +37,24 @@ import ZirconiaStorage
         let standard = FormattingTool.standard
         let wide = FormattingLayout(tools: standard)
         precondition(wide.slots.map(\.tool) == standard)
-        precondition(wide.overflow == [.underline, .callout, .codeBlock, .divider])
+        precondition(standard == [.text, .font, .bold, .italic, .underline, .textColor, .highlight, .list])
+        precondition(wide.overflow.contains(.mermaid) && wide.overflow.contains(.width))
         let first = wide.destination(at: CGPoint(x: 2, y: 10))
         let end = wide.destination(at: CGPoint(x: wide.width - 1, y: 12))
         let outside = wide.destination(at: CGPoint(x: 42, y: 80))
-        precondition(wide.placing(.width, at: first) == [.width] + standard.dropLast())
+        precondition(wide.placing(.width, at: first) == [.width] + standard)
         precondition(wide.placing(.text, at: end) == standard.dropFirst() + [.text])
         precondition(wide.placing(.italic, at: outside) == standard.filter { $0 != .italic })
         let saved = wide.placing(.divider, at: first)
         precondition(FormattingTool.restore(saved.map(\.rawValue) + ["removed", "divider"]) == saved)
         precondition(FormattingTool.restore([]) == [] && FormattingTool.restore(nil) == standard)
-        let previous = standard.filter { $0 != .font && $0 != .textColor }
+        let prior: [FormattingTool] = [
+            .text, .separator, .font, .bold, .italic, .textColor, .highlight, .strike, .code, .superscript,
+            .subscriptText,
+            .separator, .link, .quote, .list, .table, .mermaid, .attachment, .separator, .width,
+        ]
+        precondition(FormattingTool.restore(prior.map(\.rawValue), version: 2) == standard)
+        let previous = prior.filter { $0 != .font && $0 != .textColor }
         let legacy = previous.filter { !$0.isLayoutItem && $0 != .mermaid }.map(\.rawValue)
         precondition(FormattingTool.restore(legacy, version: 0) == standard)
         precondition(FormattingTool.restore(previous.map(\.rawValue), version: 1) == standard)
@@ -74,17 +81,17 @@ import ZirconiaStorage
         let hidden = FormattingLayout(tools: [], available: 65)
         precondition(hidden.slots.isEmpty && hidden.width <= 65)
         let compact = FormattingLayout(tools: standard, available: 176)
-        precondition(compact.slots.map(\.tool) == [.text, .highlight, .width])
-        let reordered = compact.placing(.width, at: .insert(1))
-        precondition(reordered == [.text, .width] + standard.dropFirst().dropLast())
-        let removed = FormattingLayout(tools: compact.placing(.width, at: .remove), available: 176)
-        precondition(!removed.slots.contains { $0.tool == .width } && !removed.overflow.contains(.width))
+        precondition(compact.slots.map(\.tool) == [.text, .font, .highlight])
+        let reordered = compact.placing(.list, at: .insert(1))
+        precondition(reordered == [.text, .list] + standard.dropFirst().dropLast())
+        let removed = FormattingLayout(tools: compact.placing(.font, at: .remove), available: 176)
+        precondition(!removed.slots.contains { $0.tool == .font } && !removed.overflow.contains(.font))
         for available in 48...1000 {
             let layout = FormattingLayout(tools: standard, available: CGFloat(available))
             let all = layout.slots.map(\.tool).filter { !$0.isLayoutItem } + layout.overflow
             let visible = layout.slots.map(\.tool)
-            if available >= 103 { precondition(visible.contains(.width) && visible.contains(.highlight)) }
-            if available >= 240 { precondition(visible.contains(.mermaid)) }
+            if available >= 103 { precondition(visible.contains(.highlight)) }
+            if CGFloat(available) >= wide.width { precondition(visible == standard) }
             precondition(layout.slots.map { standard[$0.index] } == visible)
             precondition(!layout.overflow.contains { $0.isLayoutItem })
             precondition(layout.slots.map(\.index) == layout.slots.map(\.index).sorted())

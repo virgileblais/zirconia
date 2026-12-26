@@ -76,7 +76,7 @@ final class ToolbarTile: ActionButton, NSDraggingSource {
         self.strip = strip
         super.init(title: tool.title, size: 19)
         font = .systemFont(ofSize: 11.5, weight: .medium)
-        if let glyph = symbol(tool.symbol, 18) {
+        if let glyph = toolbarImage(tool, size: 18) {
             // Button cells place their labels relative to the image bounds.
             // Keep a common baseline for tall and short SF Symbols.
             let icon = NSImage(size: NSSize(width: 32, height: 24), flipped: false) { rect in
@@ -87,7 +87,7 @@ final class ToolbarTile: ActionButton, NSDraggingSource {
                 glyph.draw(in: NSRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h))
                 return true
             }
-            icon.isTemplate = true
+            icon.isTemplate = tool != .textColor
             image = icon
         }
         imagePosition = .imageAbove

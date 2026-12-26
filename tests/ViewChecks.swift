@@ -146,11 +146,18 @@ import simd
             throw AppError("Missing Customize Toolbar")
         }
         precondition(item.submenu == nil && item.action != nil)
-        precondition(toolbar.buttons[.mermaid]?.isHidden == false)
+        precondition(toolbar.buttons[.mermaid]?.isHidden == true)
+        precondition(toolbar.buttons[.underline]?.isHidden == false)
+        precondition(toolbar.buttons[.text]?.frame.midY == toolbar.buttons[.bold]?.frame.midY)
+        precondition(toolbar.buttons[.textColor]?.image?.isTemplate == false)
         let editor = SourceEditor(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
         editor.load("Sample", path: "Highlights.md", live: true)
         editor.focus(NSRange(location: 0, length: 6))
         toolbar.editor = editor
+        toolbar.buttons[.underline]?.run?()
+        precondition(editor.source == "<u>Sample</u>")
+        toolbar.buttons[.underline]?.run?()
+        precondition(editor.source == "Sample")
         toolbar.highlight.run?()
         precondition(editor.source == "==Sample==")
         let button = toolbar.highlight

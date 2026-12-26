@@ -10,11 +10,14 @@ package enum FormattingTool: String, CaseIterable {
     package var isLayoutItem: Bool { self == .separator || self == .spacer }
 
     package static let standard: [Self] = [
+        .text, .font, .bold, .italic, .underline, .textColor, .highlight, .list,
+    ]
+    private static let previousStandard: [Self] = [
         .text, .separator, .font, .bold, .italic, .textColor, .highlight, .strike, .code, .superscript, .subscriptText,
         .separator, .link, .quote, .list, .table, .mermaid, .attachment, .separator, .width,
     ]
 
-    package static let layoutVersion = 2
+    package static let layoutVersion = 3
 
     package static func restore(_ saved: [String]?, version: Int = layoutVersion) -> [Self] {
         guard let saved else { return standard }
@@ -43,7 +46,7 @@ package enum FormattingTool: String, CaseIterable {
                 order.insert(.textColor, at: order.firstIndex(of: .highlight) ?? group + 1)
             }
         }
-        return order
+        return version < 3 && order == previousStandard ? standard : order
     }
 
     package var title: String {
@@ -78,7 +81,7 @@ package enum FormattingTool: String, CaseIterable {
         switch self {
         case .text: return "textformat"
         case .font: return "textformat.alt"
-        case .textColor: return "paintpalette"
+        case .textColor: return "character"
         case .bold: return "bold"
         case .italic: return "italic"
         case .underline: return "underline"

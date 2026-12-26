@@ -240,7 +240,8 @@ final class Verification {
                 && !header.formatting.isHidden,
             "Toggle the formatting strip independently of Live and Raw")
         let inset = editor.text.textContainerInset.width
-        app.view.toolbar.widthButton.performClick(nil)
+        let overflow = app.view.toolbar.moreMenu()
+        overflow.performActionForItem(at: overflow.indexOfItem(withTitle: "Use full page width"))
         app.view.layoutSubtreeIfNeeded()
         check(
             editor.fullWidth && editor.text.textContainerInset.width < inset
@@ -257,8 +258,9 @@ final class Verification {
                 self.snapshot("compact")
                 self.checkHeader(in: self.app)
                 self.check(
-                    !self.app.view.toolbar.widthButton.isHidden && !self.app.view.toolbar.highlight.isHidden,
-                    "Prioritize width and highlighting on compact screens")
+                    !self.app.view.toolbar.highlight.isHidden
+                        && self.app.view.toolbar.moreMenu().indexOfItem(withTitle: "Use full page width") >= 0,
+                    "Keep highlighting visible and width accessible on compact screens")
                 self.check(self.editor.bounds.width > 440, "A compact window keeps a wide editor")
                 self.app.window.setContentSize(NSSize(width: 1300, height: 848))
                 self.after(0.25) { self.editing() }
