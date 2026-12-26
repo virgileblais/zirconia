@@ -16,6 +16,7 @@ struct PropertyHeader {
     let field: Property
     let key: Bool
     let edit: FrontmatterEdit
+    let label: String
     var text: String
     var message: String?
 
@@ -23,6 +24,7 @@ struct PropertyHeader {
         self.header = header
         self.field = field
         self.key = key
+        label = key ? "Property Name" : FrontmatterItem(field, header: header.ns).key
         edit = FrontmatterEdit(header: header, field: field, key: key)
         text = edit.text
     }
@@ -77,14 +79,13 @@ struct PropertyRows: View {
     let header: PropertyHeader
     var stacked = false
     var active = true
-    @FocusState private var focused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         ForEach(header.fields, id: \.start) { field in
             let item = FrontmatterItem(field, header: header.source.ns)
             if active, let draft = tab.propertyDraft, draft.field.start == field.start {
-                input(draft, item: item).id(ObjectIdentifier(draft))
+                PropertyInput(tab: tab, draft: draft).id(ObjectIdentifier(draft))
             } else {
                 let vertical = stacked || typeSize.isAccessibilitySize || field.complex
                 let layout =
@@ -119,36 +120,61 @@ struct PropertyRows: View {
             .accessibilityHint(key ? "Double-tap to edit the name" : "Double-tap to edit the value")
             .accessibilityAction(named: Text(action)) { tab.beginProperty(field, key: key, in: header) }
     }
+}
 
-    private func input(_ draft: PropertyDraft, item: FrontmatterItem) -> some View {
-        @Bindable var draft = draft
-        let label = draft.key ? "Property Name" : item.key
+/// When the software keyboard leaves very little vertical space, keep the
+/// controls on the same line as the field. Cancel must remain reachable.
+private struct PropertyInput: View {
+    let tab: NoteTab
+    @Bindable var draft: PropertyDraft
+    var compact = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
         let multiline = !draft.key && (draft.field.complex || draft.edit.text.contains("\n"))
-        return VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            TextField(label, text: $draft.text, axis: multiline ? .vertical : .horizontal)
-                .lineLimit(1...6)
-                .textFieldStyle(.roundedBorder)
-                .font(multiline ? .callout.monospaced() : .body)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .focused($focused)
-                .submitLabel(multiline ? .return : .done)
-                .onAppear { focused = true }
-                .onSubmit { tab.finishProperty() }
-                .onKeyPress(.escape) {
-                    tab.propertyDraft = nil
-                    return .handled
+        let layout =
+            compact
+            ? AnyLayout(HStackLayout(spacing: 12))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+        VStack(alignment: .leading, spacing: 5) {
+            layout {
+                Text(draft.label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    .lineLimit(compact ? 1 : nil)
+                    .frame(maxWidth: compact ? 110 : nil, alignment: .leading)
+                TextField(draft.label, text: $draft.text, axis: multiline ? .vertical : .horizontal)
+                    .lineLimit(1...(compact ? 2 : 6))
+                    .textFieldStyle(.roundedBorder)
+                    .font(multiline ? .callout.monospaced() : .body)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .focused($focused)
+                    .submitLabel(multiline ? .return : .done)
+                    .onAppear { focused = true }
+                    .onSubmit { tab.finishProperty() }
+                    .onKeyPress(.escape) {
+                        tab.propertyDraft = nil
+                        return .handled
+                    }
+                    .accessibilityIdentifier("property.input")
+                HStack(spacing: 12) {
+                    Button {
+                        tab.propertyDraft = nil
+                    } label: {
+                        Text("Cancel").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }.accessibilityIdentifier("property.cancel")
+                    if !compact { Spacer() }
+                    Button {
+                        tab.finishProperty()
+                    } label: {
+                        Text("Save").bold().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }.accessibilityIdentifier("property.save")
                 }
-                .accessibilityIdentifier("property.input")
+                .buttonStyle(.borderless)
+                .fixedSize(horizontal: compact, vertical: false)
+            }
             if let message = draft.message {
                 Text(message).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                Button("Cancel") { tab.propertyDraft = nil }.accessibilityIdentifier("property.cancel")
-                Spacer()
-                Button("Save") { tab.finishProperty() }.bold().accessibilityIdentifier("property.save")
-            }.buttonStyle(.borderless).frame(minHeight: 36)
         }
         .onChange(of: focused) { _, now in
             if !now && tab.propertyDraft === draft && !tab.finishProperty() { focused = true }
@@ -163,16 +189,24 @@ struct LiveDocument: View {
     let tab: NoteTab
     let buffer: NoteBuffer
     let points: Double
+    @Environment(\.verticalSizeClass) private var verticalSize
     @State private var expanded = false
     @State private var contentHeight: CGFloat = 200
 
     var body: some View {
         GeometryReader { size in
-            let rail = size.size.width >= 700
             let header = tab.live && !tab.find.visible ? tab.properties : nil
+            let compactDraft = verticalSize == .compact && header != nil && space.panel == nil ? tab.propertyDraft : nil
+            let rail = size.size.width >= 700 && compactDraft == nil
             HStack(alignment: .top, spacing: 0) {
                 VStack(spacing: 0) {
-                    if !rail, let header, !tab.editing {
+                    if let draft = compactDraft {
+                        PropertyInput(tab: tab, draft: draft, compact: true)
+                            .id(ObjectIdentifier(draft))
+                            .padding(.horizontal, 16).padding(.vertical, 4)
+                            .glassEffect(in: .rect(cornerRadius: 22))
+                            .padding(.horizontal, 16).padding(.top, 6)
+                    } else if !rail, let header, !tab.editing {
                         card(header, rail: false, height: max(120, size.size.height * 0.42))
                             .padding(.horizontal, 16).padding(.top, 6)
                     }

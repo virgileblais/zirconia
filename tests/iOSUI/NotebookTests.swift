@@ -51,8 +51,9 @@ final class NotebookTests: XCTestCase {
         }
     }
 
-    private func screenshot(_ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
+    private func screenshot(_ name: String, landscape: Bool = false) {
+        // On rotation the application capture can still use the portrait crop.
+        let shot = XCTAttachment(screenshot: landscape ? XCUIScreen.main.screenshot() : app.screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
@@ -738,6 +739,33 @@ final class NotebookTests: XCTestCase {
         button("Edit Source").tap()
         waitForText("category: Experiment")
         waitForText("tags: [optics, light]")
+    }
+
+    func testLivePropertiesInLandscape() {
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        device.orientation = .landscapeLeft
+        let value = app.staticTexts["property.value.type"].firstMatch
+        if !value.exists { button("properties.toggle").tap() }
+        XCTAssertTrue(value.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        let input = app.textFields["property.input"].firstMatch
+        value.doubleTap()
+        XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        let cancel = button("property.cancel")
+        let save = button("property.save")
+        screenshot("Landscape property editor", landscape: true)
+        XCTAssertTrue(cancel.isHittable)
+        XCTAssertTrue(save.isHittable)
+        cancel.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(value.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        value.doubleTap()
+        XCTAssertTrue(input.waitForExistence(timeout: 6))
+        input.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        input.typeText("Observation")
+        XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        save.tap()
+        XCTAssertTrue(value.wait(for: \.label, toEqual: "Observation", timeout: 6))
     }
 
     func testInvalidActionSoundPersists() {
